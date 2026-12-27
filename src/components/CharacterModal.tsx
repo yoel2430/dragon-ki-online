@@ -6,6 +6,7 @@ import {
 } from '../shared/combatMath.ts';
 import {
   RACE_CONFIGS,
+  getPowerLimitForTier,
   getSkillsForRace,
   isPlayerSkillUnlocked,
 } from '../shared/gameConfig.ts';
@@ -48,13 +49,18 @@ export function CharacterModal({ player, onUpgrade, onClose }: CharacterModalPro
             <p className="mt-0.5 text-xs text-slate-300">
               Nivel de Poder{' '}
               <span className="font-mono-num font-semibold text-amber-400">
-                {formatPowerLevel(player.powerLevel)}
+                {formatPowerLevel(player.powerLevel)} /{' '}
+                {formatPowerLevel(player.powerLimit ?? getPowerLimitForTier(player.powerLimitTier))}
+              </span>{' '}
+              ·{' '}
+              <span className="font-mono-num font-semibold text-cyan-300">
+                {player.gems ?? 0} Cristales
               </span>{' '}
               ·{' '}
               <span className="font-semibold text-sky-300">
                 {(player.totalXp ?? 0).toLocaleString('es-ES')} XP Total
               </span>{' '}
-              · Derrotas: {player.kills} · Esferas: {player.dragonBallsCollected}
+              · Derrotas: {player.kills}
             </p>
           </div>
           <button

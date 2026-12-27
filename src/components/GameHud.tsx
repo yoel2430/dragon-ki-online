@@ -1,6 +1,5 @@
 import {
   Backpack,
-  Code2,
   Compass,
   Feather,
   Flame,
@@ -27,6 +26,7 @@ import {
   RACE_CONFIGS,
   ZONES,
   formatAmuletRemaining,
+  getPowerLimitForTier,
   getSkillsForRace,
   isPlayerSkillUnlocked,
 } from '../shared/gameConfig.ts';
@@ -50,7 +50,6 @@ interface GameHudProps {
   onOpenDisciple: () => void;
   onOpenSocial: () => void;
   onOpenAdventures: () => void;
-  onOpenCode: () => void;
   onMelee: () => void;
   onKiBlast: () => void;
   onChargeStart: () => void;
@@ -79,7 +78,6 @@ export function GameHud({
   onOpenDisciple,
   onOpenSocial,
   onOpenAdventures,
-  onOpenCode,
   onMelee,
   onKiBlast,
   onChargeStart,
@@ -148,37 +146,55 @@ export function GameHud({
         </div>
       ))}
 
-      {/* Live Excursion Dimensional Phase Banner */}
-      {player.excursion?.active && (
-        <div className="pointer-events-auto absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-purple-400/75 bg-slate-950/90 px-4 py-2 shadow-2xl backdrop-blur-md">
-          <div>
-            <div className="flex items-center gap-2 font-display text-xs font-bold text-purple-200">
-              <span>
-                Excursión · Fase {player.excursion.phase}
-                {player.excursion.isBossPhase ? ' (JEFE)' : ''}
-              </span>
-              <span className="font-mono-num text-amber-300">
-                {(() => {
-                  const s = Math.max(0, Math.ceil((player.excursion.endsAt - nowEpoch) / 1000));
-                  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
-                })()}
-              </span>
+      {/* Live Excursion / Cuartel Patrulla Roja Phase Banner */}
+      {player.excursion?.active && (() => {
+        const isRR = player.excursion.mode === 'red_ribbon';
+        return (
+          <div
+            className={`pointer-events-auto absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border bg-slate-950/90 px-4 py-2 shadow-2xl backdrop-blur-md ${
+              isRR ? 'border-red-400/80' : 'border-purple-400/75'
+            }`}
+          >
+            <div>
+              <div
+                className={`flex items-center gap-2 font-display text-xs font-bold ${
+                  isRR ? 'text-red-200' : 'text-purple-200'
+                }`}
+              >
+                <span>
+                  {isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} · Fase {player.excursion.phase}
+                  {player.excursion.isBossPhase ? ' (JEFE)' : ''}
+                </span>
+                <span className="font-mono-num text-amber-300">
+                  {(() => {
+                    const s = Math.max(0, Math.ceil((player.excursion.endsAt - nowEpoch) / 1000));
+                    return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+                  })()}
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-300">
+                Enemigos: {player.excursion.enemiesRemaining}/{player.excursion.enemiesTotal} · Zeni: +{player.excursion.totalZeniEarned.toLocaleString('es-ES')}
+                {(player.excursion.totalGemsEarned ?? 0) > 0
+                  ? ` · Cristales: +${player.excursion.totalGemsEarned}`
+                  : ''}
+              </div>
             </div>
-            <div className="text-[10px] text-slate-300">
-              Enemigos: {player.excursion.enemiesRemaining}/{player.excursion.enemiesTotal} · Zeni: +{player.excursion.totalZeniEarned.toLocaleString('es-ES')}
-            </div>
+            {onLeaveExcursion && (
+              <button
+                type="button"
+                onClick={onLeaveExcursion}
+                className={`rounded-lg px-3 py-1.5 font-display text-[11px] font-bold ${
+                  isRR
+                    ? 'bg-red-500 text-white hover:bg-red-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
+              >
+                Retirarse y Cobrar
+              </button>
+            )}
           </div>
-          {onLeaveExcursion && (
-            <button
-              type="button"
-              onClick={onLeaveExcursion}
-              className="rounded-lg bg-amber-500 px-3 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-amber-400"
-            >
-              Retirarse y Cobrar
-            </button>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* Live Global World Event Banner */}
       {worldEvent && worldEvent.endsAt > nowEpoch && (
@@ -227,12 +243,28 @@ export function GameHud({
         </div>
 
         {/* Power Level readout */}
-        <div className="mt-1 flex items-center justify-between text-xs text-slate-300">
-          <span>Nivel de Poder</span>
-          <span className="font-mono-num text-sm font-semibold text-amber-400">
-            {formatPowerLevel(player.powerLevel)}
-          </span>
-        </div>
+        {(() => {
+          const cap = player.powerLimit ?? getPowerLimitForTier(player.powerLimitTier);
+          const atCap = player.powerLevel >= cap;
+          return (
+            <div className="mt-1">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>Nivel de Poder</span>
+                <span className={`font-mono-num text-sm font-semibold ${atCap ? 'text-rose-300' : 'text-amber-400'}`}>
+                  {formatPowerLevel(player.powerLevel)}{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    / {formatPowerLevel(cap)}
+                  </span>
+                </span>
+              </div>
+              {atCap && (
+                <div className="mt-0.5 text-[10px] font-semibold text-amber-300">
+                  Límite alcanzado · Ve a El Gran Patriarca (Namek)
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* HP Bar */}
         <div className="mt-2">
@@ -267,13 +299,12 @@ export function GameHud({
         </div>
 
         {/* Clean inline metadata */}
-        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-300">
-          <span className="font-mono-num text-amber-300">{player.zeni} Zeni</span>
-          <span aria-hidden="true">·</span>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-300">
+          <span className="font-mono-num text-amber-300">{player.zeni.toLocaleString('es-ES')} Z</span>
+          <span className="font-mono-num font-semibold text-cyan-300">{player.gems ?? 0} Cristales</span>
           <span className="font-mono-num text-emerald-300">
-            {senzuCount} Semillas
+            {senzuCount} Senzu
           </span>
-          <span aria-hidden="true">·</span>
           <span className={player.potentialPoints > 0 ? 'font-semibold text-amber-400' : 'text-slate-400'}>
             {player.potentialPoints} Pts
           </span>
@@ -447,20 +478,12 @@ export function GameHud({
             type="button"
             onClick={onOpenAdventures}
             className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-red-400"
-            title="Cuartel Patrulla Roja, Escolta, Cofres y Habitación del Tiempo"
+            title="Cuartel Patrulla Roja, Excursión, Cofres y Habitación del Tiempo"
           >
             <Swords className="h-3.5 w-3.5 text-red-400" />
             <span>
               {player.dailyActivities?.timeChamberActive ? 'Aventuras (2x)' : 'Aventuras'}
             </span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCode}
-            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
-          >
-            <Code2 className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Luau</span>
           </button>
           <button
             type="button"

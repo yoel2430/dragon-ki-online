@@ -222,15 +222,15 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
                 onClick={() => void run('/api/fusion/pothala', { playerId: player.id, kind: 'dance' })}
                 className="rounded-lg border border-sky-400/50 bg-sky-950/70 px-3 py-2 font-display text-xs font-bold text-sky-200 hover:border-sky-300 disabled:opacity-45"
               >
-                Danza (×1.55)
+                {cdRemSec > 0 ? `Danza (${cdRemSec}s)` : 'Danza (×1.55)'}
               </button>
               <button
                 type="button"
-                disabled={busy || cdRemSec > 0 || !hasPothala || discipleDead}
+                disabled={busy || !hasPothala || discipleDead}
                 onClick={() => void run('/api/fusion/pothala', { playerId: player.id, kind: 'pothala' })}
                 className="rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-45"
               >
-                Fusión Pothala
+                Pothala (Sin CD)
               </button>
             </div>
           )}

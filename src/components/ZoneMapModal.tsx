@@ -44,7 +44,7 @@ export function ZoneMapModal({
         <div className="flex items-start justify-between border-b border-white/10 pb-3.5">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Mundo Abierto · 4 Regiones y 26 Misiones
+              Mundo Abierto · 4 Regiones y {MAIN_QUEST_CHAIN_26.length} Misiones
             </h2>
             <p className="mt-0.5 text-xs text-slate-300">
               Poder:{' '}
@@ -91,7 +91,7 @@ export function ZoneMapModal({
             }`}
           >
             <ScrollText className="h-3.5 w-3.5" />
-            <span>Misiones (26) y Cazas</span>
+            <span>Misiones ({MAIN_QUEST_CHAIN_26.length}) y Cazas</span>
           </button>
         </div>
 
@@ -215,7 +215,7 @@ export function ZoneMapModal({
                       </>
                     ) : (
                       <h3 className="font-display text-base font-bold text-yellow-300">
-                        ¡Completaste la Cadena de 26 Misiones Principales!
+                        ¡Completaste la Cadena de {MAIN_QUEST_CHAIN_26.length} Misiones Principales!
                       </h3>
                     )}
                   </div>

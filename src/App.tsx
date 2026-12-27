@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivitiesModal } from './components/ActivitiesModal.tsx';
-import { ArchitectureModal } from './components/ArchitectureModal.tsx';
 import { CharacterModal } from './components/CharacterModal.tsx';
 import { DiscipleModal } from './components/DiscipleModal.tsx';
 import { GameHud } from './components/GameHud.tsx';
+import { GranPatriarcaModal } from './components/GranPatriarcaModal.tsx';
 import { InventoryShopModal } from './components/InventoryShopModal.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
@@ -72,7 +72,7 @@ export default function App() {
   }, [defeated, player?.isDead]);
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'code'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca'
   >('none');
   const [dialogue, setDialogue] = useState<{ npc: string; text: string } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -100,6 +100,7 @@ export default function App() {
         setActiveModal((cur) => (cur === 'bag' ? 'none' : 'bag')),
       onOpenMap: () => setActiveModal('map'),
       onOpenWish: () => setActiveModal('wish'),
+      onOpenGranPatriarca: () => setActiveModal('gran_patriarca'),
       onZoneTransition: (zoneName) => setZoneTransition(zoneName),
       onWorldEvent: (ev) => setWorldEvent(ev),
       onDialogue: (npc, text) => {
@@ -225,7 +226,6 @@ export default function App() {
           onSelectRace={handleSelectRace}
           onChangeAppearance={handleChangeAppearance}
           onStart={(name, race, slotId, appCfg) => void handleStart(name, race, slotId, appCfg)}
-          onOpenScripts={() => setActiveModal('code')}
           starting={starting}
         />
       )}
@@ -248,7 +248,6 @@ export default function App() {
           onOpenDisciple={() => setActiveModal(activeModal === 'disciple' ? 'none' : 'disciple')}
           onOpenSocial={() => setActiveModal(activeModal === 'social' ? 'none' : 'social')}
           onOpenAdventures={() => setActiveModal(activeModal === 'activities' ? 'none' : 'activities')}
-          onOpenCode={() => setActiveModal(activeModal === 'code' ? 'none' : 'code')}
           onMelee={() => void engineRef.current?.triggerMelee()}
           onKiBlast={() => void engineRef.current?.triggerKiBlast()}
           onChargeStart={() => engineRef.current?.setCharging(true)}
@@ -365,6 +364,9 @@ export default function App() {
           onUseConsumable={(kind) => void engineRef.current?.useItem(kind)}
           onToggleEquip={(itemId: ItemId) => void engineRef.current?.toggleEquipItem(itemId)}
           onBuy={(itemId: ItemId) => void engineRef.current?.buyShopItem(itemId)}
+          onBuyGemOffer={async (offerId: string) =>
+            (await engineRef.current?.buyGemShopItem(offerId)) ?? { ok: false }
+          }
           onUpgradeStar={async (itemId: ItemId) =>
             (await engineRef.current?.upgradeEquipmentStar(itemId)) ?? { ok: false }
           }
@@ -404,6 +406,16 @@ export default function App() {
         />
       )}
 
+      {activeModal === 'gran_patriarca' && player && (
+        <GranPatriarcaModal
+          player={player}
+          onUnlockLimit={async () =>
+            (await engineRef.current?.unlockPowerLimit()) ?? { ok: false }
+          }
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
       {activeModal === 'disciple' && player && (
         <DiscipleModal
           player={player}
@@ -426,13 +438,10 @@ export default function App() {
           player={player}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onEnterExcursion={async () => (await engineRef.current?.enterExcursion()) ?? false}
+          onEnterRedRibbonRaid={async () => (await engineRef.current?.enterRedRibbonRaid()) ?? false}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
         />
-      )}
-
-      {activeModal === 'code' && (
-        <ArchitectureModal onClose={() => setActiveModal('none')} />
       )}
 
       {/* Defeated Respawn Overlay */}

@@ -6,6 +6,7 @@ import {
   RARITY_CONFIG,
   hasActiveAmulet,
 } from './gameConfig.ts';
+import { STAR_GEM_CATALOG, calcEnhanceStat } from './nroSkills.ts';
 import type { DiscipleState, ItemId, PlayerState, RaceId, StatKey, Vec3 } from './types.ts';
 
 /**
@@ -69,6 +70,7 @@ export function recalculateStats(player: PlayerState): void {
   let gearDef = 0;
   let maxKiPctBonus = 0;
   let critDmgPctBonus = 0;
+  let gemCritBonus = 0;
   if (player.equipped) {
     for (const itemId of Object.values(player.equipped) as Array<ItemId | undefined>) {
       if (!itemId) continue;
@@ -77,52 +79,101 @@ export function recalculateStats(player: PlayerState): void {
       const meta = player.equipmentMeta?.[itemId];
       const rarityMult = meta ? RARITY_CONFIG[meta.rarity].statMult : 1.0;
       const starMult = 1 + (meta?.stars ?? 0) * EQUIPMENT_STAR_BONUS_PER_STAR;
+      const enhLv = meta?.enhanceLevel ?? 0;
       const mult = rarityMult * starMult;
-      gearHp += Math.round((def.bonuses.maxHp ?? 0) * mult) + (meta?.subStats.bonusHp ?? 0);
-      gearKi += Math.round((def.bonuses.maxKi ?? 0) * mult);
-      gearAtk += Math.round((def.bonuses.attack ?? 0) * mult) + (meta?.subStats.bonusAtk ?? 0);
-      gearDef += Math.round((def.bonuses.defense ?? 0) * mult) + (meta?.subStats.bonusDef ?? 0);
+      gearHp += calcEnhanceStat((def.bonuses.maxHp ?? 0) * mult, enhLv) + (meta?.subStats.bonusHp ?? 0);
+      gearKi += calcEnhanceStat((def.bonuses.maxKi ?? 0) * mult, enhLv);
+      gearAtk += calcEnhanceStat((def.bonuses.attack ?? 0) * mult, enhLv) + (meta?.subStats.bonusAtk ?? 0);
+      gearDef += calcEnhanceStat((def.bonuses.defense ?? 0) * mult, enhLv) + (meta?.subStats.bonusDef ?? 0);
       maxKiPctBonus += meta?.subStats.maxKiPct ?? 0;
       critDmgPctBonus += meta?.subStats.critDamagePct ?? 0;
+      if (meta?.socketedGems) {
+        for (const g of meta.socketedGems) {
+          if (g === 'yellow') gemCritBonus += STAR_GEM_CATALOG.yellow.bonusValue;
+        }
+      }
     }
   }
 
+  const shenlongMult = player.shenlongAuraUnlocked ? 1.1 : 1.0;
+  const now = Date.now();
+  const transformHpMult =
+    player.transformed && player.activeBuffs?.transformEndsAt && player.activeBuffs.transformEndsAt > now
+      ? 2.0
+      : 1.0;
+  const furyHpMult =
+    player.activeBuffs?.furyUntil && player.activeBuffs.furyUntil > now
+      ? 1 + (player.activeBuffs.furyBonusPct ?? 20) / 100
+      : 1.0;
+
   const newMaxHp = Math.round(
-    cfg.baseStats.maxHp + player.upgrades.maxHp * cfg.perPointGain.maxHp + gearHp,
+    (cfg.baseStats.maxHp + player.upgrades.maxHp * cfg.perPointGain.maxHp + gearHp) *
+      shenlongMult *
+      transformHpMult *
+      furyHpMult,
   );
   const rawMaxKi =
     (cfg.baseStats.maxKi + player.upgrades.maxKi * cfg.perPointGain.maxKi + gearKi) *
-    (1 + maxKiPctBonus / 100);
+    (1 + maxKiPctBonus / 100) *
+    shenlongMult;
   const newMaxKi = Math.round(player.hasShenlongPower ? rawMaxKi * 1.2 : rawMaxKi);
   const newAttack = Math.round(
-    cfg.baseStats.attack + player.upgrades.attack * cfg.perPointGain.attack + gearAtk,
+    (cfg.baseStats.attack + player.upgrades.attack * cfg.perPointGain.attack + gearAtk) *
+      shenlongMult,
   );
   const newDefense = Math.round(
-    cfg.baseStats.defense + player.upgrades.defense * cfg.perPointGain.defense + gearDef,
+    (cfg.baseStats.defense + player.upgrades.defense * cfg.perPointGain.defense + gearDef) *
+      shenlongMult,
   );
   const newCritChance = Math.min(
     COMBAT_CONSTANTS.MAX_CRIT_CHANCE,
     Number(
       (
         cfg.baseStats.critChance +
-        player.upgrades.critChance * cfg.perPointGain.critChance
+        player.upgrades.critChance * cfg.perPointGain.critChance +
+        gemCritBonus
       ).toFixed(1),
     ),
   );
 
-  player.stats.maxHp = newMaxHp;
-  player.stats.maxKi = newMaxKi;
-  player.stats.attack = newAttack;
-  player.stats.defense = newDefense;
-  player.stats.critChance = newCritChance;
+  let finalMaxHp = newMaxHp;
+  let finalMaxKi = newMaxKi;
+  let finalAttack = newAttack;
+  let finalDefense = newDefense;
+  let finalCrit = newCritChance;
+
+  if (player.fusion?.active) {
+    if (player.fusion.partnerStatsBonus) {
+      const fMult = player.fusion.kind === 'pothala' ? 1.4 : 1.25;
+      finalMaxHp = Math.round((finalMaxHp + player.fusion.partnerStatsBonus.maxHp) * fMult);
+      finalMaxKi = Math.round((finalMaxKi + player.fusion.partnerStatsBonus.maxKi) * fMult);
+      finalAttack = Math.round((finalAttack + player.fusion.partnerStatsBonus.attack) * fMult);
+      finalDefense = Math.round((finalDefense + player.fusion.partnerStatsBonus.defense) * fMult);
+    } else if (player.disciple?.unlocked) {
+      const fMult = player.fusion.kind === 'pothala' ? 1.35 : 1.2;
+      finalMaxHp = Math.round((finalMaxHp + player.disciple.stats.maxHp) * fMult);
+      finalMaxKi = Math.round((finalMaxKi + player.disciple.stats.maxKi) * fMult);
+      finalAttack = Math.round((finalAttack + player.disciple.stats.attack) * fMult);
+      finalDefense = Math.round((finalDefense + player.disciple.stats.defense) * fMult);
+    }
+    if (player.fusion.kind === 'pothala') {
+      finalCrit = Math.min(90, Number((finalCrit + (player.fusion.bonusCritPct ?? 15)).toFixed(1)));
+    }
+  }
+
+  player.stats.maxHp = finalMaxHp;
+  player.stats.maxKi = finalMaxKi;
+  player.stats.attack = finalAttack;
+  player.stats.defense = finalDefense;
+  player.stats.critChance = finalCrit;
   player.stats.critMultiplier = Number(
     (cfg.baseStats.critMultiplier + critDmgPctBonus / 100).toFixed(2),
   );
 
-  const hpGain = Math.max(0, newMaxHp - prevMaxHp);
-  const kiGain = Math.max(0, newMaxKi - prevMaxKi);
-  player.stats.hp = Math.min(newMaxHp, player.stats.hp + hpGain);
-  player.stats.ki = Math.min(newMaxKi, player.stats.ki + kiGain);
+  const hpGain = Math.max(0, finalMaxHp - prevMaxHp);
+  const kiGain = Math.max(0, finalMaxKi - prevMaxKi);
+  player.stats.hp = Math.min(finalMaxHp, player.stats.hp + hpGain);
+  player.stats.ki = Math.min(finalMaxKi, player.stats.ki + kiGain);
 }
 
 /**
@@ -160,19 +211,57 @@ export function getEquippedSpecialStats(player: PlayerState): {
 /**
  * Calculates outgoing raw damage with transformation (+0.5x Aura Divina bonus), combo/skill multiplier, variance and crit roll.
  */
+export function getEquippedGemBonuses(player: PlayerState): {
+  dmgPct: number;
+  critPct: number;
+  lifestealPct: number;
+  kiStealPct: number;
+  dmgReducePct: number;
+  plGainPct: number;
+} {
+  const out = { dmgPct: 0, critPct: 0, lifestealPct: 0, kiStealPct: 0, dmgReducePct: 0, plGainPct: 0 };
+  if (!player.equipped || !player.equipmentMeta) return out;
+  for (const itemId of Object.values(player.equipped) as Array<ItemId | undefined>) {
+    if (!itemId) continue;
+    const gems = player.equipmentMeta[itemId]?.socketedGems;
+    if (!gems) continue;
+    for (const g of gems) {
+      const def = STAR_GEM_CATALOG[g];
+      if (!def) continue;
+      out[def.statKey] += def.bonusValue;
+    }
+  }
+  return out;
+}
+
 export function rollPlayerDamage(
   player: PlayerState,
   skillMultiplier: number,
   rng: () => number = Math.random,
+  opts?: { bonusCritPct?: number; critMultiplierOverride?: number; forceCrit?: boolean },
 ): { rawDamage: number; isCrit: boolean } {
+  const now = Date.now();
+  const baseTransformMult = player.activeBuffs?.transformDamageMult ?? player.transformation.damageMultiplier;
   const transformMult = player.transformed
-    ? player.transformation.damageMultiplier + (player.hasShenlongPower ? 0.5 : 0)
+    ? baseTransformMult + (player.hasShenlongPower ? 0.5 : 0)
     : 1.0;
   const fusionMult = player.fusion?.active ? player.fusion.bonusDamageMult : 1.0;
   const amuletAtkMult = hasActiveAmulet(player, 'bua_manh_me') ? 1.3 : 1.0;
+  const kaiokenMult =
+    player.activeBuffs?.kaiokenUntil && player.activeBuffs.kaiokenUntil > now
+      ? 1 + (player.activeBuffs.kaiokenBonusPct ?? 20) / 100
+      : 1.0;
+  const furyMult =
+    player.activeBuffs?.furyUntil && player.activeBuffs.furyUntil > now
+      ? 1 + (player.activeBuffs.furyBonusPct ?? 20) / 100
+      : 1.0;
+  const gems = getEquippedGemBonuses(player);
+  const gemDmgMult = 1 + gems.dmgPct / 100;
   const variance = 0.92 + rng() * 0.16; // ±8%
-  const isCrit = rng() * 100 < player.stats.critChance;
-  const critMult = isCrit ? player.stats.critMultiplier : 1.0;
+  const hasGuarantee = (player.activeBuffs?.guaranteedCritsLeft ?? 0) > 0;
+  const effectiveCritChance = Math.min(100, player.stats.critChance + (opts?.bonusCritPct ?? 0));
+  const isCrit = Boolean(opts?.forceCrit || hasGuarantee || rng() * 100 < effectiveCritChance);
+  const critMult = isCrit ? (opts?.critMultiplierOverride ?? player.stats.critMultiplier) : 1.0;
 
   const rawDamage = Math.round(
     player.stats.attack *
@@ -180,6 +269,9 @@ export function rollPlayerDamage(
       transformMult *
       fusionMult *
       amuletAtkMult *
+      kaiokenMult *
+      furyMult *
+      gemDmgMult *
       critMult *
       variance,
   );

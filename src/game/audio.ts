@@ -49,7 +49,12 @@ class SoundEngine {
       planeta_namek: [220.0, 261.63, 329.63, 415.3], // Mystic emerald Namek
       planeta_yardrat: [246.94, 311.13, 369.99, 493.88], // Alien crystalline Yardrat
       yermo_guerreros: [196.0, 233.08, 293.66, 349.23], // Intense warrior arena
+      planeta_kaio: [261.63, 293.66, 392.0, 440.0], // Celestial Kaio serenity
+      mundo_androide: [174.61, 207.65, 261.63, 311.13], // Dark ruined future
+      reino_supremo: [293.66, 369.99, 440.0, 587.33], // Sacred Kaioshin realm
+      planeta_bills: [207.65, 246.94, 311.13, 392.0], // Cosmic destruction temple
       excursion_dimensional: [164.81, 196.0, 246.94, 311.13, 329.63], // Cosmic excursion rift
+      cuartel_patrulla_roja: [146.83, 174.61, 207.65, 220.0, 261.63], // Red Ribbon fortress raid
     };
     const notes = scales[zoneId] ?? scales.pueblo_aru;
     this.musicStep = 0;
@@ -64,7 +69,11 @@ class SoundEngine {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type =
-        zoneId === 'yermo_guerreros' || zoneId === 'excursion_dimensional'
+        zoneId === 'yermo_guerreros' ||
+        zoneId === 'mundo_androide' ||
+        zoneId === 'planeta_bills' ||
+        zoneId === 'excursion_dimensional' ||
+        zoneId === 'cuartel_patrulla_roja'
           ? 'triangle'
           : 'sine';
       osc.frequency.setValueAtTime(freq, now);
@@ -311,6 +320,162 @@ class SoundEngine {
     osc.start();
     this.chargeOsc = osc;
     this.chargeGain = gain;
+  }
+
+  playChargeUp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.55);
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.62);
+  }
+
+  playExplosion(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(130, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.65);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.75);
+    this.playNoiseBurst(0.65, 0.22, 650);
+  }
+
+  playStunFlash(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1800, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.35);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  playBookLearn(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [392, 493.88, 587.33, 783.99, 987.77, 1174.66].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + i * 0.085);
+      gain.gain.setValueAtTime(0.001, now + i * 0.085);
+      gain.gain.linearRampToValueAtTime(0.12, now + i * 0.085 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.085 + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.085);
+      osc.stop(now + i * 0.085 + 0.45);
+    });
+  }
+
+  playForgeResult(success: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const freqs = success ? [523.25, 659.25, 1046.5] : [220, 174.61, 130.81];
+    freqs.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = success ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(f, now + i * 0.09);
+      gain.gain.setValueAtTime(0.14, now + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.09);
+      osc.stop(now + i * 0.09 + 0.3);
+    });
+  }
+
+  playShenlongRoar(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(65, now);
+    osc.frequency.linearRampToValueAtTime(115, now + 0.35);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 1.45);
+    osc2.frequency.setValueAtTime(130, now);
+    osc2.frequency.exponentialRampToValueAtTime(92, now + 1.45);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.2);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 1.55);
+    osc2.stop(now + 1.55);
+    this.playNoiseBurst(1.1, 0.12, 420);
+  }
+
+  playChocolate(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [660, 880, 520, 990].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + i * 0.05);
+      gain.gain.setValueAtTime(0.09, now + i * 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.05 + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.05);
+      osc.stop(now + i * 0.05 + 0.16);
+    });
+  }
+
+  playVortex(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.4);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.9);
+    gain.gain.setValueAtTime(0.02, now);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.2);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 1.0);
+    this.playNoiseBurst(0.8, 0.12, 1400);
   }
 
   private stopChargeHum(): void {

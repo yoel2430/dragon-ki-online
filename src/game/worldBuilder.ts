@@ -80,13 +80,23 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     color:
       zone.id === 'excursion_dimensional'
         ? '#3b0764'
-        : zone.id === 'planeta_namek'
-          ? '#0f766e'
-          : zone.id === 'planeta_yardrat'
-            ? '#5b21b6'
-            : zone.id === 'yermo_guerreros'
-              ? '#7c2d12'
-              : '#64748b',
+        : zone.id === 'cuartel_patrulla_roja'
+          ? '#3f1d24'
+          : zone.id === 'planeta_namek'
+            ? '#0f766e'
+            : zone.id === 'planeta_yardrat'
+              ? '#5b21b6'
+              : zone.id === 'yermo_guerreros'
+                ? '#7c2d12'
+                : zone.id === 'planeta_kaio'
+                  ? '#0284c7'
+                  : zone.id === 'mundo_androide'
+                    ? '#334155'
+                    : zone.id === 'reino_supremo'
+                      ? '#ca8a04'
+                      : zone.id === 'planeta_bills'
+                        ? '#4c1d95'
+                        : '#64748b',
     roughness: 0.9,
     metalness: 0.05,
   });
@@ -178,6 +188,39 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     canopies.computeBoundingSphere();
     group.add(trunks, canopies);
     disposables.push(trunkGeo, trunkMat, canopyGeo, canopyMat);
+  } else if (zone.id === 'cuartel_patrulla_roja') {
+    // Red Ribbon armored steel bunkers & blast columns with crimson bands
+    const steelGeo = new THREE.BoxGeometry(2.6, 8.8, 2.6);
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.42, metalness: 0.65 });
+    const bandGeo = new THREE.BoxGeometry(2.85, 0.75, 2.85);
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: '#dc2626',
+      emissive: '#991b1b',
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+      metalness: 0.35,
+    });
+    const cols = new THREE.InstancedMesh(steelGeo, steelMat, 12);
+    const bands = new THREE.InstancedMesh(bandGeo, bandMat, 12);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const x = Math.cos(ang) * 35;
+      const z = Math.sin(ang) * 35;
+      dummy.position.set(x, 4.4, z);
+      dummy.rotation.set(0, -ang, 0);
+      dummy.scale.set(1, 0.8 + (i % 3) * 0.25, 1);
+      dummy.updateMatrix();
+      cols.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x, 5.2 + (i % 3) * 0.8, z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bands.setMatrixAt(i, dummy.matrix);
+    }
+    cols.computeBoundingSphere();
+    bands.computeBoundingSphere();
+    group.add(cols, bands);
+    disposables.push(steelGeo, steelMat, bandGeo, bandMat);
   } else {
     // Wasteland Tournament Pillars
     const pGeo = new THREE.CylinderGeometry(1.1, 1.4, 8.5, 8);
@@ -226,6 +269,47 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     dome.scale.set(1, 1.25, 1);
     dome.castShadow = true;
     landmark.add(dome);
+  } else if (zone.id === 'cuartel_patrulla_roja') {
+    // Red Ribbon armored HQ bunker facade directly north
+    const hqBase = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 11, 8),
+      new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.45, metalness: 0.62 }),
+    );
+    hqBase.position.set(-lx, 5.5, -36 - lz);
+    const hqTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(24.6, 1.4, 8.4),
+      new THREE.MeshStandardMaterial({
+        color: '#dc2626',
+        emissive: '#991b1b',
+        emissiveIntensity: 0.45,
+        roughness: 0.32,
+        metalness: 0.4,
+      }),
+    );
+    hqTrim.position.set(-lx, 9.2, -36 - lz);
+    const rrBadge = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.6, 2.6, 0.6, 20),
+      new THREE.MeshStandardMaterial({
+        color: '#ef4444',
+        emissive: '#b91c1c',
+        emissiveIntensity: 0.55,
+        roughness: 0.28,
+        metalness: 0.35,
+      }),
+    );
+    rrBadge.rotation.x = Math.PI / 2;
+    rrBadge.position.set(-lx, 6.2, -31.8 - lz);
+    const rrRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.65, 0.22, 8, 24),
+      new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.25, metalness: 0.78 }),
+    );
+    rrRing.position.set(-lx, 6.2, -31.5 - lz);
+    const blastDoor = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 5.2, 0.7),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.35, metalness: 0.8 }),
+    );
+    blastDoor.position.set(-lx, 2.6, -31.9 - lz);
+    landmark.add(hqBase, hqTrim, rrBadge, rrRing, blastDoor);
   } else {
     // Martial Arts Tournament Ring platform centered on arena
     const ring = new THREE.Mesh(
@@ -299,6 +383,68 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
       group.add(spire);
     }
     disposables.push(pillarGeo, pillarMat);
+  } else if (zone.id === 'cuartel_patrulla_roja') {
+    const outerRingGeo = new THREE.RingGeometry(zone.radius - 4.4, zone.radius - 2.6, 48);
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.76,
+    });
+    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.08;
+    group.add(outerRing);
+    disposables.push(outerRingGeo, outerRingMat);
+
+    const innerRingGeo = new THREE.RingGeometry(11.4, 12.6, 40);
+    const innerRingMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.62,
+    });
+    const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.09;
+    group.add(innerRing);
+    disposables.push(innerRingGeo, innerRingMat);
+
+    // Metallic concrete battle deck slabs
+    const deckGeo = new THREE.CylinderGeometry(18, 18.8, 0.2, 24);
+    const deckMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.52, metalness: 0.58 });
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    deck.position.set(0, 0.02, -4);
+    deck.receiveShadow = true;
+    group.add(deck);
+    disposables.push(deckGeo, deckMat);
+
+    // Watchtower warning beacons
+    const beaconGeo = new THREE.SphereGeometry(0.95, 12, 10);
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#ef4444',
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    });
+    const crateGeo = new THREE.BoxGeometry(3.2, 2.2, 2.4);
+    const crateMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.55, metalness: 0.45 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.25;
+      const dist = zone.radius - 7;
+      const bx = Math.cos(ang) * dist;
+      const bz = Math.sin(ang) * dist;
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      beacon.position.set(bx, 9.6, bz);
+      group.add(beacon);
+
+      const crate = new THREE.Mesh(crateGeo, crateMat);
+      crate.position.set(Math.cos(ang) * (dist - 4.5), 1.1, Math.sin(ang) * (dist - 4.5));
+      crate.rotation.y = ang;
+      crate.castShadow = true;
+      group.add(crate);
+    }
+    disposables.push(beaconGeo, beaconMat, crateGeo, crateMat);
   } else if (zone.id !== 'yermo_guerreros') {
     const pondGeo = new THREE.CircleGeometry(11, 24);
     const pondMat = new THREE.MeshPhysicalMaterial({

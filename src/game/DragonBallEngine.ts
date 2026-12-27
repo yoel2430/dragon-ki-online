@@ -80,6 +80,7 @@ export interface HudCallbacks {
   onToggleInventory: () => void;
   onOpenMap: () => void;
   onOpenWish: () => void;
+  onOpenGranPatriarca?: () => void;
   onZoneTransition: (zoneName: string | null) => void;
   onWorldEvent?: (event: import('../shared/types.ts').WorldEventState | null) => void;
 }
@@ -209,7 +210,7 @@ export class DragonBallEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
@@ -245,7 +246,7 @@ export class DragonBallEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight('#bae6fd', 0.75);
+    this.rimLight = new THREE.DirectionalLight('#bae6fd', 0.95);
     this.rimLight.position.set(-22, 18, -32);
     this.scene.add(this.rimLight);
 
@@ -585,8 +586,13 @@ export class DragonBallEngine {
         name: p.name,
         race: p.race,
         powerLevel: p.powerLevel,
+        powerLimitTier: p.powerLimitTier ?? 0,
+        powerLimit: p.powerLimit,
+        totalXp: p.totalXp ?? 0,
+        unlockedSkills: p.unlockedSkills ?? [],
         potentialPoints: p.potentialPoints,
         zeni: p.zeni,
+        gems: p.gems ?? 0,
         upgrades: p.upgrades,
         zoneId: p.zoneId,
         inventory: p.inventory,
@@ -599,6 +605,7 @@ export class DragonBallEngine {
         storyQuestIndex: p.storyQuestIndex,
         unlockedRegions: p.unlockedRegions,
         defeatedRegionalBosses: p.defeatedRegionalBosses,
+        bestExcursionPhase: p.bestExcursionPhase ?? 0,
         dragonBalls: p.dragonBalls,
         hasShenlongPower: p.hasShenlongPower,
         questIndex: p.questIndex,
@@ -1276,6 +1283,10 @@ export class DragonBallEngine {
 
   async interactNpc(): Promise<void> {
     if (!this.playerState) return;
+    if (ZONES[this.currentZoneId].npc.id === 'gran_patriarca') {
+      this.cb.onOpenGranPatriarca?.();
+      return;
+    }
     try {
       const res = await fetch('/api/quest/interact', {
         method: 'POST',
@@ -1298,6 +1309,66 @@ export class DragonBallEngine {
       this.cb.onDialogue(ZONES[this.currentZoneId].npc.name, data.message, data.completed);
     } catch {
       this.cb.onToast('No se pudo hablar con el maestro.', 'warn');
+    }
+  }
+
+  async unlockPowerLimit(): Promise<{ ok: boolean; message?: string }> {
+    if (!this.playerState) return { ok: false };
+    try {
+      const res = await fetch('/api/npc/gran-patriarca/unlock-limit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+      };
+      if (data.ok && data.player) {
+        this.playerState = data.player;
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        soundEngine.playTransform(true);
+        this.cb.onToast(data.message ?? '¡Límite de poder desbloqueado!', 'success');
+        return { ok: true, message: data.message };
+      }
+      this.cb.onToast(data.reason ?? 'No puedes desbloquear tu límite aún.', 'warn');
+      return { ok: false, message: data.reason };
+    } catch {
+      this.cb.onToast('Error al hablar con El Gran Patriarca.', 'warn');
+      return { ok: false };
+    }
+  }
+
+  async buyGemShopItem(offerId: string): Promise<{ ok: boolean; message?: string }> {
+    if (!this.playerState) return { ok: false };
+    try {
+      const res = await fetch('/api/shop/gems/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id, offerId }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+      };
+      if (data.ok && data.player) {
+        this.playerState = data.player;
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        soundEngine.playLoot();
+        this.cb.onToast(data.message ?? 'Compra realizada con Cristales.', 'success');
+        return { ok: true, message: data.message };
+      }
+      this.cb.onToast(data.reason ?? 'No tienes suficientes Cristales Divinos.', 'warn');
+      return { ok: false, message: data.reason };
+    } catch {
+      this.cb.onToast('Error en la Tienda de Cristales.', 'warn');
+      return { ok: false };
     }
   }
 
@@ -1630,6 +1701,57 @@ export class DragonBallEngine {
       return true;
     } catch {
       this.cb.onToast('Error al teletransportarse a la Excursión.', 'warn');
+      return false;
+    }
+  }
+
+  async enterRedRibbonRaid(): Promise<boolean> {
+    if (!this.playerState) return false;
+    try {
+      const res = await fetch('/api/red-ribbon/enter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+        mobs?: MobState[];
+        loot?: LootDrop[];
+        dragonBalls?: WorldDragonBall[];
+        players?: RemotePlayerSnapshot[];
+      };
+      if (!data.ok || !data.player) {
+        this.cb.onToast(data.reason ?? 'No tienes entradas disponibles hoy para el Cuartel RR.', 'warn');
+        return false;
+      }
+      this.cb.onZoneTransition('Cuartel Patrulla Roja');
+      soundEngine.playDash();
+      window.setTimeout(() => {
+        if (!data.player || this.destroyed) return;
+        this.playerState = data.player;
+        this.playerRig.group.position.set(
+          data.player.position.x,
+          data.player.position.y,
+          data.player.position.z,
+        );
+        this.loadZoneVisuals('cuartel_patrulla_roja');
+        if (data.mobs) this.syncMobs(data.mobs);
+        if (data.loot) this.syncLoot(data.loot);
+        this.syncDragonBalls([]);
+        this.syncRemotePlayers([]);
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        this.cb.onToast(data.message ?? '¡Asalto al Cuartel Patrulla Roja iniciado!', 'success');
+      }, 360);
+      window.setTimeout(() => {
+        this.cb.onZoneTransition(null);
+      }, 1050);
+      return true;
+    } catch {
+      this.cb.onToast('Error al entrar al Cuartel Patrulla Roja.', 'warn');
       return false;
     }
   }

@@ -173,12 +173,12 @@ async function bootstrap() {
   });
 
   app.post('/api/shenlong/wish', (req, res) => {
-    const { playerId, wishId } = req.body as { playerId?: string; wishId?: WishId };
+    const { playerId, wishId, wishIds } = req.body as { playerId?: string; wishId?: WishId; wishIds?: WishId[] };
     if (!playerId || !wishId) {
       res.status(400).json({ ok: false, reason: 'Parámetros inválidos.' });
       return;
     }
-    const result = gameServer.summonWish(playerId, wishId);
+    const result = gameServer.summonWish(playerId, wishId, wishIds);
     res.status(result.ok ? 200 : 400).json(result);
   });
 
@@ -251,9 +251,9 @@ async function bootstrap() {
   });
 
   app.post('/api/clan/create', (req, res) => {
-    const { playerId, name, tag } = req.body as { playerId?: string; name?: string; tag?: string };
+    const { playerId, name, tag, payWith } = req.body as { playerId?: string; name?: string; tag?: string; payWith?: 'zeni' | 'gems' };
     if (!playerId || !name || !tag) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
-    const result = gameServer.createClan(playerId, name, tag);
+    const result = gameServer.createClan(playerId, name, tag, payWith === 'gems' ? 'gems' : 'zeni');
     res.status(result.ok ? 200 : 400).json(result);
   });
 
@@ -340,50 +340,9 @@ async function bootstrap() {
     res.json(gameServer.cancelTrade(playerId));
   });
 
-  // --- Fase 15: Mazmorra Patrulla Roja, Escolta, Cofres Ocultos y Habitación del Tiempo ---
+  // --- Actividades Diarias: Cofres Ocultos y Habitación del Tiempo ---
   app.get('/api/adventure/state/:playerId', (req, res) => {
     res.json(gameServer.getAdventureState(req.params.playerId));
-  });
-
-  app.post('/api/adventure/dungeon/start', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    const result = gameServer.startDungeon(playerId);
-    res.status(result.ok ? 200 : 400).json(result);
-  });
-
-  app.post('/api/adventure/dungeon/attack', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    const result = gameServer.attackDungeonWave(playerId);
-    res.status(result.ok ? 200 : 400).json(result);
-  });
-
-  app.post('/api/adventure/dungeon/claim', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    const result = gameServer.claimDungeonChest(playerId);
-    res.status(result.ok ? 200 : 400).json(result);
-  });
-
-  app.post('/api/adventure/dungeon/leave', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    res.json(gameServer.leaveDungeon(playerId));
-  });
-
-  app.post('/api/adventure/escort/start', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    const result = gameServer.startEscort(playerId);
-    res.status(result.ok ? 200 : 400).json(result);
-  });
-
-  app.post('/api/adventure/escort/defend', (req, res) => {
-    const { playerId } = req.body as { playerId?: string };
-    if (!playerId) return void res.status(400).json({ ok: false });
-    const result = gameServer.defendEscortAmbush(playerId);
-    res.status(result.ok ? 200 : 400).json(result);
   });
 
   app.post('/api/adventure/chest/open', (req, res) => {
@@ -400,11 +359,18 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
-  // --- Excursión Dimensional en Tiempo Real (con Llave de Jefes Únicos) ---
+  // --- Excursión Dimensional & Cuartel Patrulla Roja 3D en Tiempo Real ---
   app.post('/api/excursion/enter', (req, res) => {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false });
     const result = gameServer.enterExcursion(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/red-ribbon/enter', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.enterRedRibbonRaid(playerId);
     res.status(result.ok ? 200 : 400).json(result);
   });
 
@@ -459,6 +425,180 @@ async function bootstrap() {
       return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
     }
     const result = gameServer.completeBounty(playerId, bountyId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/npc/gran-patriarca/unlock-limit', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) {
+      return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    }
+    const result = gameServer.unlockPowerLimit(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/shop/gems/buy', (req, res) => {
+    const { playerId, offerId } = req.body as { playerId?: string; offerId?: string };
+    if (!playerId || !offerId) {
+      return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    }
+    const result = gameServer.buyGemShopItem(playerId, offerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // --- NRO Skills, Master Books & Secret Scroll ---
+  app.get('/api/master/books/:playerId', (req, res) => {
+    const result = gameServer.getMasterBooks(req.params.playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/master/buy-book', (req, res) => {
+    const { playerId, bookId, payWith } = req.body as { playerId?: string; bookId?: string; payWith?: 'zeni' | 'gems' };
+    if (!playerId || !bookId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.buySkillBook(playerId, bookId, payWith === 'gems' ? 'gems' : 'zeni');
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/skills/learn-book', (req, res) => {
+    const { playerId, bookId } = req.body as { playerId?: string; bookId?: string };
+    if (!playerId || !bookId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.learnSkillBook(playerId, bookId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/skills/craft-secret', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.craftSecretScroll(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // --- Equipment Forge (+1..+8, Safeguard, Star Perforation, Gem Socketing) ---
+  app.post('/api/forge/enhance', (req, res) => {
+    const { playerId, itemId, useSafeguard } = req.body as { playerId?: string; itemId?: ItemId; useSafeguard?: boolean };
+    if (!playerId || !itemId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.enhanceEquipment(playerId, itemId, Boolean(useSafeguard));
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/forge/perforate', (req, res) => {
+    const { playerId, itemId } = req.body as { playerId?: string; itemId?: ItemId };
+    if (!playerId || !itemId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.perforateEquipmentStar(playerId, itemId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/forge/socket', (req, res) => {
+    const { playerId, itemId, gemColor } = req.body as { playerId?: string; itemId?: ItemId; gemColor?: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white' };
+    if (!playerId || !itemId || !gemColor) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.socketEquipmentGem(playerId, itemId, gemColor);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/forge/buy-gem', (req, res) => {
+    const { playerId, gemColor } = req.body as { playerId?: string; gemColor?: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white' };
+    if (!playerId || !gemColor) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.buyStarGem(playerId, gemColor);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/forge/buy-safeguard', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.buySafeguardStone(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/shenlong/toggle-aura', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.toggleShenlongAura(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // --- Metamoru / Potara Player Fusion & Copilot Support ---
+  app.post('/api/fusion/learn-dance', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.learnFusionDance(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/fusion/request', (req, res) => {
+    const { playerId, targetPlayerId, kind } = req.body as { playerId?: string; targetPlayerId?: string; kind?: 'dance' | 'pothala' };
+    if (!playerId || !targetPlayerId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.requestPlayerFusion(playerId, targetPlayerId, kind === 'pothala' ? 'pothala' : 'dance');
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/fusion/respond', (req, res) => {
+    const { playerId, requestId, accept } = req.body as { playerId?: string; requestId?: string; accept?: boolean };
+    if (!playerId || !requestId) return void res.status(400).json({ ok: false });
+    const result = gameServer.respondPlayerFusion(playerId, requestId, Boolean(accept));
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/fusion/copilot', (req, res) => {
+    const { playerId, action } = req.body as { playerId?: string; action?: 'heal' | 'recharge_ki' | 'support_blast' };
+    if (!playerId || !action) return void res.status(400).json({ ok: false });
+    const result = gameServer.copilotSupportAction(playerId, action);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // --- Clans (Bang Hội): Ranks, Senzu Donations, Leader Teleport, Dungeon & War ---
+  app.post('/api/clan/promote', (req, res) => {
+    const { playerId, targetMemberId, role } = req.body as { playerId?: string; targetMemberId?: string; role?: 'captain' | 'member' };
+    if (!playerId || !targetMemberId || !role) return void res.status(400).json({ ok: false });
+    const result = gameServer.promoteClanMember(playerId, targetMemberId, role);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/kick', (req, res) => {
+    const { playerId, targetMemberId } = req.body as { playerId?: string; targetMemberId?: string };
+    if (!playerId || !targetMemberId) return void res.status(400).json({ ok: false });
+    const result = gameServer.kickClanMember(playerId, targetMemberId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/teleport-leader', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.teleportToClanLeader(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/senzu/request', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.requestClanSenzu(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/senzu/donate', (req, res) => {
+    const { playerId, requestId } = req.body as { playerId?: string; requestId?: string };
+    if (!playerId || !requestId) return void res.status(400).json({ ok: false });
+    const result = gameServer.donateClanSenzu(playerId, requestId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/dungeon/red-ribbon', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.enterClanRedRibbonDungeon(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/war/join', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.startOrJoinClanWar(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/clan/war/capture', (req, res) => {
+    const { playerId, crystalId } = req.body as { playerId?: string; crystalId?: 'norte' | 'centro' | 'sur' };
+    if (!playerId || !crystalId) return void res.status(400).json({ ok: false });
+    const result = gameServer.captureClanWarCrystal(playerId, crystalId);
     res.status(result.ok ? 200 : 400).json(result);
   });
 

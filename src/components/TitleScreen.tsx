@@ -11,7 +11,6 @@ interface TitleScreenProps {
   onSelectRace: (race: RaceId) => void;
   onChangeAppearance: (appearance: AppearanceConfig) => void;
   onStart: (name: string, race: RaceId, slotId: SaveSlotId, appearance: AppearanceConfig) => void;
-  onOpenScripts: () => void;
   starting: boolean;
 }
 
@@ -21,7 +20,6 @@ export function TitleScreen({
   onSelectRace,
   onChangeAppearance,
   onStart,
-  onOpenScripts,
   starting,
 }: TitleScreenProps) {
   const [slots, setSlots] = useState<SaveSlotSummary[]>(() => DragonBallEngine.listSaveSlots());
@@ -267,14 +265,6 @@ export function TitleScreen({
               : currentSlot && !currentSlot.empty
                 ? `Continuar (${activeSlot})`
                 : `Jugar (${activeSlot})`}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenScripts}
-            className="mt-2 w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 font-display text-xs font-semibold text-amber-300 transition-colors hover:border-amber-400 hover:text-amber-200"
-          >
-            Ver y copiar scripts de Roblox Studio (Fases 1–17)
           </button>
         </form>
       </div>

@@ -1,8 +1,9 @@
-import { Backpack, Heart, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
+import { Backpack, Gem, Heart, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   AMULET_CATALOG,
   AMULET_IDS,
+  GEM_SHOP_ITEMS,
   ITEM_CATALOG,
   RARITY_CONFIG,
   SENZU_LEVEL_TABLE,
@@ -23,10 +24,11 @@ import type {
 
 interface InventoryShopModalProps {
   player: PlayerState;
-  initialTab?: 'bag' | 'shop' | 'upgrade' | 'amulets';
+  initialTab?: 'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets';
   onUseConsumable: (kind: 'use_senzu' | 'use_capsule') => void;
   onToggleEquip: (itemId: ItemId) => void;
   onBuy: (itemId: ItemId) => void;
+  onBuyGemOffer?: (offerId: string) => Promise<{ ok: boolean; message?: string }>;
   onUpgradeStar: (itemId: ItemId) => Promise<{ ok: boolean; upgraded?: boolean; message?: string }>;
   onBuyAmulet: (amuletId: AmuletId, durationKey: AmuletDurationKey) => Promise<{ ok: boolean; message?: string }>;
   onUpgradeSenzu: () => Promise<{ ok: boolean; message?: string }>;
@@ -60,12 +62,14 @@ export function InventoryShopModal({
   onUseConsumable,
   onToggleEquip,
   onBuy,
+  onBuyGemOffer,
   onUpgradeStar,
   onBuyAmulet,
   onUpgradeSenzu,
   onClose,
 }: InventoryShopModalProps) {
-  const [tab, setTab] = useState<'bag' | 'shop' | 'upgrade' | 'amulets'>(initialTab);
+  const [tab, setTab] = useState<'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets'>(initialTab);
+  const [gemBusy, setGemBusy] = useState(false);
   const [nowEpoch, setNowEpoch] = useState(() => Date.now());
   const [amuletBusy, setAmuletBusy] = useState(false);
 
@@ -114,6 +118,10 @@ export function InventoryShopModal({
               Saldo:{' '}
               <span className="font-mono-num font-bold text-amber-400">
                 {player.zeni.toLocaleString('es-ES')} Zeni
+              </span>{' '}
+              · Cristales:{' '}
+              <span className="font-mono-num font-bold text-cyan-300">
+                {(player.gems ?? 0).toLocaleString('es-ES')}
               </span>{' '}
               · Piedras ★:{' '}
               <span className="font-mono-num font-bold text-purple-300">
@@ -217,6 +225,18 @@ export function InventoryShopModal({
           >
             <ShoppingBag className="h-3.5 w-3.5" />
             <span>Tienda NPC</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('gems')}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold transition-colors ${
+              tab === 'gems'
+                ? 'bg-cyan-400 text-slate-950'
+                : 'bg-slate-900/80 text-cyan-200 hover:text-white'
+            }`}
+          >
+            <Gem className="h-3.5 w-3.5" />
+            <span>Cristales ({player.gems ?? 0})</span>
           </button>
         </div>
 
@@ -617,6 +637,62 @@ export function InventoryShopModal({
                 </div>
               );
             })}
+
+          {tab === 'gems' && (
+            <div className="space-y-2.5">
+              <div className="rounded-xl border border-cyan-400/40 bg-cyan-950/30 p-3 text-xs text-cyan-100">
+                Los <span className="font-bold text-cyan-300">Cristales Divinos</span> son una moneda rara: se consiguen derrotando <span className="font-semibold">Super Bosses (+5)</span>, <span className="font-semibold">Jefes de Zona (+2)</span>, <span className="font-semibold">Jefes de Excursión (+2+)</span>, <span className="font-semibold">Misiones de Jefe (+2)</span> y raramente de <span className="font-semibold">Élites (5%)</span> e <span className="font-semibold">Invasores (35%)</span>.
+              </div>
+              {GEM_SHOP_ITEMS.map((offer) => {
+                const owned = player.gems ?? 0;
+                const ownsPotara =
+                  offer.itemId === 'pendientes_pothala' &&
+                  player.inventory.some((i) => i.id === 'pendientes_pothala' && i.count > 0);
+                const canBuy = !gemBusy && !ownsPotara && owned >= offer.priceGems;
+                return (
+                  <div
+                    key={offer.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                      offer.highlight
+                        ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-950/60 to-purple-950/40'
+                        : 'border-white/10 bg-slate-950/75'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Gem className="h-4 w-4 text-cyan-300" />
+                        <span className="font-display text-sm font-bold text-white">
+                          {offer.name}
+                        </span>
+                        {offer.highlight && (
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                            Sin Cooldown
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-300">{offer.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canBuy}
+                      onClick={async () => {
+                        if (!onBuyGemOffer) return;
+                        setGemBusy(true);
+                        try {
+                          await onBuyGemOffer(offer.id);
+                        } finally {
+                          setGemBusy(false);
+                        }
+                      }}
+                      className="shrink-0 rounded-lg bg-cyan-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
+                    >
+                      {ownsPotara ? 'Adquirido' : `${offer.priceGems} Cristales`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

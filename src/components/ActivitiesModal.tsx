@@ -1,36 +1,37 @@
-import { Clock, Gift, KeyRound, ShieldAlert, Swords, Truck, X } from 'lucide-react';
+import { Clock, Gift, KeyRound, Skull, Swords, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { EXCURSION_CONSTANTS, HIDDEN_CHESTS, getExcursionOddsForPhase } from '../shared/gameConfig.ts';
-import type {
-  DailyActivitiesState,
-  DungeonState,
-  EscortState,
-  PlayerState,
-} from '../shared/types.ts';
+import {
+  EXCURSION_CONSTANTS,
+  HIDDEN_CHESTS,
+  RED_RIBBON_CONSTANTS,
+  getExcursionOddsForPhase,
+  getRedRibbonOddsForPhase,
+} from '../shared/gameConfig.ts';
+import type { DailyActivitiesState, PlayerState } from '../shared/types.ts';
 
 interface ActivitiesModalProps {
   player: PlayerState;
   onPlayerSync: (p: PlayerState) => void;
   onEnterExcursion: () => Promise<boolean>;
+  onEnterRedRibbonRaid: () => Promise<boolean>;
   onToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   onClose: () => void;
 }
 
-type TabKey = 'excursion' | 'dungeon' | 'escort' | 'chests';
+type TabKey = 'excursion' | 'red_ribbon' | 'chests';
 
 export function ActivitiesModal({
   player,
   onPlayerSync,
   onEnterExcursion,
+  onEnterRedRibbonRaid,
   onToast,
   onClose,
 }: ActivitiesModalProps) {
-  const [tab, setTab] = useState<TabKey>('excursion');
+  const [tab, setTab] = useState<TabKey>('red_ribbon');
   const [daily, setDaily] = useState<DailyActivitiesState | null>(
     player.dailyActivities ?? null,
   );
-  const [dungeon, setDungeon] = useState<DungeonState | null>(null);
-  const [escort, setEscort] = useState<EscortState | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -39,14 +40,10 @@ export function ActivitiesModal({
       const data = (await res.json()) as {
         ok: boolean;
         daily?: DailyActivitiesState;
-        dungeon?: DungeonState | null;
-        escort?: EscortState | null;
         player?: PlayerState;
       };
       if (data.ok) {
         if (data.daily) setDaily(data.daily);
-        setDungeon(data.dungeon ?? null);
-        setEscort(data.escort ?? null);
         if (data.player) onPlayerSync(data.player);
       }
     } catch {
@@ -76,13 +73,9 @@ export function ActivitiesModal({
         reason?: string;
         message?: string;
         daily?: DailyActivitiesState;
-        dungeon?: DungeonState | null;
-        escort?: EscortState | null;
         player?: PlayerState;
       };
       if (data.daily) setDaily(data.daily);
-      if (data.dungeon !== undefined) setDungeon(data.dungeon);
-      if (data.escort !== undefined) setEscort(data.escort);
       if (data.player) onPlayerSync(data.player);
       if (!data.ok && data.reason) onToast(data.reason, 'warn');
       else if (data.message) onToast(data.message, 'success');
@@ -97,8 +90,7 @@ export function ActivitiesModal({
   const tcMin = Math.floor(tcSecs / 60);
   const tcRem = tcSecs % 60;
   const keyCount = player.inventory.find((i) => i.id === 'llave_excursion')?.count ?? 0;
-  const dgRemainSecs =
-    dungeon && dungeon.active ? Math.max(0, Math.ceil((dungeon.endsAt - Date.now()) / 1000)) : 0;
+  const rrEntriesLeft = daily?.dungeonEntriesLeft ?? RED_RIBBON_CONSTANTS.DAILY_LIMIT;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
@@ -107,10 +99,10 @@ export function ActivitiesModal({
         <div className="flex items-start justify-between border-b border-white/10 pb-3.5">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Aventuras Diarias y Mazmorras
+              Aventuras Diarias e Incursiones 3D
             </h2>
             <p className="mt-0.5 text-xs text-slate-300">
-              Cuartel Patrulla Roja ({daily?.dungeonEntriesLeft ?? 2}/2 hoy) · Habitación del Tiempo:{' '}
+              Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT} hoy) · Habitación del Tiempo:{' '}
               <span className="font-mono-num font-bold text-sky-300">
                 {tcMin}:{tcRem.toString().padStart(2, '0')}
               </span>
@@ -130,6 +122,18 @@ export function ActivitiesModal({
         <div className="mt-3.5 flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={() => setTab('red_ribbon')}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold ${
+              tab === 'red_ribbon'
+                ? 'bg-red-500 text-white'
+                : 'bg-slate-900/80 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Swords className="h-3.5 w-3.5" />
+            <span>Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('excursion')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold ${
               tab === 'excursion'
@@ -139,30 +143,6 @@ export function ActivitiesModal({
           >
             <KeyRound className="h-3.5 w-3.5" />
             <span>Excursión ({keyCount})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('dungeon')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold ${
-              tab === 'dungeon'
-                ? 'bg-red-500 text-white'
-                : 'bg-slate-900/80 text-slate-300 hover:text-white'
-            }`}
-          >
-            <Swords className="h-3.5 w-3.5" />
-            <span>Cuartel Patrulla Roja</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('escort')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold ${
-              tab === 'escort'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-900/80 text-slate-300 hover:text-white'
-            }`}
-          >
-            <Truck className="h-3.5 w-3.5" />
-            <span>Escolta de Carga</span>
           </button>
           <button
             type="button"
@@ -180,6 +160,95 @@ export function ActivitiesModal({
 
         {/* Body */}
         <div className="mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
+          {tab === 'red_ribbon' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-red-400/55 bg-slate-950/85 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="max-w-[460px]">
+                    <h3 className="flex items-center gap-1.5 font-display text-base font-bold text-red-300">
+                      <Skull className="h-4 w-4 text-amber-300" />
+                      <span>Asalto al Cuartel Patrulla Roja (Mapa 3D Difícil)</span>
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-300">
+                      Entra en tiempo real con tu Discípulo a la fortaleza militar de la Patrulla Roja. Enemigos mucho más fuertes que en la Excursión Dimensional ({RED_RIBBON_CONSTANTS.HP_MULT}× HP · {RED_RIBBON_CONSTANTS.ATK_MULT}× ATK), pero con recompensas muy superiores.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-red-400/40 bg-red-950/40 px-3 py-1.5 text-center">
+                    <div className="text-[10px] uppercase tracking-wider text-red-200">Hoy</div>
+                    <div className="font-mono-num text-lg font-bold text-amber-300">
+                      {rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                  <div className="rounded-lg border border-cyan-400/25 bg-cyan-950/25 p-2">
+                    <div className="text-slate-300">Jefe de Fase</div>
+                    <div className="font-mono-num font-bold text-cyan-300">+{RED_RIBBON_CONSTANTS.BOSS_GEMS_BASE} Cristales</div>
+                  </div>
+                  <div className="rounded-lg border border-amber-400/25 bg-amber-950/25 p-2">
+                    <div className="text-slate-300">Bono Zeni</div>
+                    <div className="font-mono-num font-bold text-amber-300">+{Math.round((RED_RIBBON_CONSTANTS.ZENI_MULT - 1) * 100)}% Zeni</div>
+                  </div>
+                  <div className="rounded-lg border border-emerald-400/25 bg-emerald-950/25 p-2">
+                    <div className="text-slate-300">Bono Poder</div>
+                    <div className="font-mono-num font-bold text-emerald-300">+{Math.round((RED_RIBBON_CONSTANTS.PL_MULT - 1) * 100)}% PL</div>
+                  </div>
+                  <div className="rounded-lg border border-purple-400/25 bg-purple-950/25 p-2">
+                    <div className="text-slate-300">Llave Excursión</div>
+                    <div className="font-mono-num font-bold text-purple-300">{RED_RIBBON_CONSTANTS.BOSS_KEY_DROP_PCT}% Jefe</div>
+                  </div>
+                </div>
+
+                <div className="mt-3 rounded-lg border border-white/10 bg-slate-900/60 p-2.5">
+                  <div className="text-[11px] font-semibold text-red-200">
+                    Jefes cada 3 Fases: Comandante Rojo · General Blue · Tao Pai Pai · Androide 16 · Cell Perfecto
+                  </div>
+                  <div className="mt-2 text-[10px] font-semibold text-amber-200">
+                    Probabilidades Mejoradas de Equipo por Fase
+                  </div>
+                  <div className="mt-1 space-y-1 text-[10px]">
+                    {[1, 3, 5, 7, 10].map((ph) => {
+                      const o = getRedRibbonOddsForPhase(ph);
+                      return (
+                        <div key={ph} className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                          <span className="font-bold text-white">Fase {ph}{ph >= 10 ? '+' : ''}</span>
+                          <span className="flex flex-wrap gap-2 font-mono-num">
+                            <span className="text-slate-400">Com {o.comun}%</span>
+                            <span className="text-emerald-300">Raro {o.raro}%</span>
+                            <span className="text-sky-300">Épico {o.epico}%</span>
+                            <span className="text-purple-300">Leg {o.legendario}%</span>
+                            <span className="text-amber-300">Act {o.activado}%</span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-400">
+                    15 minutos por asalto · Piedras ★ extra · Hasta 45% probabilidad de Esfera por Jefe.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy || rrEntriesLeft <= 0}
+                    onClick={() => {
+                      setBusy(true);
+                      void onEnterRedRibbonRaid().then((ok) => {
+                        setBusy(false);
+                        if (ok) onClose();
+                      });
+                    }}
+                    className="rounded-xl bg-gradient-to-r from-red-600 to-rose-500 px-4 py-2 font-display text-xs font-bold text-white hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500"
+                  >
+                    {rrEntriesLeft > 0 ? 'Entrar al Cuartel (3D)' : 'Sin Entradas Hoy'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'excursion' && (
             <div className="space-y-3">
               <div className="rounded-xl border border-purple-400/50 bg-slate-950/85 p-4">
@@ -190,7 +259,7 @@ export function ActivitiesModal({
                       <span>Excursión Dimensional (Mapa 3D Aparte)</span>
                     </h3>
                     <p className="mt-1 text-xs text-slate-300">
-                      Te teletransporta en tiempo real a la Grieta Cósmica con tu Discípulo. Supera fases progresivas cada vez más difíciles (Jefe cada 3 fases): mientras más lejos llegues, mayores rarezas, Zeni, Piedras ★ y Esferas del Dragón caerán al suelo.
+                      Te teletransporta en tiempo real a la Grieta Cósmica con tu Discípulo. Supera fases progresivas cada vez más difíciles (Jefe cada 3 fases): mientras más lejos llegues, mayores rarezas, Zeni, Piedras ★, Cristales Divinos y Esferas del Dragón caerán al suelo.
                     </p>
                   </div>
                   <div className="rounded-lg border border-amber-400/40 bg-amber-950/35 px-3 py-1.5 text-center">
@@ -257,172 +326,6 @@ export function ActivitiesModal({
                   </button>
                 </div>
               </div>
-            </div>
-          )}
-
-          {tab === 'dungeon' && (
-            <div className="space-y-3">
-              {!dungeon || !dungeon.active ? (
-                <div className="rounded-xl border border-red-400/35 bg-slate-950/75 p-4">
-                  <h3 className="font-display text-base font-bold text-red-300">
-                    Cuartel de la Patrulla Roja (Doanh Trại)
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-300">
-                    Mazmorra cooperativa de 3 salas con límite de 15 minutos y máximo 2 entradas diarias por jugador. Avanza oleada por oleada hasta derrotar al Comandante Rojo y abrir el cofre con equipo de alta rareza.
-                  </p>
-                  {dungeon?.lastMessage && (
-                    <p className="mt-2 text-xs font-semibold text-amber-300">{dungeon.lastMessage}</p>
-                  )}
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="font-mono-num text-xs text-slate-300">
-                      Entradas disponibles hoy:{' '}
-                      <strong className="text-amber-300">{daily?.dungeonEntriesLeft ?? 2}/2</strong>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy || (daily?.dungeonEntriesLeft ?? 0) <= 0}
-                      onClick={() => void callAction('/api/adventure/dungeon/start', {})}
-                      className="rounded-xl bg-red-500 px-4 py-2 font-display text-xs font-bold text-white hover:bg-red-400 disabled:bg-slate-800 disabled:text-slate-500"
-                    >
-                      Entrar al Cuartel RR
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3 rounded-xl border border-red-400/50 bg-slate-950/85 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-bold text-red-300">
-                      {dungeon.rooms[dungeon.currentRoom - 1].name}
-                    </h3>
-                    <span className="font-mono-num text-xs text-amber-300">
-                      Tiempo: {Math.floor(dgRemainSecs / 60)}:{(dgRemainSecs % 60).toString().padStart(2, '0')}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {dungeon.rooms.map((r) => (
-                      <div
-                        key={r.room}
-                        className={`rounded-lg border p-2 text-center text-[11px] ${
-                          r.room === dungeon.currentRoom && !dungeon.completed
-                            ? 'border-red-400 bg-red-950/45 text-white'
-                            : r.enemiesRemaining === 0
-                              ? 'border-emerald-400/60 bg-emerald-950/35 text-emerald-300'
-                              : 'border-white/10 bg-slate-900/70 text-slate-400'
-                        }`}
-                      >
-                        <div className="font-bold">Sala {r.room}</div>
-                        <div className="font-mono-num">
-                          {r.enemiesRemaining}/{r.enemiesTotal}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {dungeon.lastMessage && (
-                    <p className="text-xs font-semibold text-amber-200">{dungeon.lastMessage}</p>
-                  )}
-
-                  <div className="flex flex-wrap gap-2">
-                    {!dungeon.completed ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void callAction('/api/adventure/dungeon/attack', {})}
-                        className="rounded-xl bg-red-500 px-4 py-2 font-display text-xs font-bold text-white hover:bg-red-400"
-                      >
-                        Atacar Oleada
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busy || dungeon.chestClaimed}
-                        onClick={() => void callAction('/api/adventure/dungeon/claim', {})}
-                        className="rounded-xl bg-amber-500 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-amber-400"
-                      >
-                        Abrir Cofre de Recompensas
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void callAction('/api/adventure/dungeon/leave', {})}
-                      className="rounded-xl bg-slate-800 px-4 py-2 font-display text-xs font-semibold text-slate-300 hover:bg-slate-700"
-                    >
-                      Salir
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'escort' && (
-            <div className="rounded-xl border border-amber-400/35 bg-slate-950/75 p-4">
-              <h3 className="font-display text-base font-bold text-amber-300">
-                Misión de Transporte / Escolta de Carga
-              </h3>
-              <p className="mt-1 text-xs text-slate-300">
-                Acompaña la nave de carga desde la zona actual hasta el punto de entrega y repele las emboscadas de bandidos para ganar +4,500 Zeni, +22 PotentialPoints y +1,200 PL.
-              </p>
-
-              {!escort || !escort.active ? (
-                <div className="mt-3 space-y-2">
-                  {escort?.lastMessage && (
-                    <p className={`text-xs font-semibold ${escort.completed ? 'text-emerald-300' : 'text-red-300'}`}>
-                      {escort.lastMessage}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void callAction('/api/adventure/escort/start', {})}
-                    className="rounded-xl bg-amber-500 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-amber-400"
-                  >
-                    Iniciar Escolta
-                  </button>
-                </div>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  <div className="flex items-center justify-between text-xs text-slate-200">
-                    <span>{escort.fromZoneName} → {escort.toZoneName}</span>
-                    <span className="font-mono-num font-bold text-amber-300">
-                      {Math.round(escort.progressPct)}%
-                    </span>
-                  </div>
-                  <div className="h-2.5 overflow-hidden rounded-full bg-slate-900">
-                    <div
-                      className="h-full bg-amber-400 transition-all"
-                      style={{ width: `${Math.min(100, escort.progressPct)}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-emerald-300">
-                      Integridad Carga: {escort.cartHp}/{escort.cartMaxHp} HP
-                    </span>
-                    {escort.ambushActive && (
-                      <span className="flex items-center gap-1 font-bold text-red-400">
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                        ¡Emboscada ({escort.ambushBanditsRemaining})!
-                      </span>
-                    )}
-                  </div>
-                  {escort.lastMessage && (
-                    <p className="text-xs font-semibold text-amber-200">{escort.lastMessage}</p>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void callAction('/api/adventure/escort/defend', {})}
-                    className={`rounded-xl px-4 py-2 font-display text-xs font-bold ${
-                      escort.ambushActive
-                        ? 'bg-red-500 text-white hover:bg-red-400'
-                        : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
-                    }`}
-                  >
-                    {escort.ambushActive ? 'Repeler Bandido' : 'Escolta Rápida (+Avance)'}
-                  </button>
-                </div>
-              )}
             </div>
           )}
 

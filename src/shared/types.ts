@@ -6,11 +6,16 @@ export type ZoneId =
   | 'planeta_namek'
   | 'planeta_yardrat'
   | 'yermo_guerreros'
-  | 'excursion_dimensional';
+  | 'planeta_kaio'
+  | 'mundo_androide'
+  | 'reino_supremo'
+  | 'planeta_bills'
+  | 'excursion_dimensional'
+  | 'cuartel_patrulla_roja';
 
 export type StatKey = 'maxHp' | 'maxKi' | 'attack' | 'defense' | 'critChance';
 
-export type SkillSlot = 1 | 2 | 3 | 4 | 5;
+export type SkillSlot = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type ItemId =
   | 'senzu'
@@ -41,8 +46,47 @@ export interface EquipmentSubStats {
 
 export interface EquipmentRollData {
   rarity: EquipmentRarity;
-  stars: number; // 0..7
+  stars: number; // 0..7 (perforated star slots)
+  enhanceLevel?: number; // 0..8 (+96% base stat at +8)
+  socketedGems?: Array<'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white'>;
+  starPityCount?: number;
   subStats: EquipmentSubStats;
+}
+
+export interface OwnedSkillBook {
+  bookId: string;
+  skillId: string;
+  targetLevel: number;
+  count: number;
+}
+
+export interface PlayerBuffState {
+  kaiokenUntil?: number;
+  kaiokenBonusPct?: number;
+  shieldUntil?: number;
+  shieldHp?: number;
+  regenUntil?: number;
+  guaranteedCritsLeft?: number;
+  furyUntil?: number;
+  furyBonusPct?: number;
+  transformEndsAt?: number;
+  transformDamageMult?: number;
+  transformHpBonus?: number;
+  readingUntil?: number;
+  readingSkillName?: string;
+}
+
+export interface SummonedPetState {
+  active: boolean;
+  name: string;
+  zoneId: ZoneId;
+  position: Vec3;
+  rotationY: number;
+  hp: number;
+  maxHp: number;
+  attack: number;
+  endsAt: number;
+  lastAttackAt: number;
 }
 
 export type EquipmentSlot = 'armor' | 'accessory' | 'pants' | 'boots' | 'gloves' | 'radar';
@@ -131,6 +175,36 @@ export interface FusionState {
   endsAt: number;
   cooldownUntil: number;
   bonusDamageMult: number;
+  partnerId?: string;
+  partnerName?: string;
+  partnerRace?: RaceId;
+  isCopilot?: boolean;
+  bonusCritPct?: number;
+  statFormula?: 'disciple_dance' | 'disciple_potara' | 'player_dance' | 'player_potara';
+  danceStartedAt?: number;
+  partnerStatsBonus?: { maxHp: number; maxKi: number; attack: number; defense: number };
+}
+
+export interface FusionRequestState {
+  id: string;
+  fromId: string;
+  fromName: string;
+  fromRace: RaceId;
+  fromPL: number;
+  toId: string;
+  kind: 'dance' | 'pothala';
+  createdAt: number;
+  expiresAt: number;
+}
+
+export type ClanRole = 'leader' | 'captain' | 'member';
+
+export interface ClanPassiveBuffs {
+  plGainPct: number;
+  hpKiPct: number;
+  dmgDefPct: number;
+  bossDropPct: number;
+  allStatsPct: number;
 }
 
 export interface ClanMemberInfo {
@@ -138,7 +212,10 @@ export interface ClanMemberInfo {
   name: string;
   race: RaceId;
   powerLevel: number;
-  role: 'leader' | 'member';
+  role: ClanRole;
+  contribution?: number;
+  online?: boolean;
+  zoneId?: ZoneId;
 }
 
 export interface ClanChatMessage {
@@ -146,6 +223,11 @@ export interface ClanChatMessage {
   sender: string;
   text: string;
   at: number;
+  kind?: 'chat' | 'system' | 'senzu_request';
+  requestId?: string;
+  requestedBy?: string;
+  donatedCount?: number;
+  targetCount?: number;
 }
 
 export interface ClanState {
@@ -155,11 +237,46 @@ export interface ClanState {
   leaderId: string;
   leaderName: string;
   level: number;
+  xp?: number;
+  xpToNext?: number;
+  maxMembers?: number;
   donations: number;
+  treasuryZeni?: number;
+  treasuryGems?: number;
+  emblemColor?: string;
   members: ClanMemberInfo[];
   chatLog: ClanChatMessage[];
   defBonusPct: number;
   kiRegenBonusPct: number;
+  passiveBuffs?: ClanPassiveBuffs;
+  dungeonLastRunDay?: string;
+  supremeTitleUntil?: number;
+  warWins?: number;
+}
+
+export interface ClanWarCrystal {
+  id: 'norte' | 'centro' | 'sur';
+  name: string;
+  ownerClanId: string | null;
+  ownerClanTag: string | null;
+  ownerClanName: string | null;
+  capturePct: number;
+  color: string;
+}
+
+export interface ClanWarState {
+  active: boolean;
+  warId: string;
+  startedAt: number;
+  endsAt: number;
+  targetScore: number;
+  clanA: { id: string; name: string; tag: string; score: number; members: string[] } | null;
+  clanB: { id: string; name: string; tag: string; score: number; members: string[] } | null;
+  crystals: ClanWarCrystal[];
+  winnerClanId: string | null;
+  winnerClanName: string | null;
+  statusText: string;
+  nextScheduleText: string;
 }
 
 export interface PartyMemberState {
@@ -226,7 +343,13 @@ export interface TradeSessionState {
   message?: string;
 }
 
-export type WishId = 'power_boost' | 'zeni_fortune' | 'exclusive_power';
+export type WishId =
+  | 'power_boost'
+  | 'zeni_fortune'
+  | 'exclusive_power'
+  | 'skill_book_high'
+  | 'mythic_gear'
+  | 'disciple_boost';
 
 export interface Vec3 {
   x: number;
@@ -324,10 +447,13 @@ export interface PlayerState {
   name: string;
   race: RaceId;
   powerLevel: number;
+  powerLimitTier?: number; // 0..6 (unlocked with El Gran Patriarca in Namek)
+  powerLimit?: number; // Current PL cap
   totalXp?: number;
   unlockedSkills?: string[];
   potentialPoints: number;
   zeni: number;
+  gems?: number; // Moneda especial: Cristales Divinos (difícil de conseguir)
   stats: CharacterStats;
   upgrades: StatUpgrades;
   zoneId: ZoneId;
@@ -349,6 +475,17 @@ export interface PlayerState {
   defeatedRegionalBosses?: string[];
   excursion?: ExcursionRunState | null;
   bestExcursionPhase?: number;
+  skillLevels?: Record<string, number>;
+  skillBooks?: OwnedSkillBook[];
+  scrollFragments?: number;
+  safeguardStones?: number;
+  starGems?: Partial<Record<'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white', number>>;
+  activeBuffs?: PlayerBuffState;
+  summonedPet?: SummonedPetState | null;
+  dragonSummonCooldownUntil?: number;
+  shenlongAuraUnlocked?: boolean;
+  shenlongAuraEquipped?: boolean;
+  disciplePermanentBoostPct?: number;
   dragonBalls: number[]; // unique stars 1..7
   hasShenlongPower: boolean;
   questIndex: number;
@@ -371,6 +508,10 @@ export interface PlayerState {
   tournamentActive: boolean;
   isDead?: boolean;
   respawnAt?: number;
+  knowsFusionDance?: boolean;
+  leaderTeleportCooldownUntil?: number;
+  supremeClanTitleUntil?: number;
+  copilotHostId?: string | null;
 }
 
 export interface RaceConfig {
@@ -467,6 +608,8 @@ export interface MobState {
   primaryColor: string;
   accentColor: string;
   hitFlashUntil: number;
+  chocolateUntil?: number;
+  sealedUntil?: number;
   isSuperBoss?: boolean;
   isEventMob?: boolean;
   excursionOwnerId?: string;
@@ -486,6 +629,11 @@ export interface LootDrop {
   protectedUntil?: number;
   rolledMeta?: EquipmentRollData;
   excursionOwnerId?: string;
+  rarityTier?: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+  bookId?: string;
+  gemColor?: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white';
+  isScrollFragment?: boolean;
+  isSafeguard?: boolean;
 }
 
 export interface ZonePortal {
@@ -594,10 +742,15 @@ export interface CombatActionResponse {
   knockbackDir?: Vec3;
   comboStep?: number;
   hitstopMs?: number;
-  vfx?: 'melee' | 'ki_blast' | 'beam' | 'solar_flare' | 'heal' | 'rush' | 'transform';
+  vfx?: string;
   vfxOrigin?: Vec3;
   vfxTarget?: Vec3;
   vfxColor?: string;
+  vfxSecondaryColor?: string;
+  skillId?: string;
+  hitCount?: number;
+  aoeRadius?: number;
+  castTimeMs?: number;
 }
 
 export interface RemotePlayerSnapshot {
@@ -617,6 +770,11 @@ export interface RemotePlayerSnapshot {
   fusionActive?: boolean;
   equippedArmorId?: ItemId;
   equippedArmorRarity?: EquipmentRarity;
+  maxEnhanceLevel?: number;
+  shenlongAuraEquipped?: boolean;
+  fusionKind?: 'none' | 'pothala' | 'dance';
+  clanLevel?: number;
+  supremeTitle?: boolean;
   disciple?: {
     name: string;
     race: RaceId;
@@ -792,6 +950,7 @@ export interface DungeonState {
 
 export interface ExcursionRunState {
   active: boolean;
+  mode?: 'excursion' | 'red_ribbon';
   id: string;
   phase: number;
   enemiesRemaining: number;
@@ -805,25 +964,11 @@ export interface ExcursionRunState {
   endsAt: number;
   totalZeniEarned: number;
   totalPlEarned: number;
+  totalGemsEarned?: number;
   dropsEarned: string[];
   highestPhase: number;
   nextPhaseAt?: number;
   lastMessage?: string;
-}
-
-export interface EscortState {
-  active: boolean;
-  id: string;
-  fromZoneName: string;
-  toZoneName: string;
-  progressPct: number; // 0..100
-  cartHp: number;
-  cartMaxHp: number;
-  ambushActive: boolean;
-  ambushBanditsRemaining: number;
-  lastMessage?: string;
-  completed?: boolean;
-  failed?: boolean;
 }
 
 export interface HiddenChestDef {

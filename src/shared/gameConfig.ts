@@ -275,9 +275,10 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     id: 'pendientes_pothala',
     name: 'Pendientes Pothala',
     kind: 'key',
-    priceZeni: 900,
-    description: 'Artefacto Supremo de los Kaioshin: permite fusionarte con tu Discípulo (Đệ Tử) por 3 min.',
-    inShop: true,
+    priceZeni: 0,
+    description:
+      'Artefacto Supremo de los Kaioshin (Tienda de Cristales): permite fusionarte con tu Discípulo cuando quieras SIN cooldown.',
+    inShop: false,
   },
   piedra_mejora: {
     id: 'piedra_mejora',
@@ -305,6 +306,60 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
   },
 };
 
+export interface GemShopOffer {
+  id: string;
+  itemId: ItemId;
+  name: string;
+  description: string;
+  qty: number;
+  priceGems: number;
+  highlight?: boolean;
+}
+
+export const GEM_SHOP_ITEMS: GemShopOffer[] = [
+  {
+    id: 'gem_potara',
+    itemId: 'pendientes_pothala',
+    name: 'Pendientes Pothala',
+    description: 'Fusión Potara con tu Discípulo cuando quieras y SIN cooldown (3 min, mayor daño).',
+    qty: 1,
+    priceGems: 25,
+    highlight: true,
+  },
+  {
+    id: 'gem_llave_exc',
+    itemId: 'llave_excursion',
+    name: 'Llave de Excursión',
+    description: 'Permite entrar a una Excursión Dimensional al instante sin depender del drop.',
+    qty: 1,
+    priceGems: 8,
+  },
+  {
+    id: 'gem_piedras_5',
+    itemId: 'piedra_mejora',
+    name: 'Pack Piedras de Mejora (×5)',
+    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Bà Hạt Mít.',
+    qty: 5,
+    priceGems: 10,
+  },
+  {
+    id: 'gem_senzu_5',
+    itemId: 'senzu',
+    name: 'Pack Semillas Senzu (×5)',
+    description: 'Cinco semillas milagrosas de curación inmediata en combate.',
+    qty: 5,
+    priceGems: 5,
+  },
+  {
+    id: 'gem_ki_5',
+    itemId: 'capsula_ki',
+    name: 'Pack Cápsulas Ki (×5)',
+    description: 'Cinco cápsulas para recargar tu Ki al instante.',
+    qty: 5,
+    priceGems: 4,
+  },
+];
+
 export const SHOP_ITEM_IDS: ItemId[] = [
   'senzu',
   'capsula_ki',
@@ -315,7 +370,6 @@ export const SHOP_ITEM_IDS: ItemId[] = [
   'scouter_tactico',
   'armadura_saiyan',
   'radar_dragon',
-  'pendientes_pothala',
   'piedra_mejora',
 ];
 
@@ -506,9 +560,22 @@ export const ADVENTURE_CONSTANTS = {
   DUNGEON_DAILY_LIMIT: 2,
   DUNGEON_DURATION_MS: 15 * 60_000,
   TIME_CHAMBER_DAILY_SECONDS: 600, // 10 min/day 2x PL
-  ESCORT_REWARD_ZENI: 4500,
-  ESCORT_REWARD_POTENTIAL: 22,
-  ESCORT_REWARD_PL: 1200,
+};
+
+export const RED_RIBBON_CONSTANTS = {
+  DAILY_LIMIT: 2,
+  DURATION_MS: 15 * 60_000,
+  PHASE_BREATHER_MS: 2_600,
+  HP_MULT: 1.65,
+  ATK_MULT: 1.45,
+  DEF_MULT: 1.3,
+  ZENI_MULT: 1.8,
+  PL_MULT: 1.55,
+  BOSS_GEMS_BASE: 3,
+  BOSS_STONES_BONUS: 2,
+  BOSS_KEY_DROP_PCT: 22,
+  BOSS_DRAGON_BALL_BASE_PCT: 12,
+  NORMAL_EQUIP_DROP_BASE_PCT: 30,
 };
 
 export const EXCURSION_CONSTANTS = {
@@ -537,6 +604,14 @@ export function getExcursionOddsForPhase(phase: number) {
   if (phase >= 5) return { comun: 10, raro: 26, epico: 36, legendario: 20, activado: 8 };
   if (phase >= 3) return { comun: 20, raro: 34, epico: 30, legendario: 12, activado: 4 };
   return { comun: 38, raro: 38, epico: 18, legendario: 5, activado: 1 };
+}
+
+export function getRedRibbonOddsForPhase(phase: number) {
+  if (phase >= 10) return { comun: 0, raro: 6, epico: 24, legendario: 36, activado: 34 };
+  if (phase >= 7) return { comun: 2, raro: 10, epico: 30, legendario: 34, activado: 24 };
+  if (phase >= 5) return { comun: 4, raro: 16, epico: 34, legendario: 30, activado: 16 };
+  if (phase >= 3) return { comun: 8, raro: 24, epico: 36, legendario: 22, activado: 10 };
+  return { comun: 18, raro: 34, epico: 30, legendario: 14, activado: 4 };
 }
 
 export function getDiscipleXpToNext(totalUpgrades: number): number {
@@ -928,21 +1003,42 @@ export const WISH_CATALOG: WishDefinition[] = [
   {
     id: 'power_boost',
     title: 'Poder Supremo',
-    description: 'Aumenta +5,000 Power Level y recibe +25 Puntos de Potencial de inmediato.',
+    description: 'Aumenta +25,000 Power Level, +40 Pts de Potencial y +10 Piedras de Mejora.',
     accentColor: '#fbbf24',
   },
   {
     id: 'zeni_fortune',
     title: 'Fortuna Galáctica',
-    description: 'Obtén +15,000 Zeni para comprar armaduras raras y viajar entre planetas.',
+    description: 'Obtén +100,000 Zeni y +15 Cristales Divinos para tu progresión.',
     accentColor: '#38bdf8',
   },
   {
     id: 'exclusive_power',
-    title: 'Despertar de Shenlong',
+    title: 'Aura de Shenlong',
     description:
-      'Desbloquea Aura Divina (+0.5x daño transformado, aura esmeralda y +20% KI Máx permanente).',
+      'Desbloquea Aura Divina y Dragones Dorados (+10% todos los stats, +0.5x transformado, +20% KI Máx).',
     accentColor: '#34d399',
+  },
+  {
+    id: 'skill_book_high',
+    title: 'Sabiduría Marcial',
+    description:
+      'Recibe un Libro de Técnica Nivel 6 de tu raza (20% de probabilidad de Skill 9 Secreto).',
+    accentColor: '#c084fc',
+  },
+  {
+    id: 'mythic_gear',
+    title: 'Armadura Legendaria +4',
+    description:
+      'Obtén una pieza Legendaria o Mítica reforzada a +4 con sub-estadísticas elevadas.',
+    accentColor: '#f97316',
+  },
+  {
+    id: 'disciple_boost',
+    title: 'Despertar del Discípulo',
+    description:
+      'Aumenta permanentemente +20% las estadísticas de tu Discípulo (Đệ Tử) y le otorga +20 Pts.',
+    accentColor: '#22d3ee',
   },
 ];
 
@@ -1280,7 +1376,233 @@ export const MOB_TEMPLATES: Record<string, MobTemplate> = {
     scale: 1.92,
     isSuperBoss: true,
   },
+  cell_jr: {
+    id: 'cell_jr',
+    name: 'Cell Jr.',
+    archetype: 'elite',
+    maxHp: 4800,
+    attack: 185,
+    defense: 95,
+    powerReward: 210,
+    potentialReward: 8,
+    zeniMin: 480,
+    zeniMax: 860,
+    aggroRadius: 30,
+    attackRange: 10,
+    attackCooldownMs: 1450,
+    moveSpeed: 9.2,
+    respawnMs: 13_000,
+    primaryColor: '#0284c7',
+    accentColor: '#38bdf8',
+    scale: 1.05,
+  },
+  androide_18_mob: {
+    id: 'androide_18_mob',
+    name: 'Bio-Androide',
+    archetype: 'elite',
+    maxHp: 7200,
+    attack: 225,
+    defense: 118,
+    powerReward: 340,
+    potentialReward: 11,
+    zeniMin: 780,
+    zeniMax: 1380,
+    aggroRadius: 32,
+    attackRange: 11,
+    attackCooldownMs: 1400,
+    moveSpeed: 9.4,
+    respawnMs: 15_000,
+    primaryColor: '#475569',
+    accentColor: '#f43f5e',
+    scale: 1.18,
+  },
+  majin_guard: {
+    id: 'majin_guard',
+    name: 'Guerrero Majin',
+    archetype: 'elite',
+    maxHp: 11500,
+    attack: 275,
+    defense: 142,
+    powerReward: 560,
+    potentialReward: 16,
+    zeniMin: 1200,
+    zeniMax: 2100,
+    aggroRadius: 33,
+    attackRange: 11,
+    attackCooldownMs: 1380,
+    moveSpeed: 9.5,
+    respawnMs: 16_000,
+    primaryColor: '#9333ea',
+    accentColor: '#f472b6',
+    scale: 1.32,
+  },
+  dabura_minion: {
+    id: 'dabura_minion',
+    name: 'Demonio Élite',
+    archetype: 'elite',
+    maxHp: 16500,
+    attack: 340,
+    defense: 168,
+    powerReward: 880,
+    potentialReward: 22,
+    zeniMin: 1850,
+    zeniMax: 3200,
+    aggroRadius: 34,
+    attackRange: 12,
+    attackCooldownMs: 1350,
+    moveSpeed: 9.6,
+    respawnMs: 18_000,
+    primaryColor: '#991b1b',
+    accentColor: '#fbbf24',
+    scale: 1.4,
+  },
+  dios_aprendiz: {
+    id: 'dios_aprendiz',
+    name: 'Aprendiz Celestial',
+    archetype: 'elite',
+    maxHp: 26000,
+    attack: 430,
+    defense: 205,
+    powerReward: 1450,
+    potentialReward: 30,
+    zeniMin: 2900,
+    zeniMax: 5200,
+    aggroRadius: 35,
+    attackRange: 13,
+    attackCooldownMs: 1300,
+    moveSpeed: 10.0,
+    respawnMs: 18_000,
+    primaryColor: '#6d28d9',
+    accentColor: '#e879f9',
+    scale: 1.48,
+  },
+  titan_destruccion: {
+    id: 'titan_destruccion',
+    name: 'Titán de Destrucción',
+    archetype: 'boss',
+    maxHp: 42000,
+    attack: 560,
+    defense: 255,
+    powerReward: 2800,
+    potentialReward: 48,
+    zeniMin: 6800,
+    zeniMax: 12500,
+    aggroRadius: 38,
+    attackRange: 15,
+    attackCooldownMs: 1420,
+    moveSpeed: 9.8,
+    respawnMs: 42_000,
+    primaryColor: '#4c1d95',
+    accentColor: '#facc15',
+    scale: 1.95,
+  },
+  rr_comandante_rojo: {
+    id: 'rr_comandante_rojo',
+    name: 'Comandante Rojo',
+    archetype: 'boss',
+    maxHp: 5800,
+    attack: 175,
+    defense: 92,
+    powerReward: 320,
+    potentialReward: 10,
+    zeniMin: 950,
+    zeniMax: 1650,
+    aggroRadius: 30,
+    attackRange: 13,
+    attackCooldownMs: 1480,
+    moveSpeed: 7.8,
+    respawnMs: 999_999_999,
+    primaryColor: '#b91c1c',
+    accentColor: '#facc15',
+    scale: 1.52,
+  },
+  rr_general_blue: {
+    id: 'rr_general_blue',
+    name: 'General Blue',
+    archetype: 'boss',
+    maxHp: 7400,
+    attack: 210,
+    defense: 112,
+    powerReward: 420,
+    potentialReward: 12,
+    zeniMin: 1250,
+    zeniMax: 2150,
+    aggroRadius: 32,
+    attackRange: 13,
+    attackCooldownMs: 1380,
+    moveSpeed: 8.6,
+    respawnMs: 999_999_999,
+    primaryColor: '#2563eb',
+    accentColor: '#facc15',
+    scale: 1.58,
+  },
+  rr_tao_pai_pai: {
+    id: 'rr_tao_pai_pai',
+    name: 'Tao Pai Pai',
+    archetype: 'boss',
+    maxHp: 9400,
+    attack: 255,
+    defense: 128,
+    powerReward: 560,
+    potentialReward: 15,
+    zeniMin: 1650,
+    zeniMax: 2800,
+    aggroRadius: 34,
+    attackRange: 14,
+    attackCooldownMs: 1280,
+    moveSpeed: 9.8,
+    respawnMs: 999_999_999,
+    primaryColor: '#db2777',
+    accentColor: '#0f172a',
+    scale: 1.62,
+  },
+  rr_androide_16: {
+    id: 'rr_androide_16',
+    name: 'Androide 16',
+    archetype: 'boss',
+    maxHp: 13200,
+    attack: 295,
+    defense: 162,
+    powerReward: 780,
+    potentialReward: 19,
+    zeniMin: 2400,
+    zeniMax: 4100,
+    aggroRadius: 35,
+    attackRange: 15,
+    attackCooldownMs: 1400,
+    moveSpeed: 8.4,
+    respawnMs: 999_999_999,
+    primaryColor: '#15803d',
+    accentColor: '#ea580c',
+    scale: 1.88,
+  },
 };
+
+export interface PowerLimitTierConfig {
+  tier: number;
+  maxPL: number;
+  costZeni: number;
+  costStones: number;
+  label: string;
+}
+
+export const POWER_LIMIT_TIERS: PowerLimitTierConfig[] = [
+  { tier: 0, maxPL: 5_000, costZeni: 0, costStones: 0, label: 'Límite Inicial' },
+  { tier: 1, maxPL: 15_000, costZeni: 12_000, costStones: 2, label: 'Potencial Despierto I' },
+  { tier: 2, maxPL: 40_000, costZeni: 35_000, costStones: 5, label: 'Potencial Despierto II' },
+  { tier: 3, maxPL: 100_000, costZeni: 90_000, costStones: 10, label: 'Ruptura Galáctica' },
+  { tier: 4, maxPL: 250_000, costZeni: 220_000, costStones: 18, label: 'Ruptura Suprema' },
+  { tier: 5, maxPL: 600_000, costZeni: 500_000, costStones: 30, label: 'Aura Divina' },
+  { tier: 6, maxPL: 2_000_000, costZeni: 1_200_000, costStones: 50, label: 'Límite Multiversal I' },
+  { tier: 7, maxPL: 20_000_000, costZeni: 3_000_000, costStones: 80, label: 'Límite Multiversal II' },
+  { tier: 8, maxPL: 200_000_000, costZeni: 8_000_000, costStones: 120, label: 'Dominio Celestial' },
+  { tier: 9, maxPL: 2_000_000_000, costZeni: 20_000_000, costStones: 180, label: 'Dios del Universo' },
+];
+
+export function getPowerLimitForTier(tier?: number): number {
+  const idx = Math.max(0, Math.min(POWER_LIMIT_TIERS.length - 1, Math.round(tier ?? 0)));
+  return POWER_LIMIT_TIERS[idx].maxPL;
+}
 
 export const WORLD_EVENT_CONSTANTS = {
   FIRST_EVENT_DELAY_MS: 20_000, // 20s after server boot
@@ -1304,7 +1626,7 @@ export const SUPER_BOSS_CONSTANTS = {
   SPAWN_INTERVAL_MS: 15 * 60_000,
   IDLE_REGEN_DELAY_MS: 30_000,
   IDLE_REGEN_PCT_PER_SEC: 0.04,
-  LOOT_PROTECT_MS: 10_000,
+  LOOT_PROTECT_MS: 15_000,
   AOE_COOLDOWN_MS: 4_200,
 };
 
@@ -1314,6 +1636,10 @@ export const ZONE_ORDER: ZoneId[] = [
   'planeta_namek',
   'planeta_yardrat',
   'yermo_guerreros',
+  'planeta_kaio',
+  'mundo_androide',
+  'reino_supremo',
+  'planeta_bills',
 ];
 
 export const ZONES: Record<ZoneId, ZoneConfig> = {
@@ -1450,13 +1776,13 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
     treeStyle: 'namek',
     npc: {
       id: 'gran_patriarca',
-      name: 'Anciano Moori',
-      title: 'Sabio de Namek',
+      name: 'El Gran Patriarca',
+      title: 'Despertar del Límite de Poder',
       position: { x: -11, y: 0, z: 36 },
       robeColor: '#f8fafc',
       accentColor: '#7c3aed',
       greeting:
-        'Las fuerzas de Freezer buscan las Esferas del Dragón. ¡Protégelas, guerrero!',
+        'Puedo despertar tu potencial oculto y romper tu límite de poder a cambio de una ofrenda de Zeni y Piedras ★.',
     },
     portals: [
       {
@@ -1585,11 +1911,243 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
         color: '#eab308',
         requiredPL: 1200,
       },
+      {
+        id: 'yermo_to_kaio',
+        targetZoneId: 'planeta_kaio',
+        label: 'Planeta de Kaiosama',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#38bdf8',
+        requiredPL: 3500,
+        travelCostZeni: 2000,
+      },
     ],
     mobSpawns: [
       { templateId: 'elite', position: { x: 18, y: 0, z: 4 } },
       { templateId: 'elite', position: { x: -18, y: 0, z: 0 } },
       { templateId: 'boss', position: { x: 0, y: 0, z: -26 } },
+    ],
+  },
+  planeta_kaio: {
+    id: 'planeta_kaio',
+    name: 'Planeta de Kaiosama',
+    planet: 'Otro Mundo',
+    requiredPL: 3500,
+    travelCostZeni: 2000,
+    radius: 80,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 11, y: 0, z: 39 },
+    skyTop: '#0369a1',
+    skyHorizon: '#bae6fd',
+    fogColor: '#a5f3fc',
+    fogDensity: 0.0048,
+    groundPrimary: '#22c55e',
+    groundSecondary: '#84cc16',
+    waterColor: '#0284c7',
+    sunColor: '#e0f2fe',
+    sunIntensity: 2.4,
+    hemiSky: '#bae6fd',
+    hemiGround: '#166534',
+    treeStyle: 'earth',
+    npc: {
+      id: 'kaiosama_norte',
+      name: 'Kaiosama del Norte',
+      title: 'Maestro Celestial',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#0ea5e9',
+      accentColor: '#fde047',
+      greeting:
+        '¡Aquí la gravedad es diez veces mayor! Si llegas a tu límite de poder, regresa con El Gran Patriarca en Namek.',
+    },
+    portals: [
+      {
+        id: 'kaio_to_yermo',
+        targetZoneId: 'yermo_guerreros',
+        label: 'Yermo de los Guerreros',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#ef4444',
+        requiredPL: 1800,
+      },
+      {
+        id: 'kaio_to_ruinas',
+        targetZoneId: 'mundo_androide',
+        label: 'Ciudad en Ruinas',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#f43f5e',
+        requiredPL: 8000,
+        travelCostZeni: 4500,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'cell_jr', position: { x: 16, y: 0, z: 12 } },
+      { templateId: 'cell_jr', position: { x: -16, y: 0, z: 6 } },
+      { templateId: 'cell_jr', position: { x: 22, y: 0, z: -18 } },
+      { templateId: 'cell_jr', position: { x: -20, y: 0, z: -26 } },
+      { templateId: 'androide_18_mob', position: { x: 0, y: 0, z: -34 } },
+    ],
+  },
+  mundo_androide: {
+    id: 'mundo_androide',
+    name: 'Ciudad en Ruinas',
+    planet: 'Futuro Alterno',
+    requiredPL: 8000,
+    travelCostZeni: 4500,
+    radius: 84,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 12, y: 0, z: 40 },
+    skyTop: '#1e293b',
+    skyHorizon: '#f43f5e',
+    fogColor: '#475569',
+    fogDensity: 0.0062,
+    groundPrimary: '#334155',
+    groundSecondary: '#1f2937',
+    waterColor: '#475569',
+    sunColor: '#fda4af',
+    sunIntensity: 1.9,
+    hemiSky: '#94a3b8',
+    hemiGround: '#1e293b',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'trunks_futuro',
+      name: 'Trunks del Futuro',
+      title: 'Viajero del Tiempo',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#1d4ed8',
+      accentColor: '#cbd5e1',
+      greeting:
+        'Los androides y los guerreros Majin arrasan esta época. Entrena duro y rompe tus límites en Namek.',
+    },
+    portals: [
+      {
+        id: 'ruinas_to_kaio',
+        targetZoneId: 'planeta_kaio',
+        label: 'Planeta de Kaiosama',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#38bdf8',
+        requiredPL: 3500,
+      },
+      {
+        id: 'ruinas_to_supremo',
+        targetZoneId: 'reino_supremo',
+        label: 'Reino Kaioshin',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#10b981',
+        requiredPL: 22000,
+        travelCostZeni: 12000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'androide_18_mob', position: { x: 18, y: 0, z: 10 } },
+      { templateId: 'androide_18_mob', position: { x: -18, y: 0, z: 4 } },
+      { templateId: 'majin_guard', position: { x: 22, y: 0, z: -18 } },
+      { templateId: 'majin_guard', position: { x: -20, y: 0, z: -24 } },
+      { templateId: 'androide_18_mob', position: { x: 4, y: 0, z: -38 } },
+    ],
+  },
+  reino_supremo: {
+    id: 'reino_supremo',
+    name: 'Reino Kaioshin',
+    planet: 'Planicie Sagrada',
+    requiredPL: 22000,
+    travelCostZeni: 12000,
+    radius: 86,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 12, y: 0, z: 40 },
+    skyTop: '#0f766e',
+    skyHorizon: '#fef08a',
+    fogColor: '#fde68a',
+    fogDensity: 0.0046,
+    groundPrimary: '#65a30d',
+    groundSecondary: '#d97706',
+    waterColor: '#0d9488',
+    sunColor: '#fef9c3',
+    sunIntensity: 2.5,
+    hemiSky: '#fde68a',
+    hemiGround: '#3f6212',
+    treeStyle: 'yardrat',
+    npc: {
+      id: 'shin_kaioshin',
+      name: 'Shin (Kaioshin)',
+      title: 'Dios de la Creación',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#7e22ce',
+      accentColor: '#fde047',
+      greeting:
+        'Pocos mortales pisan este santuario. Más allá aguarda el Planeta de Bills.',
+    },
+    portals: [
+      {
+        id: 'supremo_to_ruinas',
+        targetZoneId: 'mundo_androide',
+        label: 'Ciudad en Ruinas',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#f43f5e',
+        requiredPL: 8000,
+      },
+      {
+        id: 'supremo_to_bills',
+        targetZoneId: 'planeta_bills',
+        label: 'Planeta de Bills',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#a855f7',
+        requiredPL: 60000,
+        travelCostZeni: 30000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'majin_guard', position: { x: 18, y: 0, z: 10 } },
+      { templateId: 'dabura_minion', position: { x: -18, y: 0, z: 6 } },
+      { templateId: 'dabura_minion', position: { x: 24, y: 0, z: -18 } },
+      { templateId: 'dabura_minion', position: { x: -22, y: 0, z: -26 } },
+      { templateId: 'dios_aprendiz', position: { x: 0, y: 0, z: -38 } },
+    ],
+  },
+  planeta_bills: {
+    id: 'planeta_bills',
+    name: 'Planeta de Bills',
+    planet: 'Nebulosa Divina',
+    requiredPL: 60000,
+    travelCostZeni: 30000,
+    radius: 88,
+    spawnPoint: { x: 0, y: 0, z: 48 },
+    spaceshipPos: { x: 12, y: 0, z: 42 },
+    skyTop: '#2e1065',
+    skyHorizon: '#e879f9',
+    fogColor: '#581c87',
+    fogDensity: 0.0052,
+    groundPrimary: '#5b21b6',
+    groundSecondary: '#312e81',
+    waterColor: '#c026d3',
+    sunColor: '#f5d0fe',
+    sunIntensity: 2.3,
+    hemiSky: '#d8b4fe',
+    hemiGround: '#1e1b4b',
+    treeStyle: 'yardrat',
+    npc: {
+      id: 'whis_angel',
+      name: 'Whis',
+      title: 'Ángel Guía del Universo 7',
+      position: { x: -10, y: 0, z: 36 },
+      robeColor: '#6b21a8',
+      accentColor: '#38bdf8',
+      greeting:
+        'Has alcanzado el reino de la destrucción. Solo quienes rompen todos sus límites sobreviven aquí.',
+    },
+    portals: [
+      {
+        id: 'bills_to_supremo',
+        targetZoneId: 'reino_supremo',
+        label: 'Reino Kaioshin',
+        position: { x: 0, y: 0, z: 62 },
+        color: '#10b981',
+        requiredPL: 22000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'dios_aprendiz', position: { x: 20, y: 0, z: 12 } },
+      { templateId: 'dios_aprendiz', position: { x: -20, y: 0, z: 8 } },
+      { templateId: 'dios_aprendiz', position: { x: 24, y: 0, z: -20 } },
+      { templateId: 'dios_aprendiz', position: { x: -24, y: 0, z: -24 } },
+      { templateId: 'titan_destruccion', position: { x: 0, y: 0, z: -36 } },
     ],
   },
   excursion_dimensional: {
@@ -1622,6 +2180,40 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       accentColor: '#facc15',
       greeting:
         'Cada fase trae enemigos más fuertes y botín de mayor rareza. Usa el botón de retirarte para asegurar tu recompensa.',
+    },
+    portals: [],
+    mobSpawns: [],
+  },
+  cuartel_patrulla_roja: {
+    id: 'cuartel_patrulla_roja',
+    name: 'Cuartel Patrulla Roja',
+    planet: 'Base Militar RR',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 44,
+    spawnPoint: { x: 0, y: 0, z: 18 },
+    spaceshipPos: { x: 0, y: 0, z: 34 },
+    skyTop: '#16070a',
+    skyHorizon: '#7f1d1d',
+    fogColor: '#2a0b0e',
+    fogDensity: 0.0082,
+    groundPrimary: '#262930',
+    groundSecondary: '#3f3f46',
+    waterColor: '#7f1d1d',
+    sunColor: '#fca5a5',
+    sunIntensity: 1.65,
+    hemiSky: '#f87171',
+    hemiGround: '#18181b',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'infiltrado_rr',
+      name: 'Agente Infiltrado',
+      title: 'Inteligencia Patrulla Roja',
+      position: { x: 0, y: 0, z: 28 },
+      robeColor: '#1f2937',
+      accentColor: '#ef4444',
+      greeting:
+        'Esta fortaleza es más dura que la Excursión Dimensional. ¡Avanza fase tras fase para arrasar con Cristales Divinos y equipo de élite!',
     },
     portals: [],
     mobSpawns: [],
@@ -1725,7 +2317,7 @@ export const COMBAT_CONSTANTS = {
   CHARGE_KI_PERCENT_PER_SEC: 0.24,
   CHARGE_HP_PERCENT_PER_SEC: 0.08,
   DASH_KI_COST: 12,
-  LOOT_LIFETIME_MS: 45000,
+  LOOT_LIFETIME_MS: 60_000,
   LOOT_PICKUP_RANGE: 4.5,
   DRAGON_BALL_PICKUP_RANGE: 4.8,
   DRAGON_BALL_RESPAWN_MS: 30 * 60 * 1000, // rebalanceado a 30 min
@@ -1766,7 +2358,7 @@ export function getGroundHeight(x: number, z: number, zoneId: ZoneId): number {
       Math.cos(x * 0.1 + 1.2) * 0.55;
     return Math.max(0, ridge * centerBlend);
   }
-  if (zoneId === 'excursion_dimensional') {
+  if (zoneId === 'excursion_dimensional' || zoneId === 'cuartel_patrulla_roja') {
     return 0;
   }
   if (zoneId === 'yermo_guerreros') {
@@ -1774,6 +2366,22 @@ export function getGroundHeight(x: number, z: number, zoneId: ZoneId): number {
       Math.sin(x * 0.048) * Math.sin(z * 0.052) * 1.9 +
       Math.cos(x * 0.11 - z * 0.08) * 0.4;
     return Math.max(0, mesa * centerBlend);
+  }
+  if (zoneId === 'planeta_kaio') {
+    const dome = Math.sin(x * 0.06) * Math.cos(z * 0.06) * 1.5;
+    return Math.max(0, dome * centerBlend);
+  }
+  if (zoneId === 'mundo_androide') {
+    const rubble = Math.sin(x * 0.08) * Math.sin(z * 0.08) * 1.1;
+    return Math.max(0, rubble * centerBlend);
+  }
+  if (zoneId === 'reino_supremo') {
+    const hill = Math.sin(x * 0.05) * Math.cos(z * 0.045) * 1.8;
+    return Math.max(0, hill * centerBlend);
+  }
+  if (zoneId === 'planeta_bills') {
+    const temple = Math.sin(x * 0.045) * Math.cos(z * 0.05) * 1.6;
+    return Math.max(0, temple * centerBlend);
   }
   // pueblo_aru
   const gentle =
