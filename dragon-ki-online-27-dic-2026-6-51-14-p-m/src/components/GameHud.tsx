@@ -1,0 +1,668 @@
+import {
+  Backpack,
+  Compass,
+  Feather,
+  Flame,
+  Heart,
+  Lock,
+  Magnet,
+  Shield,
+  ShoppingBag,
+  Sparkles,
+  Swords,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { formatPowerLevel } from '../shared/combatMath.ts';
+import {
+  AMULET_CATALOG,
+  AMULET_IDS,
+  COMBAT_CONSTANTS,
+  QUEST_CHAIN,
+  RACE_CONFIGS,
+  ZONES,
+  formatAmuletRemaining,
+  getPowerLimitForTier,
+  getSkillsForRace,
+  isPlayerSkillUnlocked,
+} from '../shared/gameConfig.ts';
+import { SUB_ZONE_MAP, WORLD_REGIONS } from '../shared/worldExpansion.ts';
+import type { AmuletId, MobState, PlayerState, SkillSlot, WorldEventState } from '../shared/types.ts';
+import type { FloatingText, NearbyPrompt } from '../game/DragonBallEngine.ts';
+
+interface GameHudProps {
+  player: PlayerState;
+  targetMob: MobState | null;
+  floatingTexts: FloatingText[];
+  nearbyPrompt: NearbyPrompt | null;
+  onlineCount: number;
+  muted: boolean;
+  onToggleMute: () => void;
+  onOpenStats: () => void;
+  onOpenBag: () => void;
+  onOpenShop: () => void;
+  onOpenMap: () => void;
+  onOpenWish: () => void;
+  onOpenDisciple: () => void;
+  onOpenSocial: () => void;
+  onOpenAdventures: () => void;
+  onMelee: () => void;
+  onKiBlast: () => void;
+  onChargeStart: () => void;
+  onChargeEnd: () => void;
+  onToggleFlight: () => void;
+  onSkill: (slot: SkillSlot) => void;
+  onUseSenzu: () => void;
+  onInteractPrompt: () => void;
+  onLeaveExcursion?: () => void;
+  worldEvent?: WorldEventState | null;
+}
+
+export function GameHud({
+  player,
+  targetMob,
+  floatingTexts,
+  nearbyPrompt,
+  onlineCount,
+  muted,
+  onToggleMute,
+  onOpenStats,
+  onOpenBag,
+  onOpenShop,
+  onOpenMap,
+  onOpenWish,
+  onOpenDisciple,
+  onOpenSocial,
+  onOpenAdventures,
+  onMelee,
+  onKiBlast,
+  onChargeStart,
+  onChargeEnd,
+  onToggleFlight,
+  onSkill,
+  onUseSenzu,
+  onInteractPrompt,
+  onLeaveExcursion,
+  worldEvent,
+}: GameHudProps) {
+  const raceCfg = RACE_CONFIGS[player.race];
+  const zone = ZONES[player.zoneId];
+  const skills = getSkillsForRace(player.race);
+  const quest = QUEST_CHAIN[player.questIndex];
+  const senzuCount = player.inventory.find((i) => i.id === 'senzu')?.count ?? 0;
+  const senzuLevel = Math.min(10, Math.max(1, Math.round(player.senzuLevel ?? 1)));
+
+  const [nowEpoch, setNowEpoch] = useState(() => Date.now());
+  const hasAnyAmulet = AMULET_IDS.some(
+    (id) => (player.activeAmulets?.[id] ?? 0) > nowEpoch,
+  );
+  const hasLiveTimer = hasAnyAmulet || Boolean(player.excursion?.active);
+  useEffect(() => {
+    if (!hasLiveTimer) return;
+    const t = window.setInterval(() => setNowEpoch(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [hasLiveTimer]);
+
+  const activeAmuletBadges = AMULET_IDS.map((id) => {
+    const exp = player.activeAmulets?.[id] ?? 0;
+    return { id, remainingMs: exp - nowEpoch };
+  }).filter((item) => item.remainingMs > 0);
+
+  const renderAmuletIcon = (id: AmuletId) => {
+    if (id === 'bua_tri_tue') return <Zap className="h-3 w-3 shrink-0" />;
+    if (id === 'bua_manh_me') return <Swords className="h-3 w-3 shrink-0" />;
+    if (id === 'bua_da_trau') return <Shield className="h-3 w-3 shrink-0" />;
+    if (id === 'bua_thu_hut') return <Magnet className="h-3 w-3 shrink-0" />;
+    return <Users className="h-3 w-3 shrink-0" />;
+  };
+
+  const hpPct = Math.max(0, Math.min(100, (player.stats.hp / Math.max(1, player.stats.maxHp)) * 100));
+  const kiPct = Math.max(0, Math.min(100, (player.stats.ki / Math.max(1, player.stats.maxKi)) * 100));
+  const now = nowEpoch;
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+      {/* Floating projected damage numbers */}
+      {floatingTexts.map((ft) => (
+        <div
+          key={ft.id}
+          className="fixed -translate-x-1/2 -translate-y-1/2 text-center font-display font-bold leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+          style={{
+            left: `${ft.x}px`,
+            top: `${ft.y}px`,
+            color: ft.color,
+            opacity: Math.max(0, ft.life),
+            transform: `translate(-50%, -50%) scale(${ft.isCrit ? 1.25 : 1})`,
+          }}
+        >
+          <div className={ft.isCrit ? 'text-2xl' : 'text-lg'}>{ft.text}</div>
+          {ft.sub && (
+            <div className="text-[10px] tracking-wider uppercase">{ft.sub}</div>
+          )}
+        </div>
+      ))}
+
+      {/* Live Excursion / Cuartel Patrulla Roja Phase Banner */}
+      {player.excursion?.active && (() => {
+        const isRR = player.excursion.mode === 'red_ribbon';
+        return (
+          <div
+            className={`pointer-events-auto absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border bg-slate-950/90 px-4 py-2 shadow-2xl backdrop-blur-md ${
+              isRR ? 'border-red-400/80' : 'border-purple-400/75'
+            }`}
+          >
+            <div>
+              <div
+                className={`flex items-center gap-2 font-display text-xs font-bold ${
+                  isRR ? 'text-red-200' : 'text-purple-200'
+                }`}
+              >
+                <span>
+                  {isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} · Fase {player.excursion.phase}
+                  {player.excursion.isBossPhase ? ' (JEFE)' : ''}
+                </span>
+                <span className="font-mono-num text-amber-300">
+                  {(() => {
+                    const s = Math.max(0, Math.ceil((player.excursion.endsAt - nowEpoch) / 1000));
+                    return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+                  })()}
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-300">
+                Enemigos: {player.excursion.enemiesRemaining}/{player.excursion.enemiesTotal} · Zeni: +{player.excursion.totalZeniEarned.toLocaleString('es-ES')}
+                {(player.excursion.totalGemsEarned ?? 0) > 0
+                  ? ` · Cristales: +${player.excursion.totalGemsEarned}`
+                  : ''}
+              </div>
+            </div>
+            {onLeaveExcursion && (
+              <button
+                type="button"
+                onClick={onLeaveExcursion}
+                className={`rounded-lg px-3 py-1.5 font-display text-[11px] font-bold ${
+                  isRR
+                    ? 'bg-red-500 text-white hover:bg-red-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
+              >
+                Retirarse y Cobrar
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Live Global World Event Banner */}
+      {worldEvent && worldEvent.endsAt > nowEpoch && (
+        <div
+          className={`pointer-events-auto absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border bg-slate-950/90 px-3.5 py-1.5 shadow-xl backdrop-blur-md ${
+            player.excursion?.active ? 'top-[74px]' : 'top-4'
+          }`}
+          style={{ borderColor: `${worldEvent.accentColor}99` }}
+        >
+          <Flame className="h-4 w-4 shrink-0" style={{ color: worldEvent.accentColor }} />
+          <div>
+            <div className="flex items-center gap-2 font-display text-xs font-bold text-white">
+              <span style={{ color: worldEvent.accentColor }}>{worldEvent.name}</span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-slate-200">
+                {worldEvent.bonusLabel}
+              </span>
+              <span className="font-mono-num text-[11px] text-amber-300">
+                {(() => {
+                  const s = Math.max(0, Math.ceil((worldEvent.endsAt - nowEpoch) / 1000));
+                  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+                })()}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-300">
+              {worldEvent.description}
+              {typeof worldEvent.remainingInvaders === 'number'
+                ? ` · Restantes: ${worldEvent.remainingInvaders}`
+                : ''}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TOP-LEFT: Player Status Cluster */}
+      <div className="pointer-events-auto absolute top-4 left-4 w-[278px] rounded-xl hud-surface p-3 shadow-lg">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="truncate font-display text-base font-bold text-white">
+            {player.clanTag && (
+              <span className="mr-1 text-xs text-amber-300">[{player.clanTag}]</span>
+            )}
+            {player.fusion?.active ? player.fusion.fusionName : player.name}
+          </div>
+          <div className="text-xs font-medium text-amber-300 whitespace-nowrap">
+            {raceCfg.name}
+          </div>
+        </div>
+
+        {/* Power Level readout */}
+        {(() => {
+          const cap = player.powerLimit ?? getPowerLimitForTier(player.powerLimitTier);
+          const atCap = player.powerLevel >= cap;
+          return (
+            <div className="mt-1">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>Nivel de Poder</span>
+                <span className={`font-mono-num text-sm font-semibold ${atCap ? 'text-rose-300' : 'text-amber-400'}`}>
+                  {formatPowerLevel(player.powerLevel)}{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    / {formatPowerLevel(cap)}
+                  </span>
+                </span>
+              </div>
+              {atCap && (
+                <div className="mt-0.5 text-[10px] font-semibold text-amber-300">
+                  Límite alcanzado · Ve a El Gran Patriarca (Namek)
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* HP Bar */}
+        <div className="mt-2">
+          <div className="hud-bar-track relative h-4 w-full overflow-hidden rounded">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-[width] duration-100"
+              style={{ width: `${hpPct}%` }}
+            />
+            <div className="font-mono-num absolute inset-0 flex items-center justify-between px-2 text-[10px] font-semibold text-white drop-shadow">
+              <span>HP</span>
+              <span>
+                {Math.round(player.stats.hp)} / {player.stats.maxHp}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* KI Bar */}
+        <div className="mt-1.5">
+          <div className="hud-bar-track relative h-3.5 w-full overflow-hidden rounded">
+            <div
+              className="h-full bg-gradient-to-r from-sky-600 to-cyan-300 transition-[width] duration-100"
+              style={{ width: `${kiPct}%` }}
+            />
+            <div className="font-mono-num absolute inset-0 flex items-center justify-between px-2 text-[10px] font-semibold text-white drop-shadow">
+              <span>KI</span>
+              <span>
+                {Math.round(player.stats.ki)} / {player.stats.maxKi}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Clean inline metadata */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-300">
+          <span className="font-mono-num text-amber-300">{player.zeni.toLocaleString('es-ES')} Z</span>
+          <span className="font-mono-num font-semibold text-cyan-300">{player.gems ?? 0} Cristales</span>
+          <span className="font-mono-num text-emerald-300">
+            {senzuCount} Senzu
+          </span>
+          <span className={player.potentialPoints > 0 ? 'font-semibold text-amber-400' : 'text-slate-400'}>
+            {player.potentialPoints} Pts
+          </span>
+        </div>
+
+        {(player.transformed || player.isFlying || player.hasShenlongPower || player.fusion?.active || player.isTrading) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-wider">
+            {player.fusion?.active && (
+              <span className="text-yellow-300">
+                Pothala {Math.max(0, Math.ceil((player.fusion.endsAt - now) / 1000))}s
+              </span>
+            )}
+            {player.transformed && (
+              <span className="text-amber-300">{player.transformation.name}</span>
+            )}
+            {player.hasShenlongPower && (
+              <span className="text-emerald-300">Aura Divina</span>
+            )}
+            {player.isFlying && <span className="text-sky-300">Volando</span>}
+            {player.isTrading && <span className="text-rose-300">Comerciando</span>}
+          </div>
+        )}
+      </div>
+
+      {/* TOP-CENTER: Locked-on Target Bar */}
+      {targetMob && targetMob.alive && (
+        <div className="absolute top-4 left-1/2 w-[260px] -translate-x-1/2 rounded-xl hud-surface p-2.5 shadow-lg">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-display font-semibold text-white truncate">
+              {targetMob.name}
+            </span>
+            <span className="font-mono-num text-[11px] text-red-300">
+              DEF {targetMob.defense}
+            </span>
+          </div>
+          <div className="hud-bar-track relative mt-1.5 h-3.5 w-full overflow-hidden rounded">
+            <div
+              className="h-full bg-gradient-to-r from-red-600 to-orange-500 transition-[width] duration-100"
+              style={{
+                width: `${Math.max(0, Math.min(100, (targetMob.hp / Math.max(1, targetMob.maxHp)) * 100))}%`,
+              }}
+            />
+            <span className="font-mono-num absolute inset-0 flex items-center justify-center text-[10px] font-semibold text-white drop-shadow">
+              {targetMob.hp} / {targetMob.maxHp}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* TOP-RIGHT: Zone Label, 7 Dragon Balls & Minimal Utility Buttons */}
+      <div className="pointer-events-auto absolute top-4 right-4 flex flex-col items-end gap-2">
+        <div className="rounded-xl hud-surface px-3.5 py-2 text-right shadow-lg">
+          <div className="font-display text-sm font-bold text-white">
+            {SUB_ZONE_MAP[player.currentSubZoneId ?? 'aldea_aru']?.name ?? zone.name}
+          </div>
+          <div className="text-[11px] text-slate-300">
+            {WORLD_REGIONS.find(
+              (r) => r.id === (SUB_ZONE_MAP[player.currentSubZoneId ?? 'aldea_aru']?.regionId ?? 'tierra'),
+            )?.name ?? zone.planet}{' '}
+            · {onlineCount} en línea
+          </div>
+        </div>
+
+        {/* 7 Esferas del Dragón Widget */}
+        <button
+          type="button"
+          onClick={onOpenWish}
+          className={`flex items-center gap-1.5 rounded-xl hud-surface px-2.5 py-1.5 shadow-lg transition-colors hover:border-yellow-300 ${
+            player.dragonBalls.length >= 7 ? 'border-yellow-300' : ''
+          }`}
+          title="Ver tus 7 Esferas del Dragón / Altar de Shenlong"
+        >
+          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-yellow-300">
+            {player.dragonBalls.length}/7
+          </span>
+          {[1, 2, 3, 4, 5, 6, 7].map((s) => {
+            const owned = player.dragonBalls.includes(s);
+            return (
+              <span
+                key={s}
+                className={`flex h-5 w-5 items-center justify-center rounded-full font-mono-num text-[9px] font-bold ${
+                  owned
+                    ? 'bg-gradient-to-br from-yellow-300 to-orange-500 text-red-900'
+                    : 'bg-slate-800/90 text-slate-500'
+                }`}
+              >
+                {s}
+              </span>
+            );
+          })}
+        </button>
+
+        {/* Indicadores de Amuletos Activos (HH:MM:SS) - Fase 16 */}
+        {activeAmuletBadges.length > 0 && (
+          <div className="flex max-w-[260px] flex-wrap justify-end gap-1">
+            {activeAmuletBadges.map(({ id, remainingMs }) => {
+              const def = AMULET_CATALOG[id];
+              return (
+                <div
+                  key={id}
+                  title={`${def.name} (${def.nroName}): ${def.effectLabel}`}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold shadow ${def.badgeClass}`}
+                >
+                  {renderAmuletIcon(id)}
+                  <span className="font-display tracking-tight">{def.shortLabel}</span>
+                  <span className="font-mono-num text-white/95">
+                    {formatAmuletRemaining(remainingMs)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex flex-wrap justify-end items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenStats}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
+          >
+            <Shield className="h-3.5 w-3.5 text-amber-400" />
+            <span>Stats</span>
+            {player.potentialPoints > 0 && (
+              <span className="font-mono-num text-amber-300">({player.potentialPoints})</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBag}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
+            title="Mochila y Equipo (B)"
+          >
+            <Backpack className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Mochila</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenShop}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
+          >
+            <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
+            <span>Tienda</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenMap}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
+          >
+            <Compass className="h-3.5 w-3.5 text-sky-400" />
+            <span>Planetas</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenDisciple}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-sky-400"
+            title="Discípulo (Đệ Tử) y Fusión Pothala"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-sky-400" />
+            <span>Discípulo</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSocial}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
+            title="Party, Clan, Torneo PvP y Comercio"
+          >
+            <Users className="h-3.5 w-3.5 text-amber-400" />
+            <span>Social</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAdventures}
+            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-red-400"
+            title="Cuartel Patrulla Roja, Excursión, Cofres y Habitación del Tiempo"
+          >
+            <Swords className="h-3.5 w-3.5 text-red-400" />
+            <span>
+              {player.dailyActivities?.timeChamberActive ? 'Aventuras (2x)' : 'Aventuras'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
+            className="rounded-lg hud-surface p-1.5 text-slate-200 hover:border-amber-400"
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* BOTTOM-LEFT: Compact Active Quest Tracker */}
+      {quest && (
+        <div className="absolute bottom-24 left-4 w-[250px] rounded-xl hud-surface p-3 shadow-lg">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+            Misión Principal
+          </div>
+          <div className="mt-0.5 font-display text-sm font-semibold text-white">
+            {quest.title}
+          </div>
+          <div className="mt-1 text-[11px] leading-snug text-slate-300">
+            {player.questReadyToTurnIn
+              ? `Vuelve con ${quest.npcName} para reclamar tu recompensa.`
+              : quest.description}
+          </div>
+          <div className="font-mono-num mt-1.5 text-[11px] font-semibold text-emerald-300">
+            Progreso: {player.questProgress} / {quest.targetCount}
+          </div>
+        </div>
+      )}
+
+      {/* Nearby Interact Prompt */}
+      {nearbyPrompt && (
+        <div className="pointer-events-auto absolute bottom-28 left-1/2 -translate-x-1/2">
+          <button
+            type="button"
+            onClick={onInteractPrompt}
+            className="rounded-xl border border-amber-400 bg-slate-950/92 px-4 py-2 font-display text-sm font-semibold text-amber-300 shadow-lg hover:bg-amber-500/20"
+          >
+            {nearbyPrompt.label}
+          </button>
+        </div>
+      )}
+
+      {/* BOTTOM-CENTER: Quick Combat & Skill Bar (Slots 1-5) */}
+      <div className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[96vw] -translate-x-1/2 items-center gap-1.5 rounded-2xl hud-surface p-2 shadow-2xl">
+        {/* Core Actions */}
+        <button
+          type="button"
+          onClick={onMelee}
+          className="flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400"
+        >
+          <Swords className="h-4 w-4 text-orange-400" />
+          <span className="mt-0.5">J</span>
+        </button>
+        <button
+          type="button"
+          onClick={onKiBlast}
+          className="flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-sky-400"
+          title={`Ráfaga Ki (${COMBAT_CONSTANTS.KI_BLAST_COST} KI)`}
+        >
+          <Zap className="h-4 w-4 text-sky-400" />
+          <span className="mt-0.5">K</span>
+        </button>
+        <button
+          type="button"
+          onPointerDown={onChargeStart}
+          onPointerUp={onChargeEnd}
+          onPointerLeave={onChargeEnd}
+          className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border text-[10px] font-semibold transition-colors ${
+            player.isCharging
+              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+              : 'border-white/15 bg-slate-900/90 text-white hover:border-amber-400'
+          }`}
+          title="Mantén C para cargar Ki y HP"
+        >
+          <Flame className="h-4 w-4 text-amber-400" />
+          <span className="mt-0.5">C</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleFlight}
+          className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border text-[10px] font-semibold ${
+            player.isFlying
+              ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+              : 'border-white/15 bg-slate-900/90 text-white hover:border-sky-400'
+          }`}
+          title="Alternar Vuelo 3D (F)"
+        >
+          <Feather className="h-4 w-4 text-sky-300" />
+          <span className="mt-0.5">F</span>
+        </button>
+
+        <div className="mx-1 h-8 w-px bg-white/15" />
+
+        {/* Skill Slots 1-5 */}
+        {([1, 2, 3, 4, 5] as SkillSlot[]).map((slot) => {
+          const sk = skills[slot];
+          const readyAt = player.cooldowns[slot] ?? 0;
+          const remSec = Math.max(0, (readyAt - now) / 1000);
+          const unlocked = isPlayerSkillUnlocked(player, sk);
+          const locked = !unlocked;
+          const plRatio = Math.min(1, player.powerLevel / Math.max(1, sk.unlockPL));
+          const xpRatio = sk.unlockTotalXp
+            ? Math.min(1, (player.totalXp ?? 0) / Math.max(1, sk.unlockTotalXp))
+            : 0;
+          const bestPct = Math.round(Math.max(plRatio, xpRatio) * 100);
+          const isTransformActive = sk.type === 'transform' && player.transformed;
+          return (
+            <button
+              key={slot}
+              type="button"
+              onClick={() => onSkill(slot)}
+              disabled={locked}
+              title={
+                locked
+                  ? `${sk.name} (BLOQUEADA) — Meta: ${formatPowerLevel(sk.unlockPL)} PL${sk.unlockTotalXp ? ` ó ${sk.unlockTotalXp.toLocaleString('es-ES')} XP` : ''}`
+                  : `${sk.name}: ${sk.shortDesc} (${sk.kiCost} KI)`
+              }
+              className={`relative flex h-12 w-[62px] flex-col items-center justify-center overflow-hidden rounded-lg border px-1 text-center transition-colors ${
+                locked
+                  ? 'border-white/10 bg-slate-950/80 text-slate-500'
+                  : isTransformActive
+                    ? 'border-amber-300 bg-amber-500/30 text-white'
+                    : 'border-white/20 bg-slate-900/90 text-white hover:border-amber-400'
+              }`}
+            >
+              <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-slate-400">
+                {slot}
+              </span>
+              {locked ? (
+                <>
+                  <Lock className="h-3 w-3 text-slate-500" />
+                  <span className="w-full truncate text-[8px] font-semibold text-slate-400">
+                    {formatPowerLevel(sk.unlockPL)}
+                  </span>
+                  <div className="absolute right-0 bottom-0 left-0 h-1 bg-slate-900">
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${bestPct}%`, backgroundColor: sk.color }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {slot === 5 && <Sparkles className="h-3.5 w-3.5" style={{ color: sk.color }} />}
+                  <span className="w-full truncate text-[9px] font-semibold">{sk.name}</span>
+                  <span className="font-mono-num text-[8px] text-sky-300">
+                    {sk.kiCost} KI
+                  </span>
+                </>
+              )}
+              {remSec > 0.1 && (
+                <div className="font-mono-num absolute inset-0 flex items-center justify-center bg-slate-950/80 text-xs font-bold text-amber-300">
+                  {remSec.toFixed(1)}
+                </div>
+              )}
+            </button>
+          );
+        })}
+
+        <div className="mx-1 h-8 w-px bg-white/15" />
+
+        {/* Senzu quick heal */}
+        <button
+          type="button"
+          onClick={onUseSenzu}
+          disabled={senzuCount <= 0}
+          title={`Usar Semilla del Ermitaño Nv.${senzuLevel} (H) — Cura Jugador y Discípulo`}
+          className="relative flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-[10px] font-semibold text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
+        >
+          <span className="absolute -top-1.5 -right-1 rounded bg-emerald-500 px-1 font-mono-num text-[8px] font-bold text-slate-950">
+            Nv.{senzuLevel}
+          </span>
+          <Heart className="h-4 w-4 text-emerald-400" />
+          <span className="font-mono-num mt-0.5">{senzuCount}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
