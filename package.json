@@ -1,6 +1,6 @@
 {
   "nombre" : " react-example " ,
-  "privado" : verdadero ,
+  "privado" : true ,
   "versión" : " 0.0.0 " ,
   "tipo" : " módulo " ,
   "scripts" : {
