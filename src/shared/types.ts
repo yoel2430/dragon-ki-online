@@ -1,0 +1,863 @@
+export type RaceId = 'terricola' | 'namekiano' | 'saiyan';
+
+export type ZoneId =
+  | 'pueblo_aru'
+  | 'montana_paozu'
+  | 'planeta_namek'
+  | 'planeta_yardrat'
+  | 'yermo_guerreros'
+  | 'excursion_dimensional';
+
+export type StatKey = 'maxHp' | 'maxKi' | 'attack' | 'defense' | 'critChance';
+
+export type SkillSlot = 1 | 2 | 3 | 4 | 5;
+
+export type ItemId =
+  | 'senzu'
+  | 'capsula_ki'
+  | 'traje_entrenamiento'
+  | 'armadura_saiyan'
+  | 'pantalones_entrenamiento'
+  | 'botas_gravedad'
+  | 'guantes_ki'
+  | 'scouter_tactico'
+  | 'radar_dragon'
+  | 'pendientes_pothala'
+  | 'piedra_mejora'
+  | 'esfera_fragmento'
+  | 'llave_excursion';
+
+export type EquipmentRarity = 'comun' | 'raro' | 'epico' | 'legendario' | 'activado';
+
+export interface EquipmentSubStats {
+  critDamagePct?: number;
+  lifestealPct?: number;
+  maxKiPct?: number;
+  reflectPct?: number;
+  bonusAtk?: number;
+  bonusDef?: number;
+  bonusHp?: number;
+}
+
+export interface EquipmentRollData {
+  rarity: EquipmentRarity;
+  stars: number; // 0..7
+  subStats: EquipmentSubStats;
+}
+
+export type EquipmentSlot = 'armor' | 'accessory' | 'pants' | 'boots' | 'gloves' | 'radar';
+export type DiscipleSlot = 'armor' | 'pants' | 'boots' | 'gloves' | 'radar';
+export type DiscipleMode = 'follow' | 'protect' | 'attack' | 'home';
+export type SaveSlotId = 'Slot1' | 'Slot2' | 'Slot3';
+
+export interface AppearanceConfig {
+  skinIndex: number;
+  hairColorIndex: number;
+  outfitIndex: number;
+}
+
+export interface SaveSlotSummary {
+  slotId: SaveSlotId;
+  empty: boolean;
+  name?: string;
+  race?: RaceId;
+  powerLevel?: number;
+  zeni?: number;
+  zoneId?: ZoneId;
+  updatedAt?: number;
+  savedState?: Partial<PlayerState>;
+  appearance?: AppearanceConfig;
+  discipleName?: string;
+  clanTag?: string | null;
+}
+
+export interface DiscipleEquippedState {
+  armor?: ItemId;
+  pants?: ItemId;
+  boots?: ItemId;
+  gloves?: ItemId;
+  radar?: ItemId;
+}
+
+export interface DiscipleState {
+  name: string;
+  race: RaceId;
+  powerLevel: number;
+  potentialPoints: number;
+  stats: CharacterStats;
+  upgrades: StatUpgrades;
+  equipped: DiscipleEquippedState;
+  mode: DiscipleMode;
+  position: Vec3;
+  rotationY: number;
+  alive: boolean;
+  respawnAt: number;
+  lastAttackAt: number;
+  hitFlashUntil: number;
+  kills: number;
+  unlocked?: boolean;
+  xp?: number;
+  xpToNext?: number;
+  totalXp?: number;
+  autoUpgradesCount?: number;
+  lastAutoUpgrade?: { stat: StatKey; at: number };
+  unlockedSkills?: string[];
+  skillCooldowns?: Record<string, number>;
+  lastSkillUsed?: { skillId: string; name: string; color: string; at: number };
+}
+
+export interface DiscipleSkillDefinition {
+  id: string;
+  tier: 1 | 2 | 3 | 4;
+  name: string;
+  description: string;
+  type: 'beam' | 'aoe_stun' | 'heal' | 'ultimate';
+  unlockPL: number;
+  unlockTotalXp: number;
+  kiCost: number;
+  cooldownMs: number;
+  range: number;
+  damageMultiplier: number;
+  stunMs?: number;
+  healPct?: number;
+  bonusCritPct?: number;
+  color: string;
+}
+
+export interface FusionState {
+  active: boolean;
+  kind: 'none' | 'pothala' | 'dance';
+  fusionName: string;
+  endsAt: number;
+  cooldownUntil: number;
+  bonusDamageMult: number;
+}
+
+export interface ClanMemberInfo {
+  id: string;
+  name: string;
+  race: RaceId;
+  powerLevel: number;
+  role: 'leader' | 'member';
+}
+
+export interface ClanChatMessage {
+  id: string;
+  sender: string;
+  text: string;
+  at: number;
+}
+
+export interface ClanState {
+  id: string;
+  name: string;
+  tag: string;
+  leaderId: string;
+  leaderName: string;
+  level: number;
+  donations: number;
+  members: ClanMemberInfo[];
+  chatLog: ClanChatMessage[];
+  defBonusPct: number;
+  kiRegenBonusPct: number;
+}
+
+export interface PartyMemberState {
+  id: string;
+  name: string;
+  race: RaceId;
+  hp: number;
+  maxHp: number;
+  ki: number;
+  maxKi: number;
+  powerLevel: number;
+  zoneId: ZoneId;
+}
+
+export interface PartyState {
+  id: string;
+  leaderId: string;
+  members: PartyMemberState[];
+}
+
+export interface TournamentState {
+  active: boolean;
+  phase: 'idle' | 'countdown' | 'fighting' | 'ended';
+  countdownEndsAt: number;
+  opponentId: string;
+  opponentName: string;
+  opponentRace: RaceId;
+  opponentHp: number;
+  opponentMaxHp: number;
+  opponentPowerLevel: number;
+  isBot: boolean;
+  lastResult?: string;
+  wins: number;
+  points: number;
+}
+
+export interface TournamentRankEntry {
+  playerId: string;
+  name: string;
+  race: RaceId;
+  points: number;
+  wins: number;
+}
+
+export interface TradeOffer {
+  zeni: number;
+  items: Array<{ id: ItemId; count: number }>;
+}
+
+export interface TradeSessionState {
+  active: boolean;
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  partnerIsBot: boolean;
+  myOffer: TradeOffer;
+  theirOffer: TradeOffer;
+  myLocked: boolean;
+  theirLocked: boolean;
+  myConfirmed: boolean;
+  theirConfirmed: boolean;
+  confirmUnlockAt: number;
+  status: 'open' | 'completed' | 'cancelled';
+  message?: string;
+}
+
+export type WishId = 'power_boost' | 'zeni_fortune' | 'exclusive_power';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface CharacterStats {
+  hp: number;
+  maxHp: number;
+  ki: number;
+  maxKi: number;
+  attack: number;
+  defense: number;
+  critChance: number; // percentage 0..75
+  critMultiplier: number; // e.g. 1.75
+}
+
+export interface StatUpgrades {
+  maxHp: number;
+  maxKi: number;
+  attack: number;
+  defense: number;
+  critChance: number;
+}
+
+export interface InventoryItem {
+  id: ItemId;
+  name: string;
+  count: number;
+}
+
+export interface ItemDefinition {
+  id: ItemId;
+  name: string;
+  kind: 'consumable' | 'equipment' | 'key';
+  slot?: EquipmentSlot;
+  priceZeni: number;
+  description: string;
+  inShop: boolean;
+  bonuses?: {
+    attack?: number;
+    defense?: number;
+    maxHp?: number;
+    maxKi?: number;
+  };
+}
+
+export interface EquippedState {
+  armor?: ItemId;
+  accessory?: ItemId;
+  pants?: ItemId;
+  boots?: ItemId;
+  gloves?: ItemId;
+  radar?: ItemId;
+}
+
+export interface WishDefinition {
+  id: WishId;
+  title: string;
+  description: string;
+  accentColor: string;
+}
+
+export interface WorldDragonBall {
+  id: string;
+  star: number;
+  zoneId: ZoneId;
+  position: Vec3;
+}
+
+export interface DangerZoneEvent {
+  id: string;
+  zoneId: ZoneId;
+  position: Vec3;
+  radius: number;
+  durationMs: number;
+  explodeAt: number;
+  damage: number;
+}
+
+export interface PlayerTransformation {
+  active: boolean;
+  name: string;
+  damageMultiplier: number;
+  speedMultiplier: number;
+  kiDrainPerSec: number;
+  auraColor: string;
+  hairColor: string;
+  lightning: boolean;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  race: RaceId;
+  powerLevel: number;
+  totalXp?: number;
+  unlockedSkills?: string[];
+  potentialPoints: number;
+  zeni: number;
+  stats: CharacterStats;
+  upgrades: StatUpgrades;
+  zoneId: ZoneId;
+  position: Vec3;
+  rotationY: number;
+  isFlying: boolean;
+  isCharging: boolean;
+  transformed: boolean;
+  transformation: PlayerTransformation;
+  inventory: InventoryItem[];
+  equipped: EquippedState;
+  equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
+  dailyActivities?: DailyActivitiesState;
+  senzuLevel?: number; // 1..10 (Lv1: 500, Lv5: 15,000, Lv10: 100%)
+  activeAmulets?: ActiveAmuletsMap;
+  currentSubZoneId?: string;
+  storyQuestIndex?: number; // 0..25 (26 misiones principales)
+  unlockedRegions?: string[]; // ['tierra', 'namek', 'espacio', 'divino']
+  defeatedRegionalBosses?: string[];
+  excursion?: ExcursionRunState | null;
+  bestExcursionPhase?: number;
+  dragonBalls: number[]; // unique stars 1..7
+  hasShenlongPower: boolean;
+  questIndex: number;
+  questProgress: number;
+  questReadyToTurnIn: boolean;
+  cooldowns: Record<SkillSlot, number>; // absolute ms epoch when ready
+  meleeComboStep: number;
+  lastMeleeAt: number;
+  kills: number;
+  dragonBallsCollected: number;
+  appearance: AppearanceConfig;
+  disciple: DiscipleState;
+  fusion: FusionState;
+  clanId: string | null;
+  clanTag: string | null;
+  partyId: string | null;
+  isTrading: boolean;
+  tournamentPoints: number;
+  tournamentWins: number;
+  tournamentActive: boolean;
+  isDead?: boolean;
+  respawnAt?: number;
+}
+
+export interface RaceConfig {
+  id: RaceId;
+  name: string;
+  title: string;
+  description: string;
+  specialty: string;
+  passiveLabel: string;
+  baseStats: CharacterStats;
+  perPointGain: Record<StatKey, number>;
+  pointCostBase: Record<StatKey, number>;
+  giColor: string;
+  accentColor: string;
+  skinColor: string;
+  hairColor: string;
+  auraColor: string;
+  transformation: {
+    name: string;
+    requiredPL: number;
+    damageMultiplier: number;
+    speedMultiplier: number;
+    kiDrainPerSec: number;
+    auraColor: string;
+    hairColor: string;
+    lightning: boolean;
+  };
+  kiBlastColor: string;
+  beamColor: string;
+  beamName: string;
+  regenPerSec: number;
+  kiChargeMultiplier: number;
+}
+
+export interface SkillDefinition {
+  slot: SkillSlot;
+  id: string;
+  name: string;
+  shortDesc: string;
+  kiCost: number;
+  cooldownMs: number;
+  range: number;
+  damageMultiplier: number;
+  type: 'beam' | 'aoe_stun' | 'heal' | 'rush' | 'transform';
+  color: string;
+  unlockPL: number;
+  unlockTotalXp?: number;
+}
+
+export interface MobTemplate {
+  id: string;
+  name: string;
+  archetype: 'saibaman' | 'wolf' | 'ogre' | 'bandit' | 'soldier' | 'elite' | 'boss';
+  maxHp: number;
+  attack: number;
+  defense: number;
+  powerReward: number;
+  potentialReward: number;
+  zeniMin: number;
+  zeniMax: number;
+  aggroRadius: number;
+  attackRange: number;
+  attackCooldownMs: number;
+  moveSpeed: number;
+  respawnMs: number;
+  primaryColor: string;
+  accentColor: string;
+  scale: number;
+  isSuperBoss?: boolean;
+}
+
+export interface MobState {
+  instanceId: string;
+  templateId: string;
+  zoneId: ZoneId;
+  name: string;
+  archetype: MobTemplate['archetype'];
+  position: Vec3;
+  spawnPos: Vec3;
+  patrolTarget: Vec3;
+  rotationY: number;
+  hp: number;
+  maxHp: number;
+  attack: number;
+  defense: number;
+  alive: boolean;
+  respawnAt: number;
+  targetPlayerId: string | null;
+  aiState: 'patrol' | 'chase' | 'windup' | 'attack' | 'stunned';
+  windupUntil: number;
+  stunnedUntil: number;
+  nextAttackAt: number;
+  scale: number;
+  primaryColor: string;
+  accentColor: string;
+  hitFlashUntil: number;
+  isSuperBoss?: boolean;
+  isEventMob?: boolean;
+  excursionOwnerId?: string;
+  excursionPhase?: number;
+}
+
+export interface LootDrop {
+  id: string;
+  zoneId: ZoneId;
+  kind: 'zeni' | ItemId;
+  label: string;
+  amount: number;
+  position: Vec3;
+  createdAt: number;
+  ownerId?: string;
+  ownerName?: string;
+  protectedUntil?: number;
+  rolledMeta?: EquipmentRollData;
+  excursionOwnerId?: string;
+}
+
+export interface ZonePortal {
+  id: string;
+  targetZoneId: ZoneId;
+  label: string;
+  position: Vec3;
+  color: string;
+  requiredPL: number;
+  travelCostZeni?: number;
+}
+
+export interface ZoneNpc {
+  id: string;
+  name: string;
+  title: string;
+  position: Vec3;
+  robeColor: string;
+  accentColor: string;
+  greeting: string;
+}
+
+export interface ZoneConfig {
+  id: ZoneId;
+  name: string;
+  planet: string;
+  requiredPL: number;
+  travelCostZeni: number;
+  radius: number;
+  spawnPoint: Vec3;
+  spaceshipPos: Vec3;
+  altarPos?: Vec3;
+  skyTop: string;
+  skyHorizon: string;
+  fogColor: string;
+  fogDensity: number;
+  groundPrimary: string;
+  groundSecondary: string;
+  waterColor: string;
+  sunColor: string;
+  sunIntensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  treeStyle: 'earth' | 'mountain' | 'namek' | 'yardrat' | 'wasteland';
+  npc: ZoneNpc;
+  portals: ZonePortal[];
+  mobSpawns: { templateId: string; position: Vec3 }[];
+}
+
+export interface QuestDefinition {
+  id: string;
+  title: string;
+  npcZoneId: ZoneId;
+  npcName: string;
+  description: string;
+  objectiveType: 'talk' | 'kill_any' | 'collect_loot' | 'reach_pl' | 'kill_boss';
+  targetCount: number;
+  targetZoneId?: ZoneId;
+  rewardPL: number;
+  rewardPotential: number;
+  rewardZeni: number;
+  rewardSenzu: number;
+  dialogueStart: string;
+  dialogueComplete: string;
+}
+
+export type CombatActionType =
+  | 'melee'
+  | 'ki_blast'
+  | 'skill'
+  | 'use_senzu'
+  | 'use_capsule';
+
+export interface CombatActionRequest {
+  playerId: string;
+  action: CombatActionType;
+  targetMobId?: string;
+  skillSlot?: SkillSlot;
+  playerPos: Vec3;
+  aimDir?: Vec3;
+}
+
+export interface DamageEvent {
+  sourceId: string;
+  targetId: string;
+  targetKind: 'mob' | 'player';
+  rawDamage: number;
+  mitigatedDamage: number;
+  isCrit: boolean;
+  label?: string;
+  position: Vec3;
+  color: string;
+  timestamp: number;
+}
+
+export interface CombatActionResponse {
+  ok: boolean;
+  reason?: string;
+  player: PlayerState;
+  mob?: MobState;
+  affectedMobs?: MobState[];
+  damageEvents: DamageEvent[];
+  lootSpawned: LootDrop[];
+  powerLevelGained: number;
+  potentialGained: number;
+  knockbackDir?: Vec3;
+  comboStep?: number;
+  hitstopMs?: number;
+  vfx?: 'melee' | 'ki_blast' | 'beam' | 'solar_flare' | 'heal' | 'rush' | 'transform';
+  vfxOrigin?: Vec3;
+  vfxTarget?: Vec3;
+  vfxColor?: string;
+}
+
+export interface RemotePlayerSnapshot {
+  id: string;
+  name: string;
+  race: RaceId;
+  powerLevel: number;
+  zoneId: ZoneId;
+  position: Vec3;
+  rotationY: number;
+  isFlying: boolean;
+  isCharging: boolean;
+  transformed: boolean;
+  hasShenlongPower?: boolean;
+  appearance?: AppearanceConfig;
+  clanTag?: string | null;
+  fusionActive?: boolean;
+  equippedArmorId?: ItemId;
+  equippedArmorRarity?: EquipmentRarity;
+  disciple?: {
+    name: string;
+    race: RaceId;
+    position: Vec3;
+    rotationY: number;
+    alive: boolean;
+    mode: DiscipleMode;
+  };
+}
+
+export type WsClientMessage =
+  | {
+      type: 'join';
+      playerId: string;
+      zoneId: ZoneId;
+    }
+  | {
+      type: 'move';
+      playerId: string;
+      position: Vec3;
+      rotationY: number;
+      isFlying: boolean;
+      isCharging: boolean;
+    };
+
+export type WsServerMessage =
+  | {
+      type: 'zone_state';
+      zoneId: ZoneId;
+      mobs: MobState[];
+      loot: LootDrop[];
+      dragonBalls: WorldDragonBall[];
+      players: RemotePlayerSnapshot[];
+    }
+  | {
+      type: 'player_updated';
+      player: RemotePlayerSnapshot;
+    }
+  | {
+      type: 'player_left';
+      playerId: string;
+    }
+  | {
+      type: 'player_damaged';
+      playerId: string;
+      damageEvent: DamageEvent;
+      hp: number;
+      maxHp: number;
+      respawnAt?: number;
+    }
+  | {
+      type: 'disciple_damaged';
+      playerId: string;
+      damageEvent: DamageEvent;
+      hp: number;
+      maxHp: number;
+      alive: boolean;
+      respawnAt: number;
+    }
+  | {
+      type: 'mob_updated';
+      mob: MobState;
+    }
+  | {
+      type: 'loot_updated';
+      loot: LootDrop[];
+    }
+  | {
+      type: 'dragon_balls_updated';
+      dragonBalls: WorldDragonBall[];
+    }
+  | {
+      type: 'danger_zone_spawn';
+      dangerZone: DangerZoneEvent;
+    }
+  | {
+      type: 'global_announcement';
+      message: string;
+      tone: 'boss' | 'dragon' | 'info';
+    }
+  | {
+      type: 'shenlong_summon';
+      zoneId: ZoneId;
+      position: Vec3;
+      durationMs: number;
+      summonerName: string;
+      wishTitle: string;
+    }
+  | {
+      type: 'combat_vfx';
+      sourceId: string;
+      vfx: string;
+      origin: Vec3;
+      target: Vec3;
+      color: string;
+    }
+  | {
+      type: 'social_updated';
+      playerId: string;
+      clanId: string | null;
+      clanTag: string | null;
+      partyId: string | null;
+    }
+  | {
+      type: 'clan_chat';
+      clanId: string;
+      message: ClanChatMessage;
+    }
+  | {
+      type: 'self_state_sync';
+      playerId: string;
+      player: PlayerState;
+      toast?: string;
+    }
+  | {
+      type: 'excursion_updated';
+      playerId: string;
+      excursion: ExcursionRunState | null;
+      toast?: string;
+    }
+  | {
+      type: 'world_event_updated';
+      event: WorldEventState | null;
+    };
+
+export type WorldEventId =
+  | 'lluvia_ki'
+  | 'fiebre_zeni'
+  | 'invasion_enemiga'
+  | 'despertar_esferas';
+
+export interface WorldEventState {
+  id: WorldEventId;
+  name: string;
+  description: string;
+  accentColor: string;
+  startedAt: number;
+  endsAt: number;
+  zoneId?: ZoneId;
+  zoneName?: string;
+  bonusLabel: string;
+  remainingInvaders?: number;
+}
+
+export interface DailyActivitiesState {
+  dateKey: string; // YYYY-MM-DD
+  dungeonEntriesLeft: number; // max 2/day
+  timeChamberSecondsLeft: number; // max 600s/day (10 min 2x PL)
+  timeChamberActive: boolean;
+  openedChests: Record<string, number>; // chestId -> epoch ms ready again
+}
+
+export interface DungeonRoomState {
+  room: 1 | 2 | 3;
+  name: string;
+  enemiesRemaining: number;
+  enemiesTotal: number;
+  bossName?: string;
+}
+
+export interface DungeonState {
+  active: boolean;
+  id: string;
+  partyMode: boolean;
+  startedAt: number;
+  endsAt: number; // 15 min limit
+  currentRoom: 1 | 2 | 3;
+  rooms: DungeonRoomState[];
+  completed: boolean;
+  chestClaimed: boolean;
+  lastMessage?: string;
+}
+
+export interface ExcursionRunState {
+  active: boolean;
+  id: string;
+  phase: number;
+  enemiesRemaining: number;
+  enemiesTotal: number;
+  isBossPhase: boolean;
+  bossName?: string;
+  returnZoneId: ZoneId;
+  returnSubZoneId?: string;
+  returnPos: Vec3;
+  startedAt: number;
+  endsAt: number;
+  totalZeniEarned: number;
+  totalPlEarned: number;
+  dropsEarned: string[];
+  highestPhase: number;
+  nextPhaseAt?: number;
+  lastMessage?: string;
+}
+
+export interface EscortState {
+  active: boolean;
+  id: string;
+  fromZoneName: string;
+  toZoneName: string;
+  progressPct: number; // 0..100
+  cartHp: number;
+  cartMaxHp: number;
+  ambushActive: boolean;
+  ambushBanditsRemaining: number;
+  lastMessage?: string;
+  completed?: boolean;
+  failed?: boolean;
+}
+
+export interface HiddenChestDef {
+  id: string;
+  name: string;
+  zoneId: ZoneId;
+  zoneLabel: string;
+  heightHint: string;
+  zeniReward: number;
+  stonesReward: number;
+  senzuReward: number;
+  cooldownMs: number;
+}
+
+export type AmuletId =
+  | 'bua_tri_tue'
+  | 'bua_manh_me'
+  | 'bua_da_trau'
+  | 'bua_thu_hut'
+  | 'bua_de_tu';
+
+export type AmuletDurationKey = '1h' | '8h';
+
+export type ActiveAmuletsMap = Partial<Record<AmuletId, number>>;
+
+export interface AmuletDefinition {
+  id: AmuletId;
+  name: string;
+  nroName: string;
+  shortLabel: string;
+  description: string;
+  effectLabel: string;
+  price1h: number;
+  price8h: number;
+  color: string;
+  badgeClass: string;
+}

@@ -1,0 +1,669 @@
+import type { EquipmentRarity, EquipmentRollData, EquipmentSubStats, ItemId, ZoneId } from './types.ts';
+
+export type RegionId = 'tierra' | 'namek' | 'espacio' | 'divino';
+
+export interface RegionDefinition {
+  id: RegionId;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  badgeClass: string;
+  requiredPassBossId?: string;
+}
+
+export interface SubZoneDefinition {
+  id: string;
+  regionId: RegionId;
+  zoneId: ZoneId; // Escena 3D base en Web
+  name: string;
+  minPL: number;
+  tier: number; // 1..16 (escala sub-stats de equipamiento)
+  npcName: string;
+  enemiesLabel: string;
+  ambientHex: string;
+  fogHex: string;
+  musicMood: string;
+  neighbors: string[];
+  regionalBossId?: string;
+  description: string;
+}
+
+export interface RarityOdds {
+  comun: number;
+  raro: number;
+  epico: number;
+  legendario: number;
+  activado: number;
+}
+
+export interface RegionalBossDefinition {
+  id: string;
+  name: string;
+  subZoneId: string;
+  regionId: RegionId;
+  recommendedPL: number;
+  hp: number;
+  attack: number;
+  rewardZeni: number;
+  rewardPL: number;
+  rewardPotential: number;
+  rewardStones: number;
+  unlocksRegionId?: RegionId;
+  dropItems: ItemId[];
+  rarityOdds: RarityOdds;
+  dropChancePct: number;
+  keyDropChancePct?: number;
+}
+
+export interface ExtendedQuestDef {
+  id: string;
+  index: number; // 1..26
+  regionId: RegionId;
+  subZoneId: string;
+  title: string;
+  npcName: string;
+  objectiveType: 'explore' | 'wave' | 'boss' | 'collect';
+  objectiveLabel: string;
+  rewardZeni: number;
+  rewardPL: number;
+  rewardPotential: number;
+  rewardStones: number;
+  requiredPL: number;
+}
+
+export interface RepeatableBountyDef {
+  id: string;
+  regionId: RegionId;
+  subZoneId: string;
+  title: string;
+  targetLabel: string;
+  rewardZeni: number;
+  rewardPL: number;
+  rewardStones: number;
+  equipChestChancePct: number;
+  minPL: number;
+}
+
+export const AI_OPTIMIZATION_CONSTANTS = {
+  ROBLOX_ACTIVE_STUDS: 400,
+  WEB_ACTIVE_RADIUS: 48, // Equivalente a ~400 studs para hibernar IA lejana
+};
+
+export const WORLD_REGIONS: RegionDefinition[] = [
+  {
+    id: 'tierra',
+    name: 'Tierra',
+    subtitle: 'Origen Marcial (Sub-zonas 1–4)',
+    accentColor: '#22c55e',
+    badgeClass: 'border-emerald-400/50 bg-emerald-950/45 text-emerald-200',
+  },
+  {
+    id: 'namek',
+    name: 'Planeta Namek',
+    subtitle: 'Imperio de Freezer (Sub-zonas 5–8)',
+    accentColor: '#06b6d4',
+    badgeClass: 'border-cyan-400/50 bg-cyan-950/45 text-cyan-200',
+    requiredPassBossId: 'boss_raditz',
+  },
+  {
+    id: 'espacio',
+    name: 'Yardrat y Espacio',
+    subtitle: 'Guerra Galáctica (Sub-zonas 9–12)',
+    accentColor: '#a855f7',
+    badgeClass: 'border-purple-400/50 bg-purple-950/45 text-purple-200',
+    requiredPassBossId: 'boss_freezer',
+  },
+  {
+    id: 'divino',
+    name: 'Reino Divino',
+    subtitle: 'Cima del Multiverso (Sub-zonas 13–16)',
+    accentColor: '#f59e0b',
+    badgeClass: 'border-amber-400/50 bg-amber-950/45 text-amber-200',
+    requiredPassBossId: 'boss_cell',
+  },
+];
+
+export const SUB_ZONES: SubZoneDefinition[] = [
+  // --- TIERRA (4) ---
+  {
+    id: 'aldea_aru',
+    regionId: 'tierra',
+    zoneId: 'pueblo_aru',
+    name: 'Aldea Aru',
+    minPL: 0,
+    tier: 1,
+    npcName: 'Maestro Roshi',
+    enemiesLabel: 'Saibaman, Lobos de Ki',
+    ambientHex: '#2563eb',
+    fogHex: '#a8dcf8',
+    musicMood: 'Aldea Serena',
+    neighbors: ['bosque_bambu'],
+    description: 'Valle inicial rodeado de colinas verdes donde entrenan los jóvenes guerreros.',
+  },
+  {
+    id: 'bosque_bambu',
+    regionId: 'tierra',
+    zoneId: 'pueblo_aru',
+    name: 'Bosque de Bambú',
+    minPL: 150,
+    tier: 2,
+    npcName: 'Explorador Yamcha',
+    enemiesLabel: 'Lobos Alfa, Bandidos del Bosque',
+    ambientHex: '#15803d',
+    fogHex: '#86efac',
+    musicMood: 'Sendero del Viento',
+    neighbors: ['aldea_aru', 'montana_paoz'],
+    regionalBossId: 'boss_rey_ox',
+    description: 'Sendero espeso custodiado por bestias ágiles y el imponente Rey Ox.',
+  },
+  {
+    id: 'montana_paoz',
+    regionId: 'tierra',
+    zoneId: 'montana_paozu',
+    name: 'Montaña Paozu',
+    minPL: 220,
+    tier: 3,
+    npcName: 'Abuelo Gohan',
+    enemiesLabel: 'Bandidos Red Ribbon, Ogros',
+    ambientHex: '#1d4ed8',
+    fogHex: '#e2d2ba',
+    musicMood: 'Cumbre Marcial',
+    neighbors: ['bosque_bambu', 'torre_karin'],
+    regionalBossId: 'boss_tao_pai_pai',
+    description: 'Picos rocosos infestados por la Patrulla Roja y el asesino Tao Pai Pai.',
+  },
+  {
+    id: 'torre_karin',
+    regionId: 'tierra',
+    zoneId: 'montana_paozu',
+    name: 'Torre de Karin',
+    minPL: 450,
+    tier: 4,
+    npcName: 'Maestro Karin',
+    enemiesLabel: 'Guerreros Saiyan Exploradores',
+    ambientHex: '#0284c7',
+    fogHex: '#bae6fd',
+    musicMood: 'Santuario Celeste',
+    neighbors: ['montana_paoz', 'namek_llanura'],
+    regionalBossId: 'boss_raditz',
+    description: 'Desierto sagrado bajo la torre. Vence a Raditz para obtener el permiso a Namek.',
+  },
+
+  // --- PLANETA NAMEK (4) ---
+  {
+    id: 'namek_llanura',
+    regionId: 'namek',
+    zoneId: 'planeta_namek',
+    name: 'Llanura de Namek',
+    minPL: 700,
+    tier: 5,
+    npcName: 'Anciano Moori',
+    enemiesLabel: 'Soldados de Freezer',
+    ambientHex: '#0e7490',
+    fogHex: '#6ee7b7',
+    musicMood: 'Brisa Namekiana',
+    neighbors: ['torre_karin', 'namek_aldea'],
+    description: 'Praderas turquesa donde aterrizan las tropas de exploración del Imperio.',
+  },
+  {
+    id: 'namek_aldea',
+    regionId: 'namek',
+    zoneId: 'planeta_namek',
+    name: 'Aldea del Patriarca',
+    minPL: 850,
+    tier: 6,
+    npcName: 'Nail',
+    enemiesLabel: 'Escuadrón de Élite Dodoria',
+    ambientHex: '#0f766e',
+    fogHex: '#5eead4',
+    musicMood: 'Resistencia Namek',
+    neighbors: ['namek_llanura', 'namek_isla'],
+    regionalBossId: 'boss_dodoria',
+    description: 'Último bastión pacífico asediado por la brutalidad de Dodoria.',
+  },
+  {
+    id: 'namek_isla',
+    regionId: 'namek',
+    zoneId: 'planeta_namek',
+    name: 'Islas Esmeralda',
+    minPL: 1000,
+    tier: 7,
+    npcName: 'Dende',
+    enemiesLabel: 'Guardia Imperial Zarbon',
+    ambientHex: '#0d9488',
+    fogHex: '#99f6e4',
+    musicMood: 'Mareas Verdes',
+    neighbors: ['namek_aldea', 'namek_crater'],
+    regionalBossId: 'boss_zarbon',
+    description: 'Archipiélago donde Zarbon protege el acceso al cuartel de Freezer.',
+  },
+  {
+    id: 'namek_crater',
+    regionId: 'namek',
+    zoneId: 'planeta_namek',
+    name: 'Cráter de Freezer',
+    minPL: 1200,
+    tier: 8,
+    npcName: 'Guerrero Piccolo',
+    enemiesLabel: 'Fuerzas Especiales Élite',
+    ambientHex: '#7c3aed',
+    fogHex: '#c4b5fd',
+    musicMood: 'Choque Imperial',
+    neighbors: ['namek_isla', 'yardrat_valle'],
+    regionalBossId: 'boss_freezer',
+    description: 'Campo devastado. Derrota a las Fuerzas Ginyu y Freezer para abrir el espacio.',
+  },
+
+  // --- YARDRAT Y ESPACIO (4) ---
+  {
+    id: 'yardrat_valle',
+    regionId: 'espacio',
+    zoneId: 'planeta_yardrat',
+    name: 'Valle de Yardrat',
+    minPL: 1350,
+    tier: 9,
+    npcName: 'Maestro Pybara',
+    enemiesLabel: 'Discípulos Sombra, Drones',
+    ambientHex: '#4c1d95',
+    fogHex: '#fde68a',
+    musicMood: 'Ritmo Dimensional',
+    neighbors: ['namek_crater', 'yardrat_templo'],
+    description: 'Terrazas violetas donde se perfecciona el control del espíritu y el Ki.',
+  },
+  {
+    id: 'yardrat_templo',
+    regionId: 'espacio',
+    zoneId: 'planeta_yardrat',
+    name: 'Templo Pybara',
+    minPL: 1500,
+    tier: 10,
+    npcName: 'Sabio Hatok',
+    enemiesLabel: 'Capitanes Ginyu',
+    ambientHex: '#6d28d9',
+    fogHex: '#ddd6fe',
+    musicMood: 'Ecos de la Teletransportación',
+    neighbors: ['yardrat_valle', 'nave_espacial'],
+    regionalBossId: 'boss_ginyu',
+    description: 'Cúpula antigua invadida por los supervivientes de las Fuerzas Ginyu.',
+  },
+  {
+    id: 'nave_espacial',
+    regionId: 'espacio',
+    zoneId: 'yermo_guerreros',
+    name: 'Nave Imperial',
+    minPL: 1700,
+    tier: 11,
+    npcName: 'Trunks del Futuro',
+    enemiesLabel: 'Androides de Reconocimiento',
+    ambientHex: '#334155',
+    fogHex: '#94a3b8',
+    musicMood: 'Cubierta Metálica',
+    neighbors: ['yardrat_templo', 'cinturon_asteroides'],
+    regionalBossId: 'boss_androides',
+    description: 'Fortaleza orbital custodiada por los gemelos Androide 17 y 18.',
+  },
+  {
+    id: 'cinturon_asteroides',
+    regionId: 'espacio',
+    zoneId: 'yermo_guerreros',
+    name: 'Yermo Espacial',
+    minPL: 1950,
+    tier: 12,
+    npcName: 'Gohan del Futuro',
+    enemiesLabel: 'Bio-Clones Cell Jr.',
+    ambientHex: '#7c2d12',
+    fogHex: '#fdba74',
+    musicMood: 'Última Arena',
+    neighbors: ['nave_espacial', 'planeta_kaiosama'],
+    regionalBossId: 'boss_cell',
+    description: 'Roca flotante extrema. Vence a Cell Perfecto para abrir el Reino Divino.',
+  },
+
+  // --- REINO DIVINO (4) ---
+  {
+    id: 'planeta_kaiosama',
+    regionId: 'divino',
+    zoneId: 'pueblo_aru',
+    name: 'Planeta Kaiosama',
+    minPL: 2400,
+    tier: 13,
+    npcName: 'Kaiosama del Norte',
+    enemiesLabel: 'Espectros de Gravedad x10',
+    ambientHex: '#0369a1',
+    fogHex: '#e0f2fe',
+    musicMood: 'Camino de la Serpiente',
+    neighbors: ['cinturon_asteroides', 'santuario_supremo'],
+    description: 'Pradera celestial de gravedad aumentada para entrenar el Ki Divino.',
+  },
+  {
+    id: 'santuario_supremo',
+    regionId: 'divino',
+    zoneId: 'planeta_yardrat',
+    name: 'Santuario Supremo',
+    minPL: 2800,
+    tier: 14,
+    npcName: 'Kibito',
+    enemiesLabel: 'Centinelas Sagrados',
+    ambientHex: '#854d0e',
+    fogHex: '#fef08a',
+    musicMood: 'Planicie Eterna',
+    neighbors: ['planeta_kaiosama', 'arena_dimensional'],
+    description: 'Tierra de los Supremos Kaiosamas, cuna de las leyendas más antiguas.',
+  },
+  {
+    id: 'arena_dimensional',
+    regionId: 'divino',
+    zoneId: 'yermo_guerreros',
+    name: 'Arena Dimensional',
+    minPL: 3400,
+    tier: 15,
+    npcName: 'Árbitro Celestial',
+    enemiesLabel: 'Campeones Multiversales',
+    ambientHex: '#7e22ce',
+    fogHex: '#f0abfc',
+    musicMood: 'Torneo de los Universos',
+    neighbors: ['santuario_supremo', 'trono_divino'],
+    description: 'Coliseo suspendido en el vacío donde solo caen piezas Épicas y Divinas.',
+  },
+  {
+    id: 'trono_divino',
+    regionId: 'divino',
+    zoneId: 'yermo_guerreros',
+    name: 'Trono Divino',
+    minPL: 4200,
+    tier: 16,
+    npcName: 'Gran Sacerdote',
+    enemiesLabel: 'Guardianes del Aura Suprema',
+    ambientHex: '#92400e',
+    fogHex: '#fde68a',
+    musicMood: 'Sinfonía Divina',
+    neighbors: ['arena_dimensional'],
+    description: 'La cima absoluta del mundo abierto con los drops de Set Activado más altos.',
+  },
+];
+
+export const SUB_ZONE_MAP: Record<string, SubZoneDefinition> = Object.fromEntries(
+  SUB_ZONES.map((sz) => [sz.id, sz]),
+);
+
+const ALL_EQUIP_ITEMS: ItemId[] = [
+  'traje_entrenamiento',
+  'armadura_saiyan',
+  'pantalones_entrenamiento',
+  'botas_gravedad',
+  'guantes_ki',
+  'scouter_tactico',
+  'radar_dragon',
+];
+
+export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
+  {
+    id: 'boss_rey_ox',
+    name: 'Rey Ox',
+    subZoneId: 'bosque_bambu',
+    regionId: 'tierra',
+    recommendedPL: 180,
+    hp: 1950,
+    attack: 82,
+    rewardZeni: 900,
+    rewardPL: 110,
+    rewardPotential: 5,
+    rewardStones: 1,
+    dropItems: ['traje_entrenamiento', 'pantalones_entrenamiento', 'guantes_ki'],
+    rarityOdds: { comun: 62, raro: 28, epico: 8, legendario: 1.5, activado: 0.5 },
+    dropChancePct: 38,
+    keyDropChancePct: 5,
+  },
+  {
+    id: 'boss_tao_pai_pai',
+    name: 'Tao Pai Pai',
+    subZoneId: 'montana_paoz',
+    regionId: 'tierra',
+    recommendedPL: 320,
+    hp: 3200,
+    attack: 115,
+    rewardZeni: 1400,
+    rewardPL: 175,
+    rewardPotential: 7,
+    rewardStones: 2,
+    dropItems: ['guantes_ki', 'botas_gravedad', 'traje_entrenamiento'],
+    rarityOdds: { comun: 54, raro: 31, epico: 11, legendario: 3, activado: 1 },
+    dropChancePct: 42,
+    keyDropChancePct: 6,
+  },
+  {
+    id: 'boss_raditz',
+    name: 'Raditz',
+    subZoneId: 'torre_karin',
+    regionId: 'tierra',
+    recommendedPL: 620,
+    hp: 5400,
+    attack: 162,
+    rewardZeni: 2400,
+    rewardPL: 320,
+    rewardPotential: 10,
+    rewardStones: 3,
+    unlocksRegionId: 'namek',
+    dropItems: ['armadura_saiyan', 'scouter_tactico', 'botas_gravedad'],
+    rarityOdds: { comun: 46, raro: 34, epico: 14, legendario: 4.5, activado: 1.5 },
+    dropChancePct: 48,
+    keyDropChancePct: 6,
+  },
+  {
+    id: 'boss_dodoria',
+    name: 'Dodoria',
+    subZoneId: 'namek_aldea',
+    regionId: 'namek',
+    recommendedPL: 900,
+    hp: 7600,
+    attack: 205,
+    rewardZeni: 3200,
+    rewardPL: 430,
+    rewardPotential: 13,
+    rewardStones: 3,
+    dropItems: ['armadura_saiyan', 'pantalones_entrenamiento', 'guantes_ki'],
+    rarityOdds: { comun: 40, raro: 34, epico: 18, legendario: 6, activado: 2 },
+    dropChancePct: 52,
+    keyDropChancePct: 6,
+  },
+  {
+    id: 'boss_zarbon',
+    name: 'Zarbon',
+    subZoneId: 'namek_isla',
+    regionId: 'namek',
+    recommendedPL: 1100,
+    hp: 9200,
+    attack: 235,
+    rewardZeni: 4100,
+    rewardPL: 540,
+    rewardPotential: 15,
+    rewardStones: 4,
+    dropItems: ['scouter_tactico', 'botas_gravedad', 'armadura_saiyan'],
+    rarityOdds: { comun: 34, raro: 34, epico: 22, legendario: 7.5, activado: 2.5 },
+    dropChancePct: 56,
+    keyDropChancePct: 7,
+  },
+  {
+    id: 'boss_freezer',
+    name: 'Freezer',
+    subZoneId: 'namek_crater',
+    regionId: 'namek',
+    recommendedPL: 1350,
+    hp: 13200,
+    attack: 292,
+    rewardZeni: 6500,
+    rewardPL: 860,
+    rewardPotential: 20,
+    rewardStones: 6,
+    unlocksRegionId: 'espacio',
+    dropItems: ALL_EQUIP_ITEMS,
+    rarityOdds: { comun: 26, raro: 32, epico: 27, legendario: 11, activado: 4 },
+    dropChancePct: 65,
+    keyDropChancePct: 8,
+  },
+  {
+    id: 'boss_ginyu',
+    name: 'Fuerzas Especiales Ginyu',
+    subZoneId: 'yardrat_templo',
+    regionId: 'espacio',
+    recommendedPL: 1600,
+    hp: 15200,
+    attack: 320,
+    rewardZeni: 7400,
+    rewardPL: 980,
+    rewardPotential: 22,
+    rewardStones: 6,
+    dropItems: ['scouter_tactico', 'radar_dragon', 'guantes_ki', 'botas_gravedad'],
+    rarityOdds: { comun: 22, raro: 30, epico: 30, legendario: 13, activado: 5 },
+    dropChancePct: 68,
+    keyDropChancePct: 8,
+  },
+  {
+    id: 'boss_androides',
+    name: 'Androide 17 y 18',
+    subZoneId: 'nave_espacial',
+    regionId: 'espacio',
+    recommendedPL: 1850,
+    hp: 17800,
+    attack: 358,
+    rewardZeni: 8800,
+    rewardPL: 1180,
+    rewardPotential: 24,
+    rewardStones: 7,
+    dropItems: ALL_EQUIP_ITEMS,
+    rarityOdds: { comun: 18, raro: 28, epico: 33, legendario: 15, activado: 6 },
+    dropChancePct: 70,
+    keyDropChancePct: 8,
+  },
+  {
+    id: 'boss_cell',
+    name: 'Cell Perfecto',
+    subZoneId: 'cinturon_asteroides',
+    regionId: 'espacio',
+    recommendedPL: 2200,
+    hp: 23000,
+    attack: 412,
+    rewardZeni: 12500,
+    rewardPL: 1680,
+    rewardPotential: 30,
+    rewardStones: 10,
+    unlocksRegionId: 'divino',
+    dropItems: ALL_EQUIP_ITEMS,
+    rarityOdds: { comun: 12, raro: 24, epico: 36, legendario: 20, activado: 8 },
+    dropChancePct: 75,
+    keyDropChancePct: 9,
+  },
+];
+
+export const REGIONAL_BOSS_MAP: Record<string, RegionalBossDefinition> = Object.fromEntries(
+  REGIONAL_BOSSES.map((b) => [b.id, b]),
+);
+
+export const LOOT_TABLE_CONFIG = {
+  normalMobDropChancePct: 9,
+  getOddsForTier(tier: number): RarityOdds {
+    if (tier >= 13) return { comun: 24, raro: 32, epico: 26, legendario: 13, activado: 5 };
+    if (tier >= 9) return { comun: 36, raro: 34, epico: 20, legendario: 8, activado: 2 };
+    if (tier >= 5) return { comun: 50, raro: 32, epico: 14, legendario: 3.5, activado: 0.5 };
+    return { comun: 68, raro: 24, epico: 6.5, legendario: 1.2, activado: 0.3 };
+  },
+  rollRarity(odds: RarityOdds, rng: () => number = Math.random): EquipmentRarity {
+    const total = odds.comun + odds.raro + odds.epico + odds.legendario + odds.activado;
+    let roll = rng() * total;
+    if ((roll -= odds.activado) < 0) return 'activado';
+    if ((roll -= odds.legendario) < 0) return 'legendario';
+    if ((roll -= odds.epico) < 0) return 'epico';
+    if ((roll -= odds.raro) < 0) return 'raro';
+    return 'comun';
+  },
+  rollEquipment(
+    tier: number,
+    customOdds?: RarityOdds,
+    itemsPool: ItemId[] = ALL_EQUIP_ITEMS,
+    rng: () => number = Math.random,
+  ): { itemId: ItemId; meta: EquipmentRollData } {
+    const itemId = itemsPool[Math.floor(rng() * itemsPool.length)];
+    const rarity = LOOT_TABLE_CONFIG.rollRarity(
+      customOdds ?? LOOT_TABLE_CONFIG.getOddsForTier(tier),
+      rng,
+    );
+    const scale = 1 + Math.max(0, tier - 1) * 0.14;
+    const rarityBonus =
+      rarity === 'activado'
+        ? 2.1
+        : rarity === 'legendario'
+          ? 1.75
+          : rarity === 'epico'
+            ? 1.4
+            : rarity === 'raro'
+              ? 1.15
+              : 1.0;
+
+    const subStats: EquipmentSubStats = {
+      bonusAtk: Math.max(2, Math.round((3 + rng() * 5) * scale * rarityBonus)),
+      bonusDef: Math.max(2, Math.round((2 + rng() * 4) * scale * rarityBonus)),
+      bonusHp: Math.max(15, Math.round((22 + rng() * 30) * scale * rarityBonus)),
+    };
+    if (rarity === 'epico' || rarity === 'legendario' || rarity === 'activado') {
+      subStats.critDamagePct = Math.round((6 + rng() * 14) * rarityBonus * 0.6);
+      subStats.lifestealPct = Math.round((2 + rng() * 6) * rarityBonus * 0.55);
+    }
+    if (rarity === 'legendario' || rarity === 'activado') {
+      subStats.maxKiPct = Math.round((5 + rng() * 10) * rarityBonus * 0.55);
+      subStats.reflectPct = Math.round((3 + rng() * 7) * rarityBonus * 0.5);
+    }
+
+    return {
+      itemId,
+      meta: {
+        rarity,
+        stars: 0,
+        subStats,
+      },
+    };
+  },
+};
+
+// 26 Misiones Principales Secuenciales (Fase 17)
+export const MAIN_QUEST_CHAIN_26: ExtendedQuestDef[] = [
+  { id: 'mq01', index: 1, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Despertar en Aldea Aru', npcName: 'Maestro Roshi', objectiveType: 'explore', objectiveLabel: 'Habla con Roshi en Aldea Aru', rewardZeni: 200, rewardPL: 38, rewardPotential: 2, rewardStones: 0, requiredPL: 0 },
+  { id: 'mq02', index: 2, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Limpieza de Saibaman', npcName: 'Maestro Roshi', objectiveType: 'wave', objectiveLabel: 'Repele la oleada en Aldea Aru', rewardZeni: 350, rewardPL: 60, rewardPotential: 3, rewardStones: 1, requiredPL: 0 },
+  { id: 'mq03', index: 3, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Ruta al Bosque de Bambú', npcName: 'Explorador Yamcha', objectiveType: 'explore', objectiveLabel: 'Contacta a Yamcha en el Bosque', rewardZeni: 420, rewardPL: 70, rewardPotential: 3, rewardStones: 1, requiredPL: 150 },
+  { id: 'mq04', index: 4, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Manada de Lobos Alfa', npcName: 'Explorador Yamcha', objectiveType: 'wave', objectiveLabel: 'Derrota bandidos y lobos alfa', rewardZeni: 550, rewardPL: 90, rewardPotential: 4, rewardStones: 1, requiredPL: 150 },
+  { id: 'mq05', index: 5, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Prueba del Rey Ox', npcName: 'Explorador Yamcha', objectiveType: 'boss', objectiveLabel: 'Supera el entrenamiento del Rey Ox', rewardZeni: 900, rewardPL: 140, rewardPotential: 5, rewardStones: 2, requiredPL: 180 },
+  { id: 'mq06', index: 6, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Ascenso a Paozu', npcName: 'Abuelo Gohan', objectiveType: 'explore', objectiveLabel: 'Saluda al Abuelo Gohan', rewardZeni: 650, rewardPL: 105, rewardPotential: 4, rewardStones: 1, requiredPL: 220 },
+  { id: 'mq07', index: 7, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Patrulla Roja en la Cumbre', npcName: 'Abuelo Gohan', objectiveType: 'wave', objectiveLabel: 'Desaloja a los soldados RR', rewardZeni: 800, rewardPL: 135, rewardPotential: 5, rewardStones: 2, requiredPL: 240 },
+  { id: 'mq08', index: 8, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'El Asesino Tao Pai Pai', npcName: 'Abuelo Gohan', objectiveType: 'boss', objectiveLabel: 'Derrota a Tao Pai Pai', rewardZeni: 1400, rewardPL: 210, rewardPotential: 7, rewardStones: 2, requiredPL: 320 },
+  { id: 'mq09', index: 9, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Agua Sagrada de Karin', npcName: 'Maestro Karin', objectiveType: 'collect', objectiveLabel: 'Reúne esencia de Ki celeste', rewardZeni: 1200, rewardPL: 180, rewardPotential: 6, rewardStones: 2, requiredPL: 450 },
+  { id: 'mq10', index: 10, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Permiso a Namek: Raditz', npcName: 'Maestro Karin', objectiveType: 'boss', objectiveLabel: 'Vence a Raditz y obtén el pase a Namek', rewardZeni: 2400, rewardPL: 330, rewardPotential: 10, rewardStones: 3, requiredPL: 620 },
+
+  { id: 'mq11', index: 11, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Aterrizaje en Namek', npcName: 'Anciano Moori', objectiveType: 'explore', objectiveLabel: 'Preséntate ante Moori en la Llanura', rewardZeni: 1600, rewardPL: 220, rewardPotential: 7, rewardStones: 2, requiredPL: 700 },
+  { id: 'mq12', index: 12, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Invasores de Freezer', npcName: 'Anciano Moori', objectiveType: 'wave', objectiveLabel: 'Frena la patrulla imperial', rewardZeni: 1900, rewardPL: 275, rewardPotential: 8, rewardStones: 2, requiredPL: 720 },
+  { id: 'mq13', index: 13, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Escudo del Patriarca', npcName: 'Nail', objectiveType: 'wave', objectiveLabel: 'Protege la Aldea del Patriarca', rewardZeni: 2200, rewardPL: 325, rewardPotential: 10, rewardStones: 3, requiredPL: 850 },
+  { id: 'mq14', index: 14, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Furia de Dodoria', npcName: 'Nail', objectiveType: 'boss', objectiveLabel: 'Derrota a Dodoria', rewardZeni: 3200, rewardPL: 440, rewardPotential: 12, rewardStones: 3, requiredPL: 900 },
+  { id: 'mq15', index: 15, regionId: 'namek', subZoneId: 'namek_isla', title: 'Esferas en las Islas', npcName: 'Dende', objectiveType: 'collect', objectiveLabel: 'Rastrea señales de Dragon Balls', rewardZeni: 2600, rewardPL: 380, rewardPotential: 11, rewardStones: 3, requiredPL: 1000 },
+  { id: 'mq16', index: 16, regionId: 'namek', subZoneId: 'namek_isla', title: 'Duelista Zarbon', npcName: 'Dende', objectiveType: 'boss', objectiveLabel: 'Vence a Zarbon en las Islas', rewardZeni: 4100, rewardPL: 550, rewardPotential: 14, rewardStones: 4, requiredPL: 1100 },
+  { id: 'mq17', index: 17, regionId: 'namek', subZoneId: 'namek_crater', title: 'Emperador del Mal', npcName: 'Guerrero Piccolo', objectiveType: 'boss', objectiveLabel: 'Derrota a Freezer (desbloquea Espacio)', rewardZeni: 6500, rewardPL: 860, rewardPotential: 20, rewardStones: 6, requiredPL: 1350 },
+
+  { id: 'mq18', index: 18, regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Secretos de Yardrat', npcName: 'Maestro Pybara', objectiveType: 'explore', objectiveLabel: 'Encuentra al Maestro Pybara', rewardZeni: 3800, rewardPL: 495, rewardPotential: 13, rewardStones: 3, requiredPL: 1350 },
+  { id: 'mq19', index: 19, regionId: 'espacio', subZoneId: 'yardrat_templo', title: 'Posturas de Combate', npcName: 'Sabio Hatok', objectiveType: 'boss', objectiveLabel: 'Vence a las Fuerzas Ginyu', rewardZeni: 7400, rewardPL: 980, rewardPotential: 21, rewardStones: 6, requiredPL: 1600 },
+  { id: 'mq20', index: 20, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Alerta en la Nave', npcName: 'Trunks del Futuro', objectiveType: 'wave', objectiveLabel: 'Neutraliza androides de prueba', rewardZeni: 5200, rewardPL: 720, rewardPotential: 16, rewardStones: 4, requiredPL: 1700 },
+  { id: 'mq21', index: 21, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Los Gemelos Androides', npcName: 'Trunks del Futuro', objectiveType: 'boss', objectiveLabel: 'Derrota a Androide 17 y 18', rewardZeni: 8800, rewardPL: 1180, rewardPotential: 24, rewardStones: 7, requiredPL: 1850 },
+  { id: 'mq22', index: 22, regionId: 'espacio', subZoneId: 'cinturon_asteroides', title: 'Perfección Desatada', npcName: 'Gohan del Futuro', objectiveType: 'boss', objectiveLabel: 'Vence a Cell Perfecto (pase Divino)', rewardZeni: 12500, rewardPL: 1680, rewardPotential: 30, rewardStones: 10, requiredPL: 2200 },
+
+  { id: 'mq23', index: 23, regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Gravedad Celestial x10', npcName: 'Kaiosama del Norte', objectiveType: 'wave', objectiveLabel: 'Supera el entrenamiento divino', rewardZeni: 9200, rewardPL: 1320, rewardPotential: 26, rewardStones: 6, requiredPL: 2400 },
+  { id: 'mq24', index: 24, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Bendición del Supremo', npcName: 'Kibito', objectiveType: 'collect', objectiveLabel: 'Reúne fragmentos sagrados', rewardZeni: 11500, rewardPL: 1620, rewardPotential: 28, rewardStones: 8, requiredPL: 2800 },
+  { id: 'mq25', index: 25, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Prueba Multiversal', npcName: 'Árbitro Celestial', objectiveType: 'wave', objectiveLabel: 'Domina la Arena Dimensional', rewardZeni: 14500, rewardPL: 2100, rewardPotential: 34, rewardStones: 10, requiredPL: 3400 },
+  { id: 'mq26', index: 26, regionId: 'divino', subZoneId: 'trono_divino', title: 'Leyenda del Trono Divino', npcName: 'Gran Sacerdote', objectiveType: 'explore', objectiveLabel: 'Reclama el título de Guerrero Divino', rewardZeni: 22000, rewardPL: 3200, rewardPotential: 50, rewardStones: 15, requiredPL: 4200 },
+];
+
+export const REPEATABLE_BOUNTIES: RepeatableBountyDef[] = [
+  { id: 'bounty_tierra_1', regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Caza en el Bosque', targetLabel: 'Lobos Alfa y Bandidos', rewardZeni: 650, rewardPL: 75, rewardStones: 1, equipChestChancePct: 45, minPL: 0 },
+  { id: 'bounty_tierra_2', regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Redada Patrulla Roja', targetLabel: 'Ogros y Soldados RR', rewardZeni: 1100, rewardPL: 120, rewardStones: 2, equipChestChancePct: 55, minPL: 220 },
+  { id: 'bounty_namek_1', regionId: 'namek', subZoneId: 'namek_llanura', title: 'Contención Namek', targetLabel: 'Soldados de Freezer', rewardZeni: 2100, rewardPL: 245, rewardStones: 2, equipChestChancePct: 65, minPL: 700 },
+  { id: 'bounty_namek_2', regionId: 'namek', subZoneId: 'namek_crater', title: 'Caza Élite Imperial', targetLabel: 'Tropas del Cráter', rewardZeni: 3400, rewardPL: 390, rewardStones: 3, equipChestChancePct: 75, minPL: 1100 },
+  { id: 'bounty_espacio_1', regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Rondas de Yardrat', targetLabel: 'Drones Dimensionales', rewardZeni: 4800, rewardPL: 580, rewardStones: 4, equipChestChancePct: 80, minPL: 1350 },
+  { id: 'bounty_espacio_2', regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Desmantelar Androides', targetLabel: 'Unidades de Asalto', rewardZeni: 6400, rewardPL: 780, rewardStones: 5, equipChestChancePct: 85, minPL: 1700 },
+  { id: 'bounty_divino_1', regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Ritual Gravedad x10', targetLabel: 'Espectros Celestiales', rewardZeni: 9500, rewardPL: 1200, rewardStones: 6, equipChestChancePct: 92, minPL: 2400 },
+  { id: 'bounty_divino_2', regionId: 'divino', subZoneId: 'trono_divino', title: 'Caza Suprema', targetLabel: 'Guardianes Divinos', rewardZeni: 14000, rewardPL: 1800, rewardStones: 8, equipChestChancePct: 100, minPL: 3400 },
+];
