@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: "Chakra Petch", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-body);
+    background-color: #0b101b;
+    color: #f4f1ea;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-surface {
+  background-color: rgba(11, 16, 28, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.hud-surface-strong {
+  background-color: rgba(9, 13, 24, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.hud-bar-track {
+  background-color: rgba(7, 10, 18, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+@keyframes nro-ribbon-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes nro-marquee {
+  0% {
+    transform: translateX(18%);
+  }
+  100% {
+    transform: translateX(-18%);
+  }
+}
+
+.nro-ribbon-enter {
+  animation: nro-ribbon-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.nro-ribbon-marquee {
+  animation: nro-marquee 6.5s linear infinite alternate;
+}

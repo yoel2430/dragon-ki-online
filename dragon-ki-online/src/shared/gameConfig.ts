@@ -1,0 +1,2391 @@
+import type {
+  AmuletDefinition,
+  AmuletDurationKey,
+  AmuletId,
+  EquipmentRarity,
+  EquipmentRollData,
+  EquipmentSubStats,
+  ItemDefinition,
+  ItemId,
+  MobTemplate,
+  PlayerState,
+  QuestDefinition,
+  RaceConfig,
+  RaceId,
+  SkillDefinition,
+  SkillSlot,
+  StatKey,
+  WishDefinition,
+  ZoneConfig,
+  ZoneId,
+} from './types.ts';
+
+export const RACE_LIST: RaceId[] = ['terricola', 'namekiano', 'saiyan'];
+
+export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
+  terricola: {
+    id: 'terricola',
+    name: 'Terrícola',
+    title: 'Maestro del Ki',
+    description:
+      'Especialista en energía pura, ataques a distancia precisos y técnicas de apoyo.',
+    specialty: 'Energía y Apoyo',
+    passiveLabel: '+25% recarga de Ki y mayor eficiencia en ondas de energía',
+    baseStats: {
+      hp: 420,
+      maxHp: 420,
+      ki: 360,
+      maxKi: 360,
+      attack: 44,
+      defense: 16,
+      critChance: 12,
+      critMultiplier: 1.7,
+    },
+    perPointGain: {
+      maxHp: 35,
+      maxKi: 40,
+      attack: 6,
+      defense: 3,
+      critChance: 1.5,
+    },
+    pointCostBase: {
+      maxHp: 1,
+      maxKi: 1,
+      attack: 1,
+      defense: 1,
+      critChance: 2,
+    },
+    giColor: '#ea580c',
+    accentColor: '#1d4ed8',
+    skinColor: '#f1c29b',
+    hairColor: '#1e1b24',
+    auraColor: '#38bdf8',
+    transformation: {
+      name: 'Estado Místico',
+      requiredPL: 450_000,
+      damageMultiplier: 1.55,
+      speedMultiplier: 1.28,
+      kiDrainPerSec: 11,
+      auraColor: '#e2e8f0',
+      hairColor: '#f8fafc',
+      lightning: true,
+    },
+    kiBlastColor: '#38bdf8',
+    beamColor: '#0ea5e9',
+    beamName: 'Kamehameha',
+    regenPerSec: 3,
+    kiChargeMultiplier: 1.25,
+  },
+  namekiano: {
+    id: 'namekiano',
+    name: 'Namekiano',
+    title: 'Guardián Esmeralda',
+    description:
+      'Resistencia superior, regeneración natural constante y defensa de vanguardia.',
+    specialty: 'Regeneración y Tanque',
+    passiveLabel: 'Regenera HP pasivamente y +30% eficiencia de defensa',
+    baseStats: {
+      hp: 560,
+      maxHp: 560,
+      ki: 280,
+      maxKi: 280,
+      attack: 40,
+      defense: 26,
+      critChance: 8,
+      critMultiplier: 1.6,
+    },
+    perPointGain: {
+      maxHp: 55,
+      maxKi: 28,
+      attack: 5,
+      defense: 5,
+      critChance: 1.2,
+    },
+    pointCostBase: {
+      maxHp: 1,
+      maxKi: 1,
+      attack: 1,
+      defense: 1,
+      critChance: 2,
+    },
+    giColor: '#4c1d95',
+    accentColor: '#f8fafc',
+    skinColor: '#22c55e',
+    hairColor: '#16a34a',
+    auraColor: '#4ade80',
+    transformation: {
+      name: 'Despertar Namek',
+      requiredPL: 450_000,
+      damageMultiplier: 1.48,
+      speedMultiplier: 1.22,
+      kiDrainPerSec: 9.5,
+      auraColor: '#86efac',
+      hairColor: '#4ade80',
+      lightning: false,
+    },
+    kiBlastColor: '#fde047',
+    beamColor: '#facc15',
+    beamName: 'Makankosappo',
+    regenPerSec: 9,
+    kiChargeMultiplier: 1.05,
+  },
+  saiyan: {
+    id: 'saiyan',
+    name: 'Saiyan',
+    title: 'Guerrero Estelar',
+    description:
+      'Daño cuerpo a cuerpo explosivo, altos golpes críticos y transformación legendaria.',
+    specialty: 'Cuerpo a Cuerpo y Crítico',
+    passiveLabel: '+15% daño crítico y transformación Super Saiyan devastadora',
+    baseStats: {
+      hp: 460,
+      maxHp: 460,
+      ki: 260,
+      maxKi: 260,
+      attack: 54,
+      defense: 18,
+      critChance: 16,
+      critMultiplier: 1.9,
+    },
+    perPointGain: {
+      maxHp: 40,
+      maxKi: 26,
+      attack: 8,
+      defense: 3,
+      critChance: 2.0,
+    },
+    pointCostBase: {
+      maxHp: 1,
+      maxKi: 1,
+      attack: 1,
+      defense: 1,
+      critChance: 2,
+    },
+    giColor: '#1e293b',
+    accentColor: '#e2e8f0',
+    skinColor: '#efc097',
+    hairColor: '#0f172a',
+    auraColor: '#fbbf24',
+    transformation: {
+      name: 'Super Saiyan',
+      requiredPL: 450_000,
+      damageMultiplier: 1.75,
+      speedMultiplier: 1.35,
+      kiDrainPerSec: 13.5,
+      auraColor: '#facc15',
+      hairColor: '#fde047',
+      lightning: true,
+    },
+    kiBlastColor: '#fbbf24',
+    beamColor: '#f59e0b',
+    beamName: 'Final Flash',
+    regenPerSec: 2,
+    kiChargeMultiplier: 1.0,
+  },
+};
+
+export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
+  senzu: {
+    id: 'senzu',
+    name: 'Semilla del Ermitaño',
+    kind: 'consumable',
+    priceZeni: 80,
+    description: 'Restaura el 100% de HP y KI al instante.',
+    inShop: true,
+  },
+  capsula_ki: {
+    id: 'capsula_ki',
+    name: 'Cápsula de Ki',
+    kind: 'consumable',
+    priceZeni: 45,
+    description: 'Recupera 80% de tu energía KI máxima.',
+    inShop: true,
+  },
+  traje_entrenamiento: {
+    id: 'traje_entrenamiento',
+    name: 'Traje de Entrenamiento',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 240,
+    description: 'Aumenta +14 ATK, +12 DEF y +80 HP al equiparlo.',
+    inShop: true,
+    bonuses: { attack: 14, defense: 12, maxHp: 80 },
+  },
+  armadura_saiyan: {
+    id: 'armadura_saiyan',
+    name: 'Armadura Saiyan Real',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 1250,
+    description: 'Equipo élite (también cae de Jefes): +36 ATK, +28 DEF, +220 HP.',
+    inShop: true,
+    bonuses: { attack: 36, defense: 28, maxHp: 220 },
+  },
+  scouter_tactico: {
+    id: 'scouter_tactico',
+    name: 'Scouter Táctico',
+    kind: 'equipment',
+    slot: 'accessory',
+    priceZeni: 320,
+    description: 'Rastreador de combate: +18 ATK y +60 KI al equiparlo.',
+    inShop: true,
+    bonuses: { attack: 18, maxKi: 60 },
+  },
+  pantalones_entrenamiento: {
+    id: 'pantalones_entrenamiento',
+    name: 'Pantalones Pesados',
+    kind: 'equipment',
+    slot: 'pants',
+    priceZeni: 220,
+    description: 'Ropa de entrenamiento para ti o tu Discípulo: +90 HP y +10 DEF.',
+    inShop: true,
+    bonuses: { maxHp: 90, defense: 10 },
+  },
+  botas_gravedad: {
+    id: 'botas_gravedad',
+    name: 'Botas de Gravedad',
+    kind: 'equipment',
+    slot: 'boots',
+    priceZeni: 260,
+    description: 'Fortalecen el paso en combate (compatible con Discípulo): +8 DEF y +50 KI.',
+    inShop: true,
+    bonuses: { defense: 8, maxKi: 50 },
+  },
+  guantes_ki: {
+    id: 'guantes_ki',
+    name: 'Guantes de Ki',
+    kind: 'equipment',
+    slot: 'gloves',
+    priceZeni: 280,
+    description: 'Canalizan impacto directo (compatible con Discípulo): +16 ATK y +35 KI.',
+    inShop: true,
+    bonuses: { attack: 16, maxKi: 35 },
+  },
+  radar_dragon: {
+    id: 'radar_dragon',
+    name: 'Radar del Dragón',
+    kind: 'equipment',
+    slot: 'radar',
+    priceZeni: 500,
+    description: 'Detecta la energía dorada de las 7 Esferas del Dragón (+40 KI al equipar).',
+    inShop: true,
+    bonuses: { maxKi: 40 },
+  },
+  pendientes_pothala: {
+    id: 'pendientes_pothala',
+    name: 'Pendientes Pothala',
+    kind: 'key',
+    priceZeni: 0,
+    description:
+      'Artefacto Supremo de los Kaioshin (Tienda de Cristales): permite fusionarte con tu Discípulo cuando quieras SIN cooldown.',
+    inShop: false,
+  },
+  piedra_mejora: {
+    id: 'piedra_mejora',
+    name: 'Piedra de Mejora',
+    kind: 'key',
+    priceZeni: 350,
+    description: 'Mineral sagrado de Bà Hạt Mít: sube equipamiento de 0 a 7 Estrellas (+10% stats por ★).',
+    inShop: true,
+  },
+  esfera_fragmento: {
+    id: 'esfera_fragmento',
+    name: 'Fragmento de Esfera',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Reliquia energética obtenida de guerreros élite y jefes.',
+    inShop: false,
+  },
+  llave_excursion: {
+    id: 'llave_excursion',
+    name: 'Llave de Excursión',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Abre un portal en tiempo real a la Excursión Dimensional. Muy raro drop de Jefes Únicos (6%–10%).',
+    inShop: false,
+  },
+};
+
+export interface GemShopOffer {
+  id: string;
+  itemId: ItemId;
+  name: string;
+  description: string;
+  qty: number;
+  priceGems: number;
+  highlight?: boolean;
+}
+
+export const GEM_SHOP_ITEMS: GemShopOffer[] = [
+  {
+    id: 'gem_potara',
+    itemId: 'pendientes_pothala',
+    name: 'Pendientes Pothala',
+    description: 'Fusión Potara con tu Discípulo cuando quieras y SIN cooldown (3 min, mayor daño).',
+    qty: 1,
+    priceGems: 25,
+    highlight: true,
+  },
+  {
+    id: 'gem_llave_exc',
+    itemId: 'llave_excursion',
+    name: 'Llave de Excursión',
+    description: 'Permite entrar a una Excursión Dimensional al instante sin depender del drop.',
+    qty: 1,
+    priceGems: 8,
+  },
+  {
+    id: 'gem_piedras_5',
+    itemId: 'piedra_mejora',
+    name: 'Pack Piedras de Mejora (×5)',
+    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Bà Hạt Mít.',
+    qty: 5,
+    priceGems: 10,
+  },
+  {
+    id: 'gem_senzu_5',
+    itemId: 'senzu',
+    name: 'Pack Semillas Senzu (×5)',
+    description: 'Cinco semillas milagrosas de curación inmediata en combate.',
+    qty: 5,
+    priceGems: 5,
+  },
+  {
+    id: 'gem_ki_5',
+    itemId: 'capsula_ki',
+    name: 'Pack Cápsulas Ki (×5)',
+    description: 'Cinco cápsulas para recargar tu Ki al instante.',
+    qty: 5,
+    priceGems: 4,
+  },
+];
+
+export const SHOP_ITEM_IDS: ItemId[] = [
+  'senzu',
+  'capsula_ki',
+  'traje_entrenamiento',
+  'pantalones_entrenamiento',
+  'botas_gravedad',
+  'guantes_ki',
+  'scouter_tactico',
+  'armadura_saiyan',
+  'radar_dragon',
+  'piedra_mejora',
+];
+
+export const RARITY_CONFIG: Record<
+  EquipmentRarity,
+  {
+    label: string;
+    colorHex: string;
+    borderClass: string;
+    textClass: string;
+    bgClass: string;
+    statMult: number;
+    subStatCount: number;
+  }
+> = {
+  comun: {
+    label: 'Común',
+    colorHex: '#94a3b8',
+    borderClass: 'border-slate-500/60',
+    textClass: 'text-slate-300',
+    bgClass: 'bg-slate-900/75',
+    statMult: 1.0,
+    subStatCount: 0,
+  },
+  raro: {
+    label: 'Raro',
+    colorHex: '#22c55e',
+    borderClass: 'border-emerald-400/75',
+    textClass: 'text-emerald-300',
+    bgClass: 'bg-emerald-950/35',
+    statMult: 1.12,
+    subStatCount: 1,
+  },
+  epico: {
+    label: 'Épico',
+    colorHex: '#38bdf8',
+    borderClass: 'border-sky-400/80',
+    textClass: 'text-sky-300',
+    bgClass: 'bg-sky-950/40',
+    statMult: 1.28,
+    subStatCount: 2,
+  },
+  legendario: {
+    label: 'Legendario / Divino',
+    colorHex: '#c084fc',
+    borderClass: 'border-purple-400/85',
+    textClass: 'text-purple-300',
+    bgClass: 'bg-purple-950/45',
+    statMult: 1.48,
+    subStatCount: 3,
+  },
+  activado: {
+    label: 'Activado (Set Especial)',
+    colorHex: '#facc15',
+    borderClass: 'border-yellow-400/90',
+    textClass: 'text-yellow-300',
+    bgClass: 'bg-amber-950/45',
+    statMult: 1.72,
+    subStatCount: 4,
+  },
+};
+
+export const STAR_UPGRADE_TABLE: Array<{
+  targetStar: number;
+  zeniCost: number;
+  stonesCost: number;
+  successPct: number;
+}> = [
+  { targetStar: 1, zeniCost: 250, stonesCost: 1, successPct: 95 },
+  { targetStar: 2, zeniCost: 500, stonesCost: 1, successPct: 80 },
+  { targetStar: 3, zeniCost: 900, stonesCost: 2, successPct: 65 },
+  { targetStar: 4, zeniCost: 1500, stonesCost: 2, successPct: 50 },
+  { targetStar: 5, zeniCost: 2500, stonesCost: 3, successPct: 35 },
+  { targetStar: 6, zeniCost: 4000, stonesCost: 4, successPct: 22 },
+  { targetStar: 7, zeniCost: 6500, stonesCost: 5, successPct: 12 },
+];
+
+export const EQUIPMENT_STAR_BONUS_PER_STAR = 0.1; // +10% stats per star
+
+export function rollEquipmentMeta(
+  forcedRarity?: EquipmentRarity,
+  highTier = false,
+): EquipmentRollData {
+  let rarity: EquipmentRarity = forcedRarity ?? 'comun';
+  if (!forcedRarity) {
+    const r = Math.random();
+    if (highTier) {
+      if (r < 0.06) rarity = 'activado';
+      else if (r < 0.22) rarity = 'legendario';
+      else if (r < 0.54) rarity = 'epico';
+      else rarity = 'raro';
+    } else {
+      if (r < 0.01) rarity = 'activado';
+      else if (r < 0.05) rarity = 'legendario';
+      else if (r < 0.18) rarity = 'epico';
+      else if (r < 0.45) rarity = 'raro';
+      else rarity = 'comun';
+    }
+  }
+
+  const cfg = RARITY_CONFIG[rarity];
+  const pool: Array<keyof EquipmentSubStats> = [
+    'critDamagePct',
+    'lifestealPct',
+    'maxKiPct',
+    'reflectPct',
+    'bonusAtk',
+    'bonusDef',
+    'bonusHp',
+  ];
+  const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, cfg.subStatCount);
+  const subStats: EquipmentSubStats = {};
+  const tierScale =
+    rarity === 'activado' ? 1.6 : rarity === 'legendario' ? 1.35 : rarity === 'epico' ? 1.15 : 0.9;
+
+  for (const key of shuffled) {
+    if (key === 'critDamagePct') subStats.critDamagePct = Math.round((10 + Math.random() * 12) * tierScale);
+    else if (key === 'lifestealPct') subStats.lifestealPct = Math.round((4 + Math.random() * 9) * tierScale);
+    else if (key === 'maxKiPct') subStats.maxKiPct = Math.round((8 + Math.random() * 14) * tierScale);
+    else if (key === 'reflectPct') subStats.reflectPct = Math.round((5 + Math.random() * 10) * tierScale);
+    else if (key === 'bonusAtk') subStats.bonusAtk = Math.round((8 + Math.random() * 16) * tierScale);
+    else if (key === 'bonusDef') subStats.bonusDef = Math.round((6 + Math.random() * 12) * tierScale);
+    else if (key === 'bonusHp') subStats.bonusHp = Math.round((45 + Math.random() * 90) * tierScale);
+  }
+
+  return { rarity, stars: 0, subStats };
+}
+
+export const APPEARANCE_PALETTES: Record<
+  RaceId,
+  {
+    skins: string[];
+    hairs: string[];
+    outfits: Array<{ label: string; gi: string; accent: string }>;
+  }
+> = {
+  terricola: {
+    skins: ['#f1c29b', '#e0ac82', '#c68652', '#8d5524'],
+    hairs: ['#1e1b24', '#3f2718', '#1e3a8a', '#7f1d1d', '#cbd5e1'],
+    outfits: [
+      { label: 'Tortuga Naranja', gi: '#ea580c', accent: '#1d4ed8' },
+      { label: 'Grulla Esmeralda', gi: '#059669', accent: '#f59e0b' },
+      { label: 'Torneo Carmesí', gi: '#b91c1c', accent: '#f8fafc' },
+      { label: 'Místico Índigo', gi: '#312e81', accent: '#38bdf8' },
+    ],
+  },
+  namekiano: {
+    skins: ['#4d9a3e', '#65a30d', '#15803d', '#0f766e'],
+    hairs: ['#4d9a3e', '#365314', '#166534', '#115e59', '#84cc16'],
+    outfits: [
+      { label: 'Demonio Púrpura', gi: '#581c87', accent: '#f8fafc' },
+      { label: 'Sabio Esmeralda', gi: '#065f46', accent: '#fbbf24' },
+      { label: 'Guardián Azul', gi: '#1e3a8a', accent: '#e2e8f0' },
+      { label: 'Guerrero Oscuro', gi: '#1f2937', accent: '#c084fc' },
+    ],
+  },
+  saiyan: {
+    skins: ['#f3c6a5', '#e4b088', '#c68652', '#9a6338'],
+    hairs: ['#0f172a', '#271c19', '#475569', '#7c2d12', '#1e293b'],
+    outfits: [
+      { label: 'Príncipe Élite', gi: '#1e3a8a', accent: '#f8fafc' },
+      { label: 'Armadura Dorada', gi: '#0f172a', accent: '#eab308' },
+      { label: 'Escuadrón Carmesí', gi: '#450a0a', accent: '#f59e0b' },
+      { label: 'Batalla Celeste', gi: '#0f172a', accent: '#38bdf8' },
+    ],
+  },
+};
+
+export const SOCIAL_CONSTANTS = {
+  PARTY_MAX_MEMBERS: 5,
+  PARTY_SHARE_RANGE: 48,
+  PARTY_BONUS_MULT: 1.15,
+  CLAN_CREATE_COST_ZENI: 50_000,
+  CLAN_DONATE_AMOUNT: 5_000,
+  FUSION_DURATION_MS: 3 * 60 * 1000,
+  FUSION_COOLDOWN_MS: 10 * 60 * 1000,
+  FUSION_DAMAGE_MULT: 1.55,
+  POTHALA_DAMAGE_MULT: 1.75,
+  TRADE_CONFIRM_LOCK_MS: 3_000,
+  TOURNAMENT_COUNTDOWN_MS: 3_000,
+  DISCIPLE_RESPAWN_MS: 12_000,
+  DISCIPLE_ATTACK_COOLDOWN_MS: 1_150,
+  DISCIPLE_ATTACK_RANGE: 5.5,
+  DISCIPLE_AGGRO_RANGE: 22,
+};
+
+export const ADVENTURE_CONSTANTS = {
+  DUNGEON_DAILY_LIMIT: 2,
+  DUNGEON_DURATION_MS: 15 * 60_000,
+  TIME_CHAMBER_DAILY_SECONDS: 600, // 10 min/day 2x PL
+};
+
+export const RED_RIBBON_CONSTANTS = {
+  DAILY_LIMIT: 2,
+  DURATION_MS: 15 * 60_000,
+  PHASE_BREATHER_MS: 2_600,
+  HP_MULT: 1.65,
+  ATK_MULT: 1.45,
+  DEF_MULT: 1.3,
+  ZENI_MULT: 1.8,
+  PL_MULT: 1.55,
+  BOSS_GEMS_BASE: 3,
+  BOSS_STONES_BONUS: 2,
+  BOSS_KEY_DROP_PCT: 22,
+  BOSS_DRAGON_BALL_BASE_PCT: 12,
+  NORMAL_EQUIP_DROP_BASE_PCT: 30,
+};
+
+export const EXCURSION_CONSTANTS = {
+  DURATION_MS: 15 * 60_000,
+  PHASE_BREATHER_MS: 2_600,
+  REGIONAL_BOSS_KEY_DROP_PCT: 6, // 6% drop en Jefes Regionales únicos
+  SUPER_BOSS_KEY_DROP_PCT: 10, // 10% drop en Super Bosses aleatorios
+  ELITE_MOB_KEY_DROP_PCT: 1, // 1% drop muy bajo en élites de mundo
+  EXCURSION_BOSS_KEY_DROP_PCT: 12, // 12% en jefe de fase de excursión (cada 3 fases)
+  NORMAL_SENZU_DROP_PCT: 22,
+  NORMAL_CAPSULE_DROP_PCT: 18,
+  NORMAL_BOSS_SHARD_DROP_PCT: 35,
+  SUPER_BOSS_DRAGON_BALL_PCT: 18, // rebalanceado desde 75%
+  DRAGON_BALL_WORLD_SPAWN_CHANCE: 0.45, // cada esfera tiene 45% de aparecer en cada oleada (mínimo 2)
+  DRAGON_BALL_WORLD_MIN_SPAWN: 2,
+  DISCIPLE_STAT_WEIGHTS: {
+    saiyan: { attack: 38, critChance: 24, maxHp: 18, maxKi: 12, defense: 8 },
+    namekiano: { maxHp: 34, maxKi: 26, defense: 18, attack: 14, critChance: 8 },
+    terricola: { attack: 24, maxHp: 22, maxKi: 22, defense: 16, critChance: 16 },
+  } as Record<RaceId, Record<StatKey, number>>,
+};
+
+export function getExcursionOddsForPhase(phase: number) {
+  if (phase >= 10) return { comun: 2, raro: 10, epico: 28, legendario: 34, activado: 26 };
+  if (phase >= 7) return { comun: 5, raro: 18, epico: 34, legendario: 27, activado: 16 };
+  if (phase >= 5) return { comun: 10, raro: 26, epico: 36, legendario: 20, activado: 8 };
+  if (phase >= 3) return { comun: 20, raro: 34, epico: 30, legendario: 12, activado: 4 };
+  return { comun: 38, raro: 38, epico: 18, legendario: 5, activado: 1 };
+}
+
+export function getRedRibbonOddsForPhase(phase: number) {
+  if (phase >= 10) return { comun: 0, raro: 6, epico: 24, legendario: 36, activado: 34 };
+  if (phase >= 7) return { comun: 2, raro: 10, epico: 30, legendario: 34, activado: 24 };
+  if (phase >= 5) return { comun: 4, raro: 16, epico: 34, legendario: 30, activado: 16 };
+  if (phase >= 3) return { comun: 8, raro: 24, epico: 36, legendario: 22, activado: 10 };
+  return { comun: 18, raro: 34, epico: 30, legendario: 14, activado: 4 };
+}
+
+export function getDiscipleXpToNext(totalUpgrades: number): number {
+  return Math.round(55 + totalUpgrades * 24);
+}
+
+export const DISCIPLE_SKILLS_BY_RACE: Record<RaceId, import('./types.ts').DiscipleSkillDefinition[]> = {
+  saiyan: [
+    {
+      id: 'd_sai_rafaga',
+      tier: 1,
+      name: 'Ráfaga Príncipe',
+      description: 'Proyecta una ráfaga rápida de energía dorada contra su objetivo.',
+      type: 'beam',
+      unlockPL: 1_500,
+      unlockTotalXp: 150,
+      kiCost: 22,
+      cooldownMs: 6_000,
+      range: 16,
+      damageMultiplier: 1.9,
+      color: '#facc15',
+    },
+    {
+      id: 'd_sai_onda',
+      tier: 2,
+      name: 'Onda Explosiva',
+      description: 'Detona Ki alrededor del enemigo golpeando en área y aturdiendo 2.2s.',
+      type: 'aoe_stun',
+      unlockPL: 12_000,
+      unlockTotalXp: 1_200,
+      kiCost: 42,
+      cooldownMs: 11_000,
+      range: 12,
+      damageMultiplier: 2.15,
+      stunMs: 2_200,
+      color: '#f97316',
+    },
+    {
+      id: 'd_sai_final_flash',
+      tier: 3,
+      name: 'Final Flash',
+      description: 'Concentra un rayo masivo de poder con daño devastador.',
+      type: 'beam',
+      unlockPL: 85_000,
+      unlockTotalXp: 6_000,
+      kiCost: 75,
+      cooldownMs: 14_000,
+      range: 22,
+      damageMultiplier: 3.1,
+      color: '#fde047',
+    },
+    {
+      id: 'd_sai_ssj_burst',
+      tier: 4,
+      name: 'Despertar Super Saiyan',
+      description: 'Libera un estallido legendario ×4.2 y recupera 20% de HP/KI.',
+      type: 'ultimate',
+      unlockPL: 450_000,
+      unlockTotalXp: 25_000,
+      kiCost: 110,
+      cooldownMs: 24_000,
+      range: 20,
+      damageMultiplier: 4.2,
+      healPct: 0.2,
+      bonusCritPct: 25,
+      color: '#fbbf24',
+    },
+  ],
+  namekiano: [
+    {
+      id: 'd_nam_rayo',
+      tier: 1,
+      name: 'Rayo Místico',
+      description: 'Dispara un haz esmeralda preciso que atraviesa la guardia enemiga.',
+      type: 'beam',
+      unlockPL: 1_500,
+      unlockTotalXp: 150,
+      kiCost: 22,
+      cooldownMs: 6_000,
+      range: 17,
+      damageMultiplier: 1.8,
+      color: '#34d399',
+    },
+    {
+      id: 'd_nam_cura',
+      tier: 2,
+      name: 'Cura Namekiana',
+      description: 'Sana 25% de HP al Maestro y al Discípulo cuando alguno cae bajo el 70%.',
+      type: 'heal',
+      unlockPL: 12_000,
+      unlockTotalXp: 1_200,
+      kiCost: 48,
+      cooldownMs: 13_000,
+      range: 30,
+      damageMultiplier: 0,
+      healPct: 0.25,
+      color: '#10b981',
+    },
+    {
+      id: 'd_nam_makanko',
+      tier: 3,
+      name: 'Makankosappo',
+      description: 'Rayo espiral perforante con enorme multiplicador y crítico extra.',
+      type: 'beam',
+      unlockPL: 85_000,
+      unlockTotalXp: 6_000,
+      kiCost: 75,
+      cooldownMs: 14_000,
+      range: 24,
+      damageMultiplier: 3.25,
+      bonusCritPct: 20,
+      color: '#c084fc',
+    },
+    {
+      id: 'd_nam_furia',
+      tier: 4,
+      name: 'Furia del Guardián',
+      description: 'Impacto ancestral en área (×4.0) que regenera 30% de HP a ambos.',
+      type: 'ultimate',
+      unlockPL: 450_000,
+      unlockTotalXp: 25_000,
+      kiCost: 110,
+      cooldownMs: 24_000,
+      range: 20,
+      damageMultiplier: 4.0,
+      stunMs: 2_500,
+      healPct: 0.3,
+      color: '#22c55e',
+    },
+  ],
+  terricola: [
+    {
+      id: 'd_ter_kikoho',
+      tier: 1,
+      name: 'Kikoho Rápido',
+      description: 'Cañón de energía espiritual concentrada de gran empuje.',
+      type: 'beam',
+      unlockPL: 1_500,
+      unlockTotalXp: 150,
+      kiCost: 22,
+      cooldownMs: 6_000,
+      range: 16,
+      damageMultiplier: 1.85,
+      color: '#38bdf8',
+    },
+    {
+      id: 'd_ter_tayoken',
+      tier: 2,
+      name: 'Destello Solar (Tayoken)',
+      description: 'Ciega y aturde 2.8s a los enemigos cercanos infligiendo daño en área.',
+      type: 'aoe_stun',
+      unlockPL: 12_000,
+      unlockTotalXp: 1_200,
+      kiCost: 38,
+      cooldownMs: 11_000,
+      range: 14,
+      damageMultiplier: 1.7,
+      stunMs: 2_800,
+      color: '#fef08a',
+    },
+    {
+      id: 'd_ter_kienzan',
+      tier: 3,
+      name: 'Kienzan',
+      description: 'Disco cortante de Ki con altísima probabilidad de golpe crítico (+30%).',
+      type: 'beam',
+      unlockPL: 85_000,
+      unlockTotalXp: 6_000,
+      kiCost: 70,
+      cooldownMs: 13_000,
+      range: 23,
+      damageMultiplier: 3.15,
+      bonusCritPct: 30,
+      color: '#f472b6',
+    },
+    {
+      id: 'd_ter_kame',
+      tier: 4,
+      name: 'Super Kamehameha Solar',
+      description: 'Técnica definitiva terrícola ×4.4 daño con impacto crítico mejorado.',
+      type: 'ultimate',
+      unlockPL: 450_000,
+      unlockTotalXp: 25_000,
+      kiCost: 110,
+      cooldownMs: 22_000,
+      range: 24,
+      damageMultiplier: 4.4,
+      bonusCritPct: 25,
+      color: '#0ea5e9',
+    },
+  ],
+};
+
+export function getDiscipleSkillsForRace(race: RaceId) {
+  return DISCIPLE_SKILLS_BY_RACE[race] ?? DISCIPLE_SKILLS_BY_RACE.saiyan;
+}
+
+// ==================== FASE 16: SEMILLAS POR NIVEL (1–10) Y AMULETOS (BÙA) ====================
+
+export interface SenzuLevelEntry {
+  level: number;
+  healFlat: number | null; // null = 100% HP/KI
+  healPct: number; // 1.0 at level 10
+  upgradeCostZeni: number; // cost to upgrade FROM level -> level + 1
+  label: string;
+}
+
+export const SENZU_LEVEL_TABLE: Record<number, SenzuLevelEntry> = {
+  1: { level: 1, healFlat: 500, healPct: 0, upgradeCostZeni: 1_500, label: '500 HP/KI' },
+  2: { level: 2, healFlat: 1_500, healPct: 0, upgradeCostZeni: 3_000, label: '1,500 HP/KI' },
+  3: { level: 3, healFlat: 3_500, healPct: 0, upgradeCostZeni: 6_000, label: '3,500 HP/KI' },
+  4: { level: 4, healFlat: 7_500, healPct: 0, upgradeCostZeni: 10_000, label: '7,500 HP/KI' },
+  5: { level: 5, healFlat: 15_000, healPct: 0, upgradeCostZeni: 16_000, label: '15,000 HP/KI' },
+  6: { level: 6, healFlat: 28_000, healPct: 0, upgradeCostZeni: 24_000, label: '28,000 HP/KI' },
+  7: { level: 7, healFlat: 48_000, healPct: 0, upgradeCostZeni: 35_000, label: '48,000 HP/KI' },
+  8: { level: 8, healFlat: 75_000, healPct: 0, upgradeCostZeni: 50_000, label: '75,000 HP/KI' },
+  9: { level: 9, healFlat: 120_000, healPct: 0, upgradeCostZeni: 75_000, label: '120,000 HP/KI' },
+  10: { level: 10, healFlat: null, healPct: 1.0, upgradeCostZeni: 0, label: '100% HP/KI' },
+};
+
+export const SENZU_MAX_LEVEL = 10;
+
+export const AMULET_DURATIONS: Record<AmuletDurationKey, { label: string; ms: number; seconds: number }> = {
+  '1h': { label: '1 Hora', ms: 3_600_000, seconds: 3600 },
+  '8h': { label: '8 Horas', ms: 28_800_000, seconds: 28800 },
+};
+
+export const AMULET_MAGNET_RANGE = 20; // ~60 studs en Roblox
+
+export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
+  bua_tri_tue: {
+    id: 'bua_tri_tue',
+    name: 'Amuleto de Poder',
+    nroName: 'Bùa Trí Tuệ',
+    shortLabel: 'x2 PL/PT',
+    description: 'Duplica (x2) el PowerLevel y PotentialPoints ganados en combate.',
+    effectLabel: 'x2 PL y Potencial',
+    price1h: 2_500,
+    price8h: 14_000,
+    color: '#a855f7',
+    badgeClass: 'border-purple-400/70 bg-purple-950/75 text-purple-200',
+  },
+  bua_manh_me: {
+    id: 'bua_manh_me',
+    name: 'Amuleto de Fuerza',
+    nroName: 'Bùa Mạnh Mẽ',
+    shortLabel: '+30% ATQ',
+    description: 'Aumenta +30% el daño base (BaseDamage) del jugador en todos sus ataques.',
+    effectLabel: '+30% Daño Base',
+    price1h: 3_000,
+    price8h: 16_500,
+    color: '#ef4444',
+    badgeClass: 'border-red-400/70 bg-red-950/75 text-red-200',
+  },
+  bua_da_trau: {
+    id: 'bua_da_trau',
+    name: 'Amuleto de Protección',
+    nroName: 'Bùa Da Trâu',
+    shortLabel: '-30% DAÑO',
+    description: 'Reduce -30% el daño recibido de enemigos, zonas peligrosas y jefes.',
+    effectLabel: '-30% Daño Recibido',
+    price1h: 2_800,
+    price8h: 15_500,
+    color: '#38bdf8',
+    badgeClass: 'border-sky-400/70 bg-sky-950/75 text-sky-200',
+  },
+  bua_thu_hut: {
+    id: 'bua_thu_hut',
+    name: 'Amuleto de Atracción',
+    nroName: 'Bùa Thu Hút',
+    shortLabel: 'IMÁN',
+    description: 'Atrae y recoge automáticamente el Zeni y drops cercanos (60 studs).',
+    effectLabel: 'Auto-loot 60 studs',
+    price1h: 2_000,
+    price8h: 11_000,
+    color: '#f59e0b',
+    badgeClass: 'border-amber-400/70 bg-amber-950/75 text-amber-200',
+  },
+  bua_de_tu: {
+    id: 'bua_de_tu',
+    name: 'Amuleto de Discípulo',
+    nroName: 'Bùa Đệ Tử',
+    shortLabel: 'x2 ĐỆ TỬ',
+    description: 'Duplica (x2) el PowerLevel que gana tu Discípulo (Đệ Tử) al entrenar.',
+    effectLabel: 'x2 PL Discípulo',
+    price1h: 2_600,
+    price8h: 14_500,
+    color: '#22c55e',
+    badgeClass: 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200',
+  },
+};
+
+export const AMULET_IDS: AmuletId[] = [
+  'bua_tri_tue',
+  'bua_manh_me',
+  'bua_da_trau',
+  'bua_thu_hut',
+  'bua_de_tu',
+];
+
+export function hasActiveAmulet(
+  player: Pick<PlayerState, 'activeAmulets'>,
+  amuletId: AmuletId,
+  now: number = Date.now(),
+): boolean {
+  const expiresAt = player.activeAmulets?.[amuletId];
+  return typeof expiresAt === 'number' && expiresAt > now;
+}
+
+export function getSenzuHealAmounts(
+  senzuLevel: number | undefined,
+  maxHp: number,
+  maxKi: number,
+): { level: number; hp: number; ki: number; label: string } {
+  const level = Math.min(SENZU_MAX_LEVEL, Math.max(1, Math.round(senzuLevel ?? 1)));
+  const entry = SENZU_LEVEL_TABLE[level] ?? SENZU_LEVEL_TABLE[1];
+  if (entry.healFlat === null) {
+    return {
+      level,
+      hp: Math.max(1, Math.round(maxHp * entry.healPct)),
+      ki: Math.max(1, Math.round(maxKi * entry.healPct)),
+      label: entry.label,
+    };
+  }
+  return {
+    level,
+    hp: entry.healFlat,
+    ki: entry.healFlat,
+    label: entry.label,
+  };
+}
+
+export function formatAmuletRemaining(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export const HIDDEN_CHESTS = [
+  {
+    id: 'chest_aru_cliff',
+    name: 'Cofre del Risco Aru',
+    zoneId: 'pueblo_aru' as const,
+    zoneLabel: 'Pueblo Aru',
+    heightHint: 'Cima alta (requiere Vuelo [F])',
+    zeniReward: 1200,
+    stonesReward: 2,
+    senzuReward: 2,
+    cooldownMs: 10 * 60_000,
+  },
+  {
+    id: 'chest_paozu_peak',
+    name: 'Cofre del Pico Paozu',
+    zoneId: 'montana_paozu' as const,
+    zoneLabel: 'Montaña Paozu',
+    heightHint: 'Roca flotante norte (requiere Vuelo)',
+    zeniReward: 1800,
+    stonesReward: 2,
+    senzuReward: 2,
+    cooldownMs: 10 * 60_000,
+  },
+  {
+    id: 'chest_namek_island',
+    name: 'Cofre de la Isla Namek',
+    zoneId: 'planeta_namek' as const,
+    zoneLabel: 'Planeta Namek',
+    heightHint: 'Islote elevado sobre el mar verde',
+    zeniReward: 2600,
+    stonesReward: 3,
+    senzuReward: 3,
+    cooldownMs: 10 * 60_000,
+  },
+  {
+    id: 'chest_yardrat_temple',
+    name: 'Cofre del Templo Yardrat',
+    zoneId: 'planeta_yardrat' as const,
+    zoneLabel: 'Planeta Yardrat',
+    heightHint: 'Cúpula oculta del templo',
+    zeniReward: 3500,
+    stonesReward: 4,
+    senzuReward: 3,
+    cooldownMs: 10 * 60_000,
+  },
+];
+
+export const WISH_CATALOG: WishDefinition[] = [
+  {
+    id: 'power_boost',
+    title: 'Poder Supremo',
+    description: 'Aumenta +25,000 Power Level, +40 Pts de Potencial y +10 Piedras de Mejora.',
+    accentColor: '#fbbf24',
+  },
+  {
+    id: 'zeni_fortune',
+    title: 'Fortuna Galáctica',
+    description: 'Obtén +100,000 Zeni y +15 Cristales Divinos para tu progresión.',
+    accentColor: '#38bdf8',
+  },
+  {
+    id: 'exclusive_power',
+    title: 'Aura de Shenlong',
+    description:
+      'Desbloquea Aura Divina y Dragones Dorados (+10% todos los stats, +0.5x transformado, +20% KI Máx).',
+    accentColor: '#34d399',
+  },
+  {
+    id: 'skill_book_high',
+    title: 'Sabiduría Marcial',
+    description:
+      'Recibe un Libro de Técnica Nivel 6 de tu raza (20% de probabilidad de Skill 9 Secreto).',
+    accentColor: '#c084fc',
+  },
+  {
+    id: 'mythic_gear',
+    title: 'Armadura Legendaria +4',
+    description:
+      'Obtén una pieza Legendaria o Mítica reforzada a +4 con sub-estadísticas elevadas.',
+    accentColor: '#f97316',
+  },
+  {
+    id: 'disciple_boost',
+    title: 'Despertar del Discípulo',
+    description:
+      'Aumenta permanentemente +20% las estadísticas de tu Discípulo (Đệ Tử) y le otorga +20 Pts.',
+    accentColor: '#22d3ee',
+  },
+];
+
+export function getSkillsForRace(race: RaceId): Record<SkillSlot, SkillDefinition> {
+  const cfg = RACE_CONFIGS[race];
+  return {
+    1: {
+      slot: 1,
+      id: 'beam_signature',
+      name: cfg.beamName,
+      shortDesc: 'Rayo de energía de alto daño hacia el objetivo fijado.',
+      kiCost: 48,
+      cooldownMs: 3800,
+      range: 34,
+      damageMultiplier: 2.45,
+      type: 'beam',
+      color: cfg.beamColor,
+      unlockPL: 1_500,
+      unlockTotalXp: 150,
+    },
+    2: {
+      slot: 2,
+      id: 'solar_flare',
+      name: 'Taiyoken',
+      shortDesc: 'Destello cegador en área que aturde enemigos cercanos.',
+      kiCost: 38,
+      cooldownMs: 8500,
+      range: 14,
+      damageMultiplier: 0.75,
+      type: 'aoe_stun',
+      color: '#fef08a',
+      unlockPL: 12_000,
+      unlockTotalXp: 1_200,
+    },
+    3: {
+      slot: 3,
+      id: 'ki_heal',
+      name: race === 'namekiano' ? 'Regeneración' : 'Pulso Vital',
+      shortDesc:
+        race === 'namekiano'
+          ? 'Restaura gran cantidad de HP al instante.'
+          : 'Canaliza Ki interior para recuperar salud.',
+      kiCost: 42,
+      cooldownMs: 9500,
+      range: 0,
+      damageMultiplier: race === 'namekiano' ? 0.42 : 0.28,
+      type: 'heal',
+      color: '#4ade80',
+      unlockPL: 45_000,
+      unlockTotalXp: 3_500,
+    },
+    4: {
+      slot: 4,
+      id: 'meteor_rush',
+      name: 'Golpe Meteoro',
+      shortDesc: 'Embestida veloz de combo crítico con fuerte retroceso.',
+      kiCost: 52,
+      cooldownMs: 6000,
+      range: 20,
+      damageMultiplier: 2.9,
+      type: 'rush',
+      color: '#fb923c',
+      unlockPL: 120_000,
+      unlockTotalXp: 9_000,
+    },
+    5: {
+      slot: 5,
+      id: 'transform',
+      name: cfg.transformation.name,
+      shortDesc: `Multiplica daño ×${cfg.transformation.damageMultiplier.toFixed(2)} y velocidad. Drena Ki.`,
+      kiCost: 25,
+      cooldownMs: 2000,
+      range: 0,
+      damageMultiplier: cfg.transformation.damageMultiplier,
+      type: 'transform',
+      color: cfg.transformation.auraColor,
+      unlockPL: cfg.transformation.requiredPL,
+      unlockTotalXp: 25_000,
+    },
+  };
+}
+
+export function isPlayerSkillUnlocked(
+  player: { powerLevel: number; totalXp?: number; unlockedSkills?: string[] },
+  skill: SkillDefinition,
+): boolean {
+  if (player.unlockedSkills?.includes(skill.id)) return true;
+  if (player.powerLevel >= skill.unlockPL) return true;
+  if (skill.unlockTotalXp != null && (player.totalXp ?? 0) >= skill.unlockTotalXp) return true;
+  return false;
+}
+
+export const MOB_TEMPLATES: Record<string, MobTemplate> = {
+  saibaman: {
+    id: 'saibaman',
+    name: 'Saibaman Salvaje',
+    archetype: 'saibaman',
+    maxHp: 420,
+    attack: 36,
+    defense: 16,
+    powerReward: 14,
+    potentialReward: 1,
+    zeniMin: 45,
+    zeniMax: 95,
+    aggroRadius: 15,
+    attackRange: 3.1,
+    attackCooldownMs: 1700,
+    moveSpeed: 6.0,
+    respawnMs: 7500,
+    primaryColor: '#65a30d',
+    accentColor: '#d9f99d',
+    scale: 0.95,
+  },
+  wolf: {
+    id: 'wolf',
+    name: 'Lobo de Ki',
+    archetype: 'wolf',
+    maxHp: 580,
+    attack: 48,
+    defense: 24,
+    powerReward: 20,
+    potentialReward: 1,
+    zeniMin: 65,
+    zeniMax: 120,
+    aggroRadius: 17,
+    attackRange: 3.6,
+    attackCooldownMs: 1480,
+    moveSpeed: 7.6,
+    respawnMs: 8000,
+    primaryColor: '#475569',
+    accentColor: '#38bdf8',
+    scale: 1.05,
+  },
+  ogre: {
+    id: 'ogre',
+    name: 'Ogro de Hierro',
+    archetype: 'ogre',
+    maxHp: 1180,
+    attack: 78,
+    defense: 42,
+    powerReward: 36,
+    potentialReward: 2,
+    zeniMin: 120,
+    zeniMax: 210,
+    aggroRadius: 18,
+    attackRange: 4.1,
+    attackCooldownMs: 2000,
+    moveSpeed: 5.4,
+    respawnMs: 9500,
+    primaryColor: '#9a3412',
+    accentColor: '#fbbf24',
+    scale: 1.38,
+  },
+  bandit: {
+    id: 'bandit',
+    name: 'Bandido Red Ribbon',
+    archetype: 'bandit',
+    maxHp: 920,
+    attack: 72,
+    defense: 34,
+    powerReward: 32,
+    potentialReward: 2,
+    zeniMin: 110,
+    zeniMax: 195,
+    aggroRadius: 20,
+    attackRange: 10.5,
+    attackCooldownMs: 1800,
+    moveSpeed: 6.6,
+    respawnMs: 9000,
+    primaryColor: '#dc2626',
+    accentColor: '#1e293b',
+    scale: 1.08,
+  },
+  soldier: {
+    id: 'soldier',
+    name: 'Soldado de Freezer',
+    archetype: 'soldier',
+    maxHp: 2050,
+    attack: 118,
+    defense: 64,
+    powerReward: 62,
+    potentialReward: 3,
+    zeniMin: 220,
+    zeniMax: 360,
+    aggroRadius: 22,
+    attackRange: 12,
+    attackCooldownMs: 1650,
+    moveSpeed: 7.4,
+    respawnMs: 11000,
+    primaryColor: '#6d28d9',
+    accentColor: '#f8fafc',
+    scale: 1.15,
+  },
+  elite: {
+    id: 'elite',
+    name: 'Élite Namekiano',
+    archetype: 'elite',
+    maxHp: 2900,
+    attack: 145,
+    defense: 82,
+    powerReward: 92,
+    potentialReward: 4,
+    zeniMin: 300,
+    zeniMax: 520,
+    aggroRadius: 24,
+    attackRange: 4.5,
+    attackCooldownMs: 1550,
+    moveSpeed: 8.0,
+    respawnMs: 13000,
+    primaryColor: '#ec4899',
+    accentColor: '#fde047',
+    scale: 1.32,
+  },
+  boss: {
+    id: 'boss',
+    name: 'Príncipe Guerrero',
+    archetype: 'boss',
+    maxHp: 7200,
+    attack: 205,
+    defense: 108,
+    powerReward: 260,
+    potentialReward: 8,
+    zeniMin: 800,
+    zeniMax: 1400,
+    aggroRadius: 28,
+    attackRange: 13,
+    attackCooldownMs: 1420,
+    moveSpeed: 8.8,
+    respawnMs: 22000,
+    primaryColor: '#1d4ed8',
+    accentColor: '#fbbf24',
+    scale: 1.55,
+  },
+  super_broly: {
+    id: 'super_broly',
+    name: 'Super Broly',
+    archetype: 'boss',
+    maxHp: 20500,
+    attack: 310,
+    defense: 138,
+    powerReward: 680,
+    potentialReward: 20,
+    zeniMin: 4500,
+    zeniMax: 8500,
+    aggroRadius: 34,
+    attackRange: 15,
+    attackCooldownMs: 1280,
+    moveSpeed: 10.0,
+    respawnMs: 999999999,
+    primaryColor: '#16a34a',
+    accentColor: '#fde047',
+    scale: 2.05,
+    isSuperBoss: true,
+  },
+  super_broly_ssj: {
+    id: 'super_broly_ssj',
+    name: 'Super Broly SSJ',
+    archetype: 'boss',
+    maxHp: 12500,
+    attack: 235,
+    defense: 102,
+    powerReward: 580,
+    potentialReward: 16,
+    zeniMin: 3200,
+    zeniMax: 5800,
+    aggroRadius: 30,
+    attackRange: 14,
+    attackCooldownMs: 1380,
+    moveSpeed: 9.4,
+    respawnMs: 45_000,
+    primaryColor: '#16a34a',
+    accentColor: '#fde047',
+    scale: 2.05,
+  },
+  super_cooler: {
+    id: 'super_cooler',
+    name: 'Cooler Forma Final',
+    archetype: 'boss',
+    maxHp: 19000,
+    attack: 295,
+    defense: 148,
+    powerReward: 620,
+    potentialReward: 18,
+    zeniMin: 4000,
+    zeniMax: 7800,
+    aggroRadius: 32,
+    attackRange: 16,
+    attackCooldownMs: 1320,
+    moveSpeed: 9.6,
+    respawnMs: 999999999,
+    primaryColor: '#6d28d9',
+    accentColor: '#f8fafc',
+    scale: 1.9,
+    isSuperBoss: true,
+  },
+  cell_perfecto: {
+    id: 'cell_perfecto',
+    name: 'Cell Perfecto',
+    archetype: 'boss',
+    maxHp: 20000,
+    attack: 305,
+    defense: 152,
+    powerReward: 660,
+    potentialReward: 19,
+    zeniMin: 4200,
+    zeniMax: 8200,
+    aggroRadius: 33,
+    attackRange: 15,
+    attackCooldownMs: 1250,
+    moveSpeed: 9.8,
+    respawnMs: 999999999,
+    primaryColor: '#047857',
+    accentColor: '#84cc16',
+    scale: 1.88,
+    isSuperBoss: true,
+  },
+  majin_buu: {
+    id: 'majin_buu',
+    name: 'Majin Buu',
+    archetype: 'boss',
+    maxHp: 22500,
+    attack: 290,
+    defense: 132,
+    powerReward: 720,
+    potentialReward: 21,
+    zeniMin: 5000,
+    zeniMax: 9200,
+    aggroRadius: 34,
+    attackRange: 15,
+    attackCooldownMs: 1380,
+    moveSpeed: 9.4,
+    respawnMs: 999999999,
+    primaryColor: '#ec4899',
+    accentColor: '#fef08a',
+    scale: 1.92,
+    isSuperBoss: true,
+  },
+  cell_jr: {
+    id: 'cell_jr',
+    name: 'Cell Jr.',
+    archetype: 'elite',
+    maxHp: 4800,
+    attack: 185,
+    defense: 95,
+    powerReward: 210,
+    potentialReward: 8,
+    zeniMin: 480,
+    zeniMax: 860,
+    aggroRadius: 30,
+    attackRange: 10,
+    attackCooldownMs: 1450,
+    moveSpeed: 9.2,
+    respawnMs: 13_000,
+    primaryColor: '#0284c7',
+    accentColor: '#38bdf8',
+    scale: 1.05,
+  },
+  androide_18_mob: {
+    id: 'androide_18_mob',
+    name: 'Bio-Androide',
+    archetype: 'elite',
+    maxHp: 7200,
+    attack: 225,
+    defense: 118,
+    powerReward: 340,
+    potentialReward: 11,
+    zeniMin: 780,
+    zeniMax: 1380,
+    aggroRadius: 32,
+    attackRange: 11,
+    attackCooldownMs: 1400,
+    moveSpeed: 9.4,
+    respawnMs: 15_000,
+    primaryColor: '#475569',
+    accentColor: '#f43f5e',
+    scale: 1.18,
+  },
+  majin_guard: {
+    id: 'majin_guard',
+    name: 'Guerrero Majin',
+    archetype: 'elite',
+    maxHp: 11500,
+    attack: 275,
+    defense: 142,
+    powerReward: 560,
+    potentialReward: 16,
+    zeniMin: 1200,
+    zeniMax: 2100,
+    aggroRadius: 33,
+    attackRange: 11,
+    attackCooldownMs: 1380,
+    moveSpeed: 9.5,
+    respawnMs: 16_000,
+    primaryColor: '#9333ea',
+    accentColor: '#f472b6',
+    scale: 1.32,
+  },
+  dabura_minion: {
+    id: 'dabura_minion',
+    name: 'Demonio Élite',
+    archetype: 'elite',
+    maxHp: 16500,
+    attack: 340,
+    defense: 168,
+    powerReward: 880,
+    potentialReward: 22,
+    zeniMin: 1850,
+    zeniMax: 3200,
+    aggroRadius: 34,
+    attackRange: 12,
+    attackCooldownMs: 1350,
+    moveSpeed: 9.6,
+    respawnMs: 18_000,
+    primaryColor: '#991b1b',
+    accentColor: '#fbbf24',
+    scale: 1.4,
+  },
+  dios_aprendiz: {
+    id: 'dios_aprendiz',
+    name: 'Aprendiz Celestial',
+    archetype: 'elite',
+    maxHp: 26000,
+    attack: 430,
+    defense: 205,
+    powerReward: 1450,
+    potentialReward: 30,
+    zeniMin: 2900,
+    zeniMax: 5200,
+    aggroRadius: 35,
+    attackRange: 13,
+    attackCooldownMs: 1300,
+    moveSpeed: 10.0,
+    respawnMs: 18_000,
+    primaryColor: '#6d28d9',
+    accentColor: '#e879f9',
+    scale: 1.48,
+  },
+  titan_destruccion: {
+    id: 'titan_destruccion',
+    name: 'Titán de Destrucción',
+    archetype: 'boss',
+    maxHp: 42000,
+    attack: 560,
+    defense: 255,
+    powerReward: 2800,
+    potentialReward: 48,
+    zeniMin: 6800,
+    zeniMax: 12500,
+    aggroRadius: 38,
+    attackRange: 15,
+    attackCooldownMs: 1420,
+    moveSpeed: 9.8,
+    respawnMs: 42_000,
+    primaryColor: '#4c1d95',
+    accentColor: '#facc15',
+    scale: 1.95,
+  },
+  rr_comandante_rojo: {
+    id: 'rr_comandante_rojo',
+    name: 'Comandante Rojo',
+    archetype: 'boss',
+    maxHp: 5800,
+    attack: 175,
+    defense: 92,
+    powerReward: 320,
+    potentialReward: 10,
+    zeniMin: 950,
+    zeniMax: 1650,
+    aggroRadius: 30,
+    attackRange: 13,
+    attackCooldownMs: 1480,
+    moveSpeed: 7.8,
+    respawnMs: 999_999_999,
+    primaryColor: '#b91c1c',
+    accentColor: '#facc15',
+    scale: 1.52,
+  },
+  rr_general_blue: {
+    id: 'rr_general_blue',
+    name: 'General Blue',
+    archetype: 'boss',
+    maxHp: 7400,
+    attack: 210,
+    defense: 112,
+    powerReward: 420,
+    potentialReward: 12,
+    zeniMin: 1250,
+    zeniMax: 2150,
+    aggroRadius: 32,
+    attackRange: 13,
+    attackCooldownMs: 1380,
+    moveSpeed: 8.6,
+    respawnMs: 999_999_999,
+    primaryColor: '#2563eb',
+    accentColor: '#facc15',
+    scale: 1.58,
+  },
+  rr_tao_pai_pai: {
+    id: 'rr_tao_pai_pai',
+    name: 'Tao Pai Pai',
+    archetype: 'boss',
+    maxHp: 9400,
+    attack: 255,
+    defense: 128,
+    powerReward: 560,
+    potentialReward: 15,
+    zeniMin: 1650,
+    zeniMax: 2800,
+    aggroRadius: 34,
+    attackRange: 14,
+    attackCooldownMs: 1280,
+    moveSpeed: 9.8,
+    respawnMs: 999_999_999,
+    primaryColor: '#db2777',
+    accentColor: '#0f172a',
+    scale: 1.62,
+  },
+  rr_androide_16: {
+    id: 'rr_androide_16',
+    name: 'Androide 16',
+    archetype: 'boss',
+    maxHp: 13200,
+    attack: 295,
+    defense: 162,
+    powerReward: 780,
+    potentialReward: 19,
+    zeniMin: 2400,
+    zeniMax: 4100,
+    aggroRadius: 35,
+    attackRange: 15,
+    attackCooldownMs: 1400,
+    moveSpeed: 8.4,
+    respawnMs: 999_999_999,
+    primaryColor: '#15803d',
+    accentColor: '#ea580c',
+    scale: 1.88,
+  },
+};
+
+export interface PowerLimitTierConfig {
+  tier: number;
+  maxPL: number;
+  costZeni: number;
+  costStones: number;
+  label: string;
+}
+
+export const POWER_LIMIT_TIERS: PowerLimitTierConfig[] = [
+  { tier: 0, maxPL: 5_000, costZeni: 0, costStones: 0, label: 'Límite Inicial' },
+  { tier: 1, maxPL: 15_000, costZeni: 12_000, costStones: 2, label: 'Potencial Despierto I' },
+  { tier: 2, maxPL: 40_000, costZeni: 35_000, costStones: 5, label: 'Potencial Despierto II' },
+  { tier: 3, maxPL: 100_000, costZeni: 90_000, costStones: 10, label: 'Ruptura Galáctica' },
+  { tier: 4, maxPL: 250_000, costZeni: 220_000, costStones: 18, label: 'Ruptura Suprema' },
+  { tier: 5, maxPL: 600_000, costZeni: 500_000, costStones: 30, label: 'Aura Divina' },
+  { tier: 6, maxPL: 2_000_000, costZeni: 1_200_000, costStones: 50, label: 'Límite Multiversal I' },
+  { tier: 7, maxPL: 20_000_000, costZeni: 3_000_000, costStones: 80, label: 'Límite Multiversal II' },
+  { tier: 8, maxPL: 200_000_000, costZeni: 8_000_000, costStones: 120, label: 'Dominio Celestial' },
+  { tier: 9, maxPL: 2_000_000_000, costZeni: 20_000_000, costStones: 180, label: 'Dios del Universo' },
+];
+
+export function getPowerLimitForTier(tier?: number): number {
+  const idx = Math.max(0, Math.min(POWER_LIMIT_TIERS.length - 1, Math.round(tier ?? 0)));
+  return POWER_LIMIT_TIERS[idx].maxPL;
+}
+
+export const WORLD_EVENT_CONSTANTS = {
+  FIRST_EVENT_DELAY_MS: 20_000, // 20s after server boot
+  INTERVAL_BETWEEN_EVENTS_MS: 90_000, // 1.5 min cooldown between events
+  EVENT_DURATION_MS: 180_000, // 3 min active duration
+  KI_STORM_MULT: 1.45, // +45% PL & XP
+  ZENI_FEVER_MULT: 2.0, // x2 Zeni
+  DRAGON_RESONANCE_SHARD_PCT: 8, // +8% extra fragment drop
+  INVASION_COUNT: 5,
+} as const;
+
+export const SUPER_BOSS_IDS = [
+  'super_broly',
+  'super_cooler',
+  'cell_perfecto',
+  'majin_buu',
+] as const;
+
+export const SUPER_BOSS_CONSTANTS = {
+  FIRST_SPAWN_DELAY_MS: 45_000,
+  SPAWN_INTERVAL_MS: 15 * 60_000,
+  IDLE_REGEN_DELAY_MS: 30_000,
+  IDLE_REGEN_PCT_PER_SEC: 0.04,
+  LOOT_PROTECT_MS: 15_000,
+  AOE_COOLDOWN_MS: 4_200,
+};
+
+export const ZONE_ORDER: ZoneId[] = [
+  'pueblo_aru',
+  'montana_paozu',
+  'planeta_namek',
+  'planeta_yardrat',
+  'yermo_guerreros',
+  'planeta_kaio',
+  'mundo_androide',
+  'reino_supremo',
+  'planeta_bills',
+];
+
+export const ZONES: Record<ZoneId, ZoneConfig> = {
+  pueblo_aru: {
+    id: 'pueblo_aru',
+    name: 'Pueblo Aru',
+    planet: 'Tierra',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 78,
+    spawnPoint: { x: 0, y: 0, z: 14 },
+    spaceshipPos: { x: 11, y: 0, z: 11 },
+    altarPos: { x: -12, y: 0, z: 16 },
+    skyTop: '#2563eb',
+    skyHorizon: '#bae6fd',
+    fogColor: '#a8dcf8',
+    fogDensity: 0.0052,
+    groundPrimary: '#4d9b42',
+    groundSecondary: '#c6a569',
+    waterColor: '#0284c7',
+    sunColor: '#fff6d8',
+    sunIntensity: 2.3,
+    hemiSky: '#93c5fd',
+    hemiGround: '#547338',
+    treeStyle: 'earth',
+    npc: {
+      id: 'maestro_roshi',
+      name: 'Maestro Roshi',
+      title: 'Sabio de la Tortuga',
+      position: { x: -8, y: 0, z: 5 },
+      robeColor: '#ea580c',
+      accentColor: '#fef3c7',
+      greeting:
+        '¡Bienvenido, joven guerrero! Entrena tu Ki y derrota a los Saibaman del valle.',
+    },
+    portals: [
+      {
+        id: 'aru_to_paozu',
+        targetZoneId: 'montana_paozu',
+        label: 'Montaña Paozu',
+        position: { x: 0, y: 0, z: -56 },
+        color: '#f59e0b',
+        requiredPL: 220,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'saibaman', position: { x: 14, y: 0, z: -12 } },
+      { templateId: 'saibaman', position: { x: -16, y: 0, z: -18 } },
+      { templateId: 'saibaman', position: { x: 24, y: 0, z: -26 } },
+      { templateId: 'saibaman', position: { x: -26, y: 0, z: -30 } },
+      { templateId: 'wolf', position: { x: 10, y: 0, z: -38 } },
+      { templateId: 'wolf', position: { x: -10, y: 0, z: -42 } },
+    ],
+  },
+  montana_paozu: {
+    id: 'montana_paozu',
+    name: 'Montaña Paozu',
+    planet: 'Tierra',
+    requiredPL: 220,
+    travelCostZeni: 0,
+    radius: 82,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 11, y: 0, z: 40 },
+    skyTop: '#1d4ed8',
+    skyHorizon: '#fed7aa',
+    fogColor: '#e2d2ba',
+    fogDensity: 0.0056,
+    groundPrimary: '#658b45',
+    groundSecondary: '#9c7853',
+    waterColor: '#0369a1',
+    sunColor: '#ffe8bd',
+    sunIntensity: 2.4,
+    hemiSky: '#bfdbfe',
+    hemiGround: '#6b533b',
+    treeStyle: 'mountain',
+    npc: {
+      id: 'abuelo_gohan',
+      name: 'Abuelo Gohan',
+      title: 'Guardián de la Montaña',
+      position: { x: -10, y: 0, z: 34 },
+      robeColor: '#0f766e',
+      accentColor: '#fde68a',
+      greeting:
+        'Los bandidos Red Ribbon invaden Paozu. Desbloquea tu transformación al llegar a 300 de Poder.',
+    },
+    portals: [
+      {
+        id: 'paozu_to_aru',
+        targetZoneId: 'pueblo_aru',
+        label: 'Pueblo Aru',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#22c55e',
+        requiredPL: 0,
+      },
+      {
+        id: 'paozu_to_namek',
+        targetZoneId: 'planeta_namek',
+        label: 'Planeta Namek',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#10b981',
+        requiredPL: 700,
+        travelCostZeni: 250,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'bandit', position: { x: 16, y: 0, z: 12 } },
+      { templateId: 'bandit', position: { x: -18, y: 0, z: 6 } },
+      { templateId: 'ogre', position: { x: 0, y: 0, z: -12 } },
+      { templateId: 'ogre', position: { x: 24, y: 0, z: -26 } },
+      { templateId: 'bandit', position: { x: -24, y: 0, z: -28 } },
+      { templateId: 'ogre', position: { x: 0, y: 0, z: -40 } },
+    ],
+  },
+  planeta_namek: {
+    id: 'planeta_namek',
+    name: 'Planeta Namek',
+    planet: 'Namekusei',
+    requiredPL: 700,
+    travelCostZeni: 250,
+    radius: 86,
+    spawnPoint: { x: 0, y: 0, z: 48 },
+    spaceshipPos: { x: 12, y: 0, z: 42 },
+    skyTop: '#0e7490',
+    skyHorizon: '#6ee7b7',
+    fogColor: '#5ec9b0',
+    fogDensity: 0.0052,
+    groundPrimary: '#16a34a',
+    groundSecondary: '#0f766e',
+    waterColor: '#059669',
+    sunColor: '#e0f2fe',
+    sunIntensity: 2.25,
+    hemiSky: '#67e8f9',
+    hemiGround: '#115e59',
+    treeStyle: 'namek',
+    npc: {
+      id: 'gran_patriarca',
+      name: 'El Gran Patriarca',
+      title: 'Despertar del Límite de Poder',
+      position: { x: -11, y: 0, z: 36 },
+      robeColor: '#f8fafc',
+      accentColor: '#7c3aed',
+      greeting:
+        'Puedo despertar tu potencial oculto y romper tu límite de poder a cambio de una ofrenda de Zeni y Piedras ★.',
+    },
+    portals: [
+      {
+        id: 'namek_to_paozu',
+        targetZoneId: 'montana_paozu',
+        label: 'Montaña Paozu',
+        position: { x: 0, y: 0, z: 62 },
+        color: '#f59e0b',
+        requiredPL: 220,
+      },
+      {
+        id: 'namek_to_yardrat',
+        targetZoneId: 'planeta_yardrat',
+        label: 'Planeta Yardrat',
+        position: { x: 0, y: 0, z: -60 },
+        color: '#eab308',
+        requiredPL: 1200,
+        travelCostZeni: 600,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'soldier', position: { x: 18, y: 0, z: 10 } },
+      { templateId: 'soldier', position: { x: -20, y: 0, z: 4 } },
+      { templateId: 'soldier', position: { x: 26, y: 0, z: -20 } },
+      { templateId: 'elite', position: { x: -14, y: 0, z: -24 } },
+      { templateId: 'elite', position: { x: 12, y: 0, z: -38 } },
+      { templateId: 'soldier', position: { x: -26, y: 0, z: -40 } },
+      { templateId: 'super_broly_ssj', position: { x: 0, y: 0, z: -30 } },
+    ],
+  },
+  planeta_yardrat: {
+    id: 'planeta_yardrat',
+    name: 'Planeta Yardrat',
+    planet: 'Yardrat',
+    requiredPL: 1200,
+    travelCostZeni: 600,
+    radius: 82,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 11, y: 0, z: 39 },
+    skyTop: '#4c1d95',
+    skyHorizon: '#fde68a',
+    fogColor: '#c4b5fd',
+    fogDensity: 0.0054,
+    groundPrimary: '#84cc16',
+    groundSecondary: '#d97706',
+    waterColor: '#7c3aed',
+    sunColor: '#fef9c3',
+    sunIntensity: 2.35,
+    hemiSky: '#e9d5ff',
+    hemiGround: '#4d7c0f',
+    treeStyle: 'yardrat',
+    npc: {
+      id: 'maestro_pybara',
+      name: 'Maestro Pybara',
+      title: 'Anciano de Yardrat',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#be185d',
+      accentColor: '#fde047',
+      greeting:
+        'Domina tu espíritu en Yardrat. Aquí entrenan quienes desean superar al Príncipe Guerrero.',
+    },
+    portals: [
+      {
+        id: 'yardrat_to_namek',
+        targetZoneId: 'planeta_namek',
+        label: 'Planeta Namek',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#10b981',
+        requiredPL: 700,
+      },
+      {
+        id: 'yardrat_to_yermo',
+        targetZoneId: 'yermo_guerreros',
+        label: 'Yermo de los Guerreros',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#ef4444',
+        requiredPL: 1800,
+        travelCostZeni: 1000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'soldier', position: { x: 18, y: 0, z: 12 } },
+      { templateId: 'elite', position: { x: -16, y: 0, z: 2 } },
+      { templateId: 'elite', position: { x: 20, y: 0, z: -18 } },
+      { templateId: 'elite', position: { x: -14, y: 0, z: -34 } },
+      { templateId: 'soldier', position: { x: 6, y: 0, z: -40 } },
+    ],
+  },
+  yermo_guerreros: {
+    id: 'yermo_guerreros',
+    name: 'Yermo de los Guerreros',
+    planet: 'Planeta Roca',
+    requiredPL: 1800,
+    travelCostZeni: 1000,
+    radius: 84,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 12, y: 0, z: 40 },
+    skyTop: '#7c2d12',
+    skyHorizon: '#fdba74',
+    fogColor: '#d98a55',
+    fogDensity: 0.0058,
+    groundPrimary: '#b45309',
+    groundSecondary: '#78350f',
+    waterColor: '#ea580c',
+    sunColor: '#ffedd5',
+    sunIntensity: 2.55,
+    hemiSky: '#fdba74',
+    hemiGround: '#5c2d12',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'maestro_kaiosama',
+      name: 'Guardián del Torneo',
+      title: 'Árbitro Élite',
+      position: { x: -9, y: 0, z: 36 },
+      robeColor: '#1e293b',
+      accentColor: '#f59e0b',
+      greeting:
+        'Has llegado a la arena suprema. El Príncipe Guerrero espera tu desafío final.',
+    },
+    portals: [
+      {
+        id: 'yermo_to_yardrat',
+        targetZoneId: 'planeta_yardrat',
+        label: 'Planeta Yardrat',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#eab308',
+        requiredPL: 1200,
+      },
+      {
+        id: 'yermo_to_kaio',
+        targetZoneId: 'planeta_kaio',
+        label: 'Planeta de Kaiosama',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#38bdf8',
+        requiredPL: 3500,
+        travelCostZeni: 2000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'elite', position: { x: 18, y: 0, z: 4 } },
+      { templateId: 'elite', position: { x: -18, y: 0, z: 0 } },
+      { templateId: 'boss', position: { x: 0, y: 0, z: -26 } },
+    ],
+  },
+  planeta_kaio: {
+    id: 'planeta_kaio',
+    name: 'Planeta de Kaiosama',
+    planet: 'Otro Mundo',
+    requiredPL: 3500,
+    travelCostZeni: 2000,
+    radius: 80,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 11, y: 0, z: 39 },
+    skyTop: '#0369a1',
+    skyHorizon: '#bae6fd',
+    fogColor: '#a5f3fc',
+    fogDensity: 0.0048,
+    groundPrimary: '#22c55e',
+    groundSecondary: '#84cc16',
+    waterColor: '#0284c7',
+    sunColor: '#e0f2fe',
+    sunIntensity: 2.4,
+    hemiSky: '#bae6fd',
+    hemiGround: '#166534',
+    treeStyle: 'earth',
+    npc: {
+      id: 'kaiosama_norte',
+      name: 'Kaiosama del Norte',
+      title: 'Maestro Celestial',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#0ea5e9',
+      accentColor: '#fde047',
+      greeting:
+        '¡Aquí la gravedad es diez veces mayor! Si llegas a tu límite de poder, regresa con El Gran Patriarca en Namek.',
+    },
+    portals: [
+      {
+        id: 'kaio_to_yermo',
+        targetZoneId: 'yermo_guerreros',
+        label: 'Yermo de los Guerreros',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#ef4444',
+        requiredPL: 1800,
+      },
+      {
+        id: 'kaio_to_ruinas',
+        targetZoneId: 'mundo_androide',
+        label: 'Ciudad en Ruinas',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#f43f5e',
+        requiredPL: 8000,
+        travelCostZeni: 4500,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'cell_jr', position: { x: 16, y: 0, z: 12 } },
+      { templateId: 'cell_jr', position: { x: -16, y: 0, z: 6 } },
+      { templateId: 'cell_jr', position: { x: 22, y: 0, z: -18 } },
+      { templateId: 'cell_jr', position: { x: -20, y: 0, z: -26 } },
+      { templateId: 'androide_18_mob', position: { x: 0, y: 0, z: -34 } },
+    ],
+  },
+  mundo_androide: {
+    id: 'mundo_androide',
+    name: 'Ciudad en Ruinas',
+    planet: 'Futuro Alterno',
+    requiredPL: 8000,
+    travelCostZeni: 4500,
+    radius: 84,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 12, y: 0, z: 40 },
+    skyTop: '#1e293b',
+    skyHorizon: '#f43f5e',
+    fogColor: '#475569',
+    fogDensity: 0.0062,
+    groundPrimary: '#334155',
+    groundSecondary: '#1f2937',
+    waterColor: '#475569',
+    sunColor: '#fda4af',
+    sunIntensity: 1.9,
+    hemiSky: '#94a3b8',
+    hemiGround: '#1e293b',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'trunks_futuro',
+      name: 'Trunks del Futuro',
+      title: 'Viajero del Tiempo',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#1d4ed8',
+      accentColor: '#cbd5e1',
+      greeting:
+        'Los androides y los guerreros Majin arrasan esta época. Entrena duro y rompe tus límites en Namek.',
+    },
+    portals: [
+      {
+        id: 'ruinas_to_kaio',
+        targetZoneId: 'planeta_kaio',
+        label: 'Planeta de Kaiosama',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#38bdf8',
+        requiredPL: 3500,
+      },
+      {
+        id: 'ruinas_to_supremo',
+        targetZoneId: 'reino_supremo',
+        label: 'Reino Kaioshin',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#10b981',
+        requiredPL: 22000,
+        travelCostZeni: 12000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'androide_18_mob', position: { x: 18, y: 0, z: 10 } },
+      { templateId: 'androide_18_mob', position: { x: -18, y: 0, z: 4 } },
+      { templateId: 'majin_guard', position: { x: 22, y: 0, z: -18 } },
+      { templateId: 'majin_guard', position: { x: -20, y: 0, z: -24 } },
+      { templateId: 'androide_18_mob', position: { x: 4, y: 0, z: -38 } },
+    ],
+  },
+  reino_supremo: {
+    id: 'reino_supremo',
+    name: 'Reino Kaioshin',
+    planet: 'Planicie Sagrada',
+    requiredPL: 22000,
+    travelCostZeni: 12000,
+    radius: 86,
+    spawnPoint: { x: 0, y: 0, z: 46 },
+    spaceshipPos: { x: 12, y: 0, z: 40 },
+    skyTop: '#0f766e',
+    skyHorizon: '#fef08a',
+    fogColor: '#fde68a',
+    fogDensity: 0.0046,
+    groundPrimary: '#65a30d',
+    groundSecondary: '#d97706',
+    waterColor: '#0d9488',
+    sunColor: '#fef9c3',
+    sunIntensity: 2.5,
+    hemiSky: '#fde68a',
+    hemiGround: '#3f6212',
+    treeStyle: 'yardrat',
+    npc: {
+      id: 'shin_kaioshin',
+      name: 'Shin (Kaioshin)',
+      title: 'Dios de la Creación',
+      position: { x: -10, y: 0, z: 35 },
+      robeColor: '#7e22ce',
+      accentColor: '#fde047',
+      greeting:
+        'Pocos mortales pisan este santuario. Más allá aguarda el Planeta de Bills.',
+    },
+    portals: [
+      {
+        id: 'supremo_to_ruinas',
+        targetZoneId: 'mundo_androide',
+        label: 'Ciudad en Ruinas',
+        position: { x: 0, y: 0, z: 60 },
+        color: '#f43f5e',
+        requiredPL: 8000,
+      },
+      {
+        id: 'supremo_to_bills',
+        targetZoneId: 'planeta_bills',
+        label: 'Planeta de Bills',
+        position: { x: 0, y: 0, z: -58 },
+        color: '#a855f7',
+        requiredPL: 60000,
+        travelCostZeni: 30000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'majin_guard', position: { x: 18, y: 0, z: 10 } },
+      { templateId: 'dabura_minion', position: { x: -18, y: 0, z: 6 } },
+      { templateId: 'dabura_minion', position: { x: 24, y: 0, z: -18 } },
+      { templateId: 'dabura_minion', position: { x: -22, y: 0, z: -26 } },
+      { templateId: 'dios_aprendiz', position: { x: 0, y: 0, z: -38 } },
+    ],
+  },
+  planeta_bills: {
+    id: 'planeta_bills',
+    name: 'Planeta de Bills',
+    planet: 'Nebulosa Divina',
+    requiredPL: 60000,
+    travelCostZeni: 30000,
+    radius: 88,
+    spawnPoint: { x: 0, y: 0, z: 48 },
+    spaceshipPos: { x: 12, y: 0, z: 42 },
+    skyTop: '#2e1065',
+    skyHorizon: '#e879f9',
+    fogColor: '#581c87',
+    fogDensity: 0.0052,
+    groundPrimary: '#5b21b6',
+    groundSecondary: '#312e81',
+    waterColor: '#c026d3',
+    sunColor: '#f5d0fe',
+    sunIntensity: 2.3,
+    hemiSky: '#d8b4fe',
+    hemiGround: '#1e1b4b',
+    treeStyle: 'yardrat',
+    npc: {
+      id: 'whis_angel',
+      name: 'Whis',
+      title: 'Ángel Guía del Universo 7',
+      position: { x: -10, y: 0, z: 36 },
+      robeColor: '#6b21a8',
+      accentColor: '#38bdf8',
+      greeting:
+        'Has alcanzado el reino de la destrucción. Solo quienes rompen todos sus límites sobreviven aquí.',
+    },
+    portals: [
+      {
+        id: 'bills_to_supremo',
+        targetZoneId: 'reino_supremo',
+        label: 'Reino Kaioshin',
+        position: { x: 0, y: 0, z: 62 },
+        color: '#10b981',
+        requiredPL: 22000,
+      },
+    ],
+    mobSpawns: [
+      { templateId: 'dios_aprendiz', position: { x: 20, y: 0, z: 12 } },
+      { templateId: 'dios_aprendiz', position: { x: -20, y: 0, z: 8 } },
+      { templateId: 'dios_aprendiz', position: { x: 24, y: 0, z: -20 } },
+      { templateId: 'dios_aprendiz', position: { x: -24, y: 0, z: -24 } },
+      { templateId: 'titan_destruccion', position: { x: 0, y: 0, z: -36 } },
+    ],
+  },
+  excursion_dimensional: {
+    id: 'excursion_dimensional',
+    name: 'Excursión Dimensional',
+    planet: 'Grieta Cósmica',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 44,
+    spawnPoint: { x: 0, y: 0, z: 18 },
+    spaceshipPos: { x: 0, y: 0, z: 34 },
+    skyTop: '#090418',
+    skyHorizon: '#4c1d95',
+    fogColor: '#1e1036',
+    fogDensity: 0.0085,
+    groundPrimary: '#1e1b2e',
+    groundSecondary: '#312e81',
+    waterColor: '#4c1d95',
+    sunColor: '#f0abfc',
+    sunIntensity: 1.5,
+    hemiSky: '#a855f7',
+    hemiGround: '#1e1b4b',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'guardian_grieta',
+      name: 'Guardián de la Grieta',
+      title: 'Maestro de Excursiones',
+      position: { x: 0, y: 0, z: 28 },
+      robeColor: '#312e81',
+      accentColor: '#facc15',
+      greeting:
+        'Cada fase trae enemigos más fuertes y botín de mayor rareza. Usa el botón de retirarte para asegurar tu recompensa.',
+    },
+    portals: [],
+    mobSpawns: [],
+  },
+  cuartel_patrulla_roja: {
+    id: 'cuartel_patrulla_roja',
+    name: 'Cuartel Patrulla Roja',
+    planet: 'Base Militar RR',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 44,
+    spawnPoint: { x: 0, y: 0, z: 18 },
+    spaceshipPos: { x: 0, y: 0, z: 34 },
+    skyTop: '#16070a',
+    skyHorizon: '#7f1d1d',
+    fogColor: '#2a0b0e',
+    fogDensity: 0.0082,
+    groundPrimary: '#262930',
+    groundSecondary: '#3f3f46',
+    waterColor: '#7f1d1d',
+    sunColor: '#fca5a5',
+    sunIntensity: 1.65,
+    hemiSky: '#f87171',
+    hemiGround: '#18181b',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'infiltrado_rr',
+      name: 'Agente Infiltrado',
+      title: 'Inteligencia Patrulla Roja',
+      position: { x: 0, y: 0, z: 28 },
+      robeColor: '#1f2937',
+      accentColor: '#ef4444',
+      greeting:
+        'Esta fortaleza es más dura que la Excursión Dimensional. ¡Avanza fase tras fase para arrasar con Cristales Divinos y equipo de élite!',
+    },
+    portals: [],
+    mobSpawns: [],
+  },
+};
+
+export const QUEST_CHAIN: QuestDefinition[] = [
+  {
+    id: 'q1_hablar_roshi',
+    title: 'Saluda al Maestro Roshi',
+    npcZoneId: 'pueblo_aru',
+    npcName: 'Maestro Roshi',
+    description: 'Acércate al Maestro Roshi en Pueblo Aru y pulsa E o haz clic en Hablar.',
+    objectiveType: 'talk',
+    targetCount: 1,
+    targetZoneId: 'pueblo_aru',
+    rewardPL: 85,
+    rewardPotential: 4,
+    rewardZeni: 150,
+    rewardSenzu: 3,
+    dialogueStart: '¡Demuestra tu espíritu marcial! Ven a saludarme antes de partir.',
+    dialogueComplete: 'Excelente. Toma estas Semillas del Ermitaño y limpia el valle.',
+  },
+  {
+    id: 'q2_derrotar_saibaman',
+    title: 'Amenaza en Pueblo Aru',
+    npcZoneId: 'pueblo_aru',
+    npcName: 'Maestro Roshi',
+    description: 'Derrota 4 enemigos en Pueblo Aru usando golpes (J) y ondas de Ki (K).',
+    objectiveType: 'kill_any',
+    targetCount: 4,
+    targetZoneId: 'pueblo_aru',
+    rewardPL: 180,
+    rewardPotential: 6,
+    rewardZeni: 320,
+    rewardSenzu: 3,
+    dialogueStart: 'Los Saibaman y Lobos de Ki invaden el campo. ¡Derrota a 4 de ellos!',
+    dialogueComplete: '¡Tu poder crece rápido! Ya puedes cruzar el portal hacia Montaña Paozu.',
+  },
+  {
+    id: 'q3_despertar_poder',
+    title: 'Supera los 400 de Poder',
+    npcZoneId: 'montana_paozu',
+    npcName: 'Abuelo Gohan',
+    description:
+      'Entrena y gasta Puntos de Potencial hasta alcanzar 400 de Poder. Luego usa la tecla 5.',
+    objectiveType: 'reach_pl',
+    targetCount: 400,
+    targetZoneId: 'montana_paozu',
+    rewardPL: 260,
+    rewardPotential: 8,
+    rewardZeni: 480,
+    rewardSenzu: 4,
+    dialogueStart: 'Alcanza 400 de Nivel de Poder para dominar tu aura interior.',
+    dialogueComplete: '¡Asombroso! Ahora estás listo para viajar al Planeta Namek.',
+  },
+  {
+    id: 'q4_defensa_namek',
+    title: 'Defiende el Planeta Namek',
+    npcZoneId: 'planeta_namek',
+    npcName: 'Anciano Moori',
+    description: 'Derrota 5 invasores en el Planeta Namek.',
+    objectiveType: 'kill_any',
+    targetCount: 5,
+    targetZoneId: 'planeta_namek',
+    rewardPL: 620,
+    rewardPotential: 12,
+    rewardZeni: 950,
+    rewardSenzu: 5,
+    dialogueStart: 'Los soldados de Freezer se acercan. ¡Derrota a 5 invasores!',
+    dialogueComplete: 'Namek te agradece eternamente. ¡El portal a Yardrat está abierto!',
+  },
+  {
+    id: 'q5_desafio_supremo',
+    title: 'El Príncipe Guerrero',
+    npcZoneId: 'yermo_guerreros',
+    npcName: 'Guardián del Torneo',
+    description: 'Derrota al Príncipe Guerrero en el Yermo de los Guerreros.',
+    objectiveType: 'kill_boss',
+    targetCount: 1,
+    targetZoneId: 'yermo_guerreros',
+    rewardPL: 1500,
+    rewardPotential: 20,
+    rewardZeni: 2500,
+    rewardSenzu: 8,
+    dialogueStart: 'Demuestra quién es el guerrero más fuerte del universo.',
+    dialogueComplete: '¡Victoria legendaria! Tu leyenda vivirá por siempre.',
+  },
+];
+
+export const COMBAT_CONSTANTS = {
+  MELEE_RANGE: 4.9,
+  MELEE_COOLDOWN_MS: 280,
+  MELEE_COMBO_RESET_MS: 1400,
+  MELEE_COMBO_MULTIPLIERS: [1.0, 1.12, 1.26, 1.65] as const,
+  KI_BLAST_COST: 16,
+  KI_BLAST_COOLDOWN_MS: 360,
+  KI_BLAST_RANGE: 32,
+  KI_BLAST_MULTIPLIER: 1.22,
+  FLIGHT_KI_DRAIN_PER_SEC: 4.2,
+  CHARGE_KI_PERCENT_PER_SEC: 0.24,
+  CHARGE_HP_PERCENT_PER_SEC: 0.08,
+  DASH_KI_COST: 12,
+  LOOT_LIFETIME_MS: 60_000,
+  LOOT_PICKUP_RANGE: 4.5,
+  DRAGON_BALL_PICKUP_RANGE: 4.8,
+  DRAGON_BALL_RESPAWN_MS: 30 * 60 * 1000, // rebalanceado a 30 min
+  SHENLONG_DURATION_MS: 20_000,
+  BOSS_TELEGRAPH_MS: 1500,
+  PLAYER_RESPAWN_COOLDOWN_MS: 25_000,
+  DISCIPLE_RESPAWN_COOLDOWN_MS: 60_000,
+  MAX_CRIT_CHANCE: 75,
+  SENZU_HEAL_PERCENT: 1.0, // Semilla del Ermitaño restaura 100% HP y KI
+  SENZU_KI_PERCENT: 1.0,
+  CAPSULE_KI_PERCENT: 0.8,
+  STARTER_POWER_LEVEL: 100,
+  STARTER_POTENTIAL_POINTS: 6,
+};
+
+/**
+ * Deterministic terrain height helper shared conceptually across world generation.
+ * Keeps center clear for spawns, NPCs and village landmarks, with gentle outer hills.
+ */
+export function getGroundHeight(x: number, z: number, zoneId: ZoneId): number {
+  const distSq = x * x + z * z;
+  const centerBlend = Math.min(1, Math.max(0, (Math.sqrt(distSq) - 18) / 36));
+  if (zoneId === 'planeta_namek') {
+    const wave =
+      Math.sin(x * 0.06) * Math.cos(z * 0.055) * 1.45 +
+      Math.sin(x * 0.12 + z * 0.09) * 0.45;
+    return Math.max(-0.2, wave * centerBlend);
+  }
+  if (zoneId === 'planeta_yardrat') {
+    const terrace =
+      Math.sin(x * 0.055) * Math.sin(z * 0.05) * 1.7 +
+      Math.cos(x * 0.09 - z * 0.08) * 0.4;
+    return Math.max(0, terrace * centerBlend);
+  }
+  if (zoneId === 'montana_paozu') {
+    const ridge =
+      Math.sin(x * 0.055) * Math.cos(z * 0.05) * 2.2 +
+      Math.cos(x * 0.1 + 1.2) * 0.55;
+    return Math.max(0, ridge * centerBlend);
+  }
+  if (zoneId === 'excursion_dimensional' || zoneId === 'cuartel_patrulla_roja') {
+    return 0;
+  }
+  if (zoneId === 'yermo_guerreros') {
+    const mesa =
+      Math.sin(x * 0.048) * Math.sin(z * 0.052) * 1.9 +
+      Math.cos(x * 0.11 - z * 0.08) * 0.4;
+    return Math.max(0, mesa * centerBlend);
+  }
+  if (zoneId === 'planeta_kaio') {
+    const dome = Math.sin(x * 0.06) * Math.cos(z * 0.06) * 1.5;
+    return Math.max(0, dome * centerBlend);
+  }
+  if (zoneId === 'mundo_androide') {
+    const rubble = Math.sin(x * 0.08) * Math.sin(z * 0.08) * 1.1;
+    return Math.max(0, rubble * centerBlend);
+  }
+  if (zoneId === 'reino_supremo') {
+    const hill = Math.sin(x * 0.05) * Math.cos(z * 0.045) * 1.8;
+    return Math.max(0, hill * centerBlend);
+  }
+  if (zoneId === 'planeta_bills') {
+    const temple = Math.sin(x * 0.045) * Math.cos(z * 0.05) * 1.6;
+    return Math.max(0, temple * centerBlend);
+  }
+  // pueblo_aru
+  const gentle =
+    Math.sin(x * 0.05) * Math.cos(z * 0.05) * 1.2 +
+    Math.sin(x * 0.09 - z * 0.07) * 0.35;
+  return Math.max(0, gentle * centerBlend);
+}
