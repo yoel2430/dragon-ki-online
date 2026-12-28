@@ -8,6 +8,7 @@ import {
 import {
   COMBAT_CONSTANTS,
   RACE_CONFIGS,
+  URANAI_BABA_POS,
   ZONES,
   getGroundHeight,
 } from '../shared/gameConfig.ts';
@@ -50,6 +51,7 @@ import {
   buildPortalRig,
   type FighterRig,
   type MobRig,
+  type NpcRigResult,
 } from './models.ts';
 import { createNameplateSprite } from './textures.ts';
 import { CombatVfxSystem } from './vfxSystem.ts';
@@ -67,7 +69,7 @@ export interface FloatingText {
 }
 
 export interface NearbyPrompt {
-  kind: 'npc' | 'portal' | 'spaceship' | 'altar' | 'dragonball' | 'adventure_npc';
+  kind: 'npc' | 'portal' | 'spaceship' | 'altar' | 'dragonball' | 'adventure_npc' | 'uranai_baba';
   label: string;
   zoneId?: ZoneId;
   ballId?: string;
@@ -90,6 +92,7 @@ export interface HudCallbacks {
   onOpenClan?: () => void;
   onOpenMaster?: () => void;
   onOpenAdventures?: () => void;
+  onOpenUranaiBaba?: () => void;
   onSelectRemotePlayer?: (snap: RemotePlayerSnapshot, screenX: number, screenY: number) => void;
   onRadarBalls?: (dots: Array<{ dx: number; dz: number; star: number }>) => void;
   onZoneTransition: (zoneName: string | null) => void;
@@ -142,9 +145,10 @@ export class DragonBallEngine {
   // World
   private currentWorld: BuiltWorld | null = null;
   private currentZoneId: ZoneId = 'pueblo_aru';
-  private npcRig: { group: THREE.Group; marker: THREE.Mesh } | null = null;
-  private adventureNpcRig: { group: THREE.Group; marker: THREE.Mesh } | null = null;
+  private npcRig: NpcRigResult | null = null;
+  private adventureNpcRig: NpcRigResult | null = null;
   private adventureNpcPos: Vec3 = { x: 8, y: 0, z: 7 };
+  private uranaiBabaRig: NpcRigResult | null = null;
   private portalRigs: Array<{ portal: ZonePortal; group: THREE.Group; disc: THREE.Mesh }> = [];
   private mobRigs = new Map<string, { rig: MobRig; state: MobState }>();
   private lootMeshes = new Map<string, { group: THREE.Group; data: LootDrop }>();
@@ -229,6 +233,9 @@ export class DragonBallEngine {
 
   // Input state (separated continuous held vs edge)
   private held = new Set<string>();
+  private virtualMove = { x: 0, y: 0 };
+  private virtualAscend = false;
+  private virtualDescend = false;
   private ws: WebSocket | null = null;
   private lastMoveSend = 0;
   private lastChargeSend = 0;
@@ -355,6 +362,10 @@ export class DragonBallEngine {
 
   private onBlur = (): void => {
     this.held.clear();
+    this.virtualMove.x = 0;
+    this.virtualMove.y = 0;
+    this.virtualAscend = false;
+    this.virtualDescend = false;
     if (this.isChargingLocal) {
       this.setCharging(false);
     }
@@ -981,6 +992,10 @@ export class DragonBallEngine {
       this.scene.remove(this.adventureNpcRig.group);
       this.adventureNpcRig = null;
     }
+    if (this.uranaiBabaRig) {
+      this.scene.remove(this.uranaiBabaRig.group);
+      this.uranaiBabaRig = null;
+    }
     for (const p of this.portalRigs) this.scene.remove(p.group);
     this.portalRigs = [];
     for (const m of this.mobRigs.values()) this.scene.remove(m.rig.group);
@@ -1038,6 +1053,22 @@ export class DragonBallEngine {
     });
     this.adventureNpcRig.group.position.set(advPos.x, advY, advPos.z);
     this.scene.add(this.adventureNpcRig.group);
+
+    // Uranai Baba (Exclusiva de Planeta Yardrat · Crafteo Especial y Mejoras)
+    if (zoneId === 'planeta_yardrat') {
+      const ubY = getGroundHeight(URANAI_BABA_POS.x, URANAI_BABA_POS.z, zoneId);
+      this.uranaiBabaRig = buildNpcRig({
+        id: 'uranai_baba',
+        name: 'Uranai Baba',
+        title: 'Oráculo · Crafteo y Mejora',
+        position: { x: URANAI_BABA_POS.x, y: ubY, z: URANAI_BABA_POS.z },
+        robeColor: '#6d28d9',
+        accentColor: '#e879f9',
+        greeting: '¡Trae materiales de jefes y monstruos para forjar equipo especial o mejorar tus piezas con piedras!',
+      });
+      this.uranaiBabaRig.group.position.set(URANAI_BABA_POS.x, ubY, URANAI_BABA_POS.z);
+      this.scene.add(this.uranaiBabaRig.group);
+    }
 
     // Portals
     this.rebuildPortals();
@@ -1262,6 +1293,28 @@ export class DragonBallEngine {
     }
   }
 
+  setVirtualMove(x: number, y: number): void {
+    this.virtualMove.x = clamp(x, -1, 1);
+    this.virtualMove.y = clamp(y, -1, 1);
+  }
+
+  setVirtualVertical(ascend: boolean, descend: boolean): void {
+    this.virtualAscend = ascend;
+    this.virtualDescend = descend;
+  }
+
+  triggerJump(): void {
+    this.handleJumpOrFlyUp();
+  }
+
+  triggerCycleTarget(): void {
+    this.cycleTarget();
+  }
+
+  triggerInteract(): void {
+    this.handleInteractOrDash();
+  }
+
   private handleJumpOrFlyUp(): void {
     if (!this.playerState || this.playerState.isDead || this.skillLockTimer > 0) return;
     if (this.playerState.isFlying) {
@@ -1443,6 +1496,15 @@ export class DragonBallEngine {
     if (dAdv < 6.5) {
       this.cb.onOpenAdventures?.();
       return;
+    }
+
+    // Check Uranai Baba (Planeta Yardrat)
+    if (this.currentZoneId === 'planeta_yardrat') {
+      const dUb = Math.hypot(pPos.x - URANAI_BABA_POS.x, pPos.z - URANAI_BABA_POS.z);
+      if (dUb < 6.5) {
+        this.cb.onOpenUranaiBaba?.();
+        return;
+      }
     }
 
     // Check Portals
@@ -3007,6 +3069,10 @@ export class DragonBallEngine {
       if (this.held.has('KeyS') || this.held.has('ArrowDown')) _v1.sub(forward);
       if (this.held.has('KeyD')) _v1.add(right);
       if (this.held.has('KeyA')) _v1.sub(right);
+      if (Math.abs(this.virtualMove.x) > 0.08 || Math.abs(this.virtualMove.y) > 0.08) {
+        _v1.addScaledVector(right, this.virtualMove.x);
+        _v1.addScaledVector(forward, this.virtualMove.y);
+      }
     }
 
     const isMoving = _v1.lengthSq() > 0.01;
@@ -3036,8 +3102,12 @@ export class DragonBallEngine {
     // Vertical physics (Ground / Double Jump / Free 3D Flight)
     const groundY = getGroundHeight(pPos.x, pPos.z, zone.id);
     if (player.isFlying) {
-      const ascend = this.skillLockTimer <= 0 && this.held.has('Space') ? 1 : 0;
-      const descend = this.skillLockTimer <= 0 && (this.held.has('KeyQ') || this.held.has('ControlLeft')) ? 1 : 0;
+      const ascend = this.skillLockTimer <= 0 && (this.held.has('Space') || this.virtualAscend) ? 1 : 0;
+      const descend =
+        this.skillLockTimer <= 0 &&
+        (this.held.has('KeyQ') || this.held.has('ControlLeft') || this.virtualDescend)
+          ? 1
+          : 0;
       pPos.y = clamp(pPos.y + (ascend - descend) * 11 * dt, groundY + 1.2, groundY + 32);
       // Local flight Ki drain preview (authoritative tick enforces on server)
       player.stats.ki = Math.max(0, player.stats.ki - COMBAT_CONSTANTS.FLIGHT_KI_DRAIN_PER_SEC * dt);
@@ -3365,15 +3435,21 @@ export class DragonBallEngine {
       }
     }
 
-    // 5. NPC marker & Portal spin
-    if (this.npcRig) {
-      this.npcRig.marker.rotation.y += dt * 2.1;
-      this.npcRig.marker.position.y = 3.25 + Math.sin(this.elapsed * 3.2) * 0.18;
-    }
-    if (this.adventureNpcRig) {
-      this.adventureNpcRig.marker.rotation.y -= dt * 2.2;
-      this.adventureNpcRig.marker.position.y = 3.25 + Math.cos(this.elapsed * 3.4) * 0.18;
-    }
+    // 5. NPC marker, floating/spinning ornaments & Portal spin
+    const animateNpcRig = (rig: NpcRigResult | null, markerSpeed: number, phaseOffset: number) => {
+      if (!rig) return;
+      rig.marker.rotation.y += dt * markerSpeed;
+      rig.marker.position.y = 3.25 + Math.sin(this.elapsed * 3.2 + phaseOffset) * 0.18;
+      for (const s of rig.spinParts) {
+        s.rotation.y += dt * 1.15;
+      }
+      for (const b of rig.bobParts) {
+        b.obj.position.y = b.baseY + Math.sin(this.elapsed * b.speed + phaseOffset) * b.amp;
+      }
+    };
+    animateNpcRig(this.npcRig, 2.1, 0);
+    animateNpcRig(this.adventureNpcRig, -2.2, 1.4);
+    animateNpcRig(this.uranaiBabaRig, 2.6, 2.7);
     for (const p of this.portalRigs) {
       p.disc.rotation.z += dt * 1.2;
     }
@@ -3551,6 +3627,16 @@ export class DragonBallEngine {
       prompt = {
         kind: 'adventure_npc',
         label: 'Guía de Aventuras · Excursiones y Patrulla Roja (E)',
+      };
+    }
+    if (
+      !prompt &&
+      this.currentZoneId === 'planeta_yardrat' &&
+      Math.hypot(pPos.x - URANAI_BABA_POS.x, pPos.z - URANAI_BABA_POS.z) < 6.2
+    ) {
+      prompt = {
+        kind: 'uranai_baba',
+        label: 'Uranai Baba · Crafteo y Mejora (E)',
       };
     }
     if (!prompt) {

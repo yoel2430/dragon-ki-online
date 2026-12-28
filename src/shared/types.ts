@@ -30,7 +30,15 @@ export type ItemId =
   | 'pendientes_pothala'
   | 'piedra_mejora'
   | 'esfera_fragmento'
-  | 'llave_excursion';
+  | 'llave_excursion'
+  | 'esencia_ki'
+  | 'aleacion_galactica'
+  | 'fragmento_estelar'
+  | 'nucleo_supremo'
+  | 'armadura_divina_yardrat'
+  | 'guantes_espirales'
+  | 'botas_teletransporte'
+  | 'visera_estelar';
 
 export type EquipmentRarity = 'comun' | 'raro' | 'epico' | 'legendario' | 'activado';
 

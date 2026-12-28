@@ -305,7 +305,157 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     description: 'Abre un portal en tiempo real a la Excursión Dimensional. Muy raro drop de Jefes Únicos (6%–10%).',
     inShop: false,
   },
+  // === Materiales de Crafteo (Uranai Baba · Planeta Yardrat) ===
+  esencia_ki: {
+    id: 'esencia_ki',
+    name: 'Esencia de Ki',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Energía condensada que sueltan los enemigos y élites de todos los mapas. Usada por Uranai Baba.',
+    inShop: false,
+  },
+  aleacion_galactica: {
+    id: 'aleacion_galactica',
+    name: 'Aleación Galáctica',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Metal alienígena resistente caído de élites y jefes. Material clave de forja en Planeta Yardrat.',
+    inShop: false,
+  },
+  fragmento_estelar: {
+    id: 'fragmento_estelar',
+    name: 'Fragmento Estelar',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Trozo luminoso de estrella caído de Jefes y Super Jefes. Requerido para equipo especial.',
+    inShop: false,
+  },
+  nucleo_supremo: {
+    id: 'nucleo_supremo',
+    name: 'Núcleo Supremo',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Reliquia rarísima obtenida al derrotar Jefes y Super Jefes en todo el universo.',
+    inShop: false,
+  },
+  // === Equipamiento Especial de Crafteo (Exclusivo Uranai Baba) ===
+  armadura_divina_yardrat: {
+    id: 'armadura_divina_yardrat',
+    name: 'Armadura Divina de Yardrat',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Forjada por Uranai Baba con reliquias del cosmos: +85 ATK, +68 DEF, +580 HP y +160 KI.',
+    inShop: false,
+    bonuses: { attack: 85, defense: 68, maxHp: 580, maxKi: 160 },
+  },
+  guantes_espirales: {
+    id: 'guantes_espirales',
+    name: 'Guantes Espirales de Ki',
+    kind: 'equipment',
+    slot: 'gloves',
+    priceZeni: 0,
+    description: 'Canalizan el espíritu de Yardrat en cada golpe: +62 ATK, +24 DEF y +180 KI.',
+    inShop: false,
+    bonuses: { attack: 62, defense: 24, maxKi: 180 },
+  },
+  botas_teletransporte: {
+    id: 'botas_teletransporte',
+    name: 'Botas de Teletransporte',
+    kind: 'equipment',
+    slot: 'boots',
+    priceZeni: 0,
+    description: 'Grebas místicas de velocidad instantánea: +42 DEF, +220 HP y +200 KI.',
+    inShop: false,
+    bonuses: { defense: 42, maxHp: 220, maxKi: 200 },
+  },
+  visera_estelar: {
+    id: 'visera_estelar',
+    name: 'Visera Estelar Baba',
+    kind: 'equipment',
+    slot: 'accessory',
+    priceZeni: 0,
+    description: 'Artefacto profético imbuido con bola de cristal: +75 ATK, +300 HP y +240 KI.',
+    inShop: false,
+    bonuses: { attack: 75, maxHp: 300, maxKi: 240 },
+  },
 };
+
+export const CRAFTING_MATERIAL_IDS: ItemId[] = [
+  'esencia_ki',
+  'aleacion_galactica',
+  'fragmento_estelar',
+  'nucleo_supremo',
+];
+
+export const URANAI_BABA_POS = { x: 6, y: 0, z: 33 };
+
+export interface CraftingRecipe {
+  id: string;
+  resultItemId: ItemId;
+  targetRarity: EquipmentRarity;
+  eventTag: string;
+  zeniCost: number;
+  materials: Array<{ itemId: ItemId; count: number }>;
+  lore: string;
+}
+
+export const CRAFTING_RECIPES: CraftingRecipe[] = [
+  {
+    id: 'craft_guantes_espirales',
+    resultItemId: 'guantes_espirales',
+    targetRarity: 'legendario',
+    eventTag: 'Forja Espiritual',
+    zeniCost: 8_000,
+    materials: [
+      { itemId: 'esencia_ki', count: 12 },
+      { itemId: 'aleacion_galactica', count: 5 },
+      { itemId: 'fragmento_estelar', count: 1 },
+    ],
+    lore: 'Condensa el Ki de todo el planeta en puños capaces de perforar armaduras élite.',
+  },
+  {
+    id: 'craft_botas_teletransporte',
+    resultItemId: 'botas_teletransporte',
+    targetRarity: 'legendario',
+    eventTag: 'Evento Yardrat',
+    zeniCost: 10_000,
+    materials: [
+      { itemId: 'esencia_ki', count: 14 },
+      { itemId: 'aleacion_galactica', count: 6 },
+      { itemId: 'fragmento_estelar', count: 2 },
+    ],
+    lore: 'Selladas con el arte del Control del Espíritu para pasos veloces y gran reserva de Ki.',
+  },
+  {
+    id: 'craft_armadura_divina_yardrat',
+    resultItemId: 'armadura_divina_yardrat',
+    targetRarity: 'activado',
+    eventTag: 'Reliquia Suprema',
+    zeniCost: 22_000,
+    materials: [
+      { itemId: 'esencia_ki', count: 24 },
+      { itemId: 'aleacion_galactica', count: 10 },
+      { itemId: 'fragmento_estelar', count: 4 },
+      { itemId: 'nucleo_supremo', count: 2 },
+    ],
+    lore: 'Coraza bendecida por Uranai Baba con el poder de los jefes más temibles de la galaxia.',
+  },
+  {
+    id: 'craft_visera_estelar',
+    resultItemId: 'visera_estelar',
+    targetRarity: 'activado',
+    eventTag: 'Evento Oráculo',
+    zeniCost: 18_000,
+    materials: [
+      { itemId: 'esencia_ki', count: 18 },
+      { itemId: 'aleacion_galactica', count: 8 },
+      { itemId: 'fragmento_estelar', count: 3 },
+      { itemId: 'nucleo_supremo', count: 1 },
+    ],
+    lore: 'Visera mística vinculada a la bola de cristal: multiplica precisión, energía y vitalidad.',
+  },
+];
 
 export interface GemShopOffer {
   id: string;

@@ -3,25 +3,20 @@ import { useEffect, useState } from 'react';
 import {
   AMULET_CATALOG,
   AMULET_IDS,
+  CRAFTING_MATERIAL_IDS,
   GEM_SHOP_ITEMS,
   ITEM_CATALOG,
   RARITY_CONFIG,
   SENZU_LEVEL_TABLE,
   SENZU_MAX_LEVEL,
   SHOP_ITEM_IDS,
-  STAR_UPGRADE_TABLE,
   formatAmuletRemaining,
 } from '../shared/gameConfig.ts';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
-  ENHANCE_MAX_LEVEL,
-  ENHANCE_TIERS,
   NRO_SKILL_MAP,
   SCROLL_FRAGMENTS_FOR_SKILL9,
   SKILL_LEVEL_SM_GATES,
-  STAR_GEM_CATALOG,
-  STAR_GEM_IDS,
-  STAR_PERFORATE_TABLE,
   getBookRarityForLevel,
   getPlayerSkillLevel,
 } from '../shared/nroSkills.ts';
@@ -50,9 +45,9 @@ interface InventoryShopModalProps {
   onToggleEquip: (itemId: ItemId) => void;
   onBuy: (itemId: ItemId) => void;
   onBuyGemOffer?: (offerId: string) => Promise<{ ok: boolean; message?: string }>;
-  onUpgradeStar: (itemId: ItemId) => Promise<{ ok: boolean; upgraded?: boolean; message?: string }>;
   onBuyAmulet: (amuletId: AmuletId, durationKey: AmuletDurationKey) => Promise<{ ok: boolean; message?: string }>;
   onUpgradeSenzu: () => Promise<{ ok: boolean; message?: string }>;
+  onOpenUranaiBaba?: () => void;
   onPlayerSync?: (player: PlayerState) => void;
   onToast?: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   onClose: () => void;
@@ -95,16 +90,14 @@ export function InventoryShopModal({
   onToggleEquip,
   onBuy,
   onBuyGemOffer,
-  onUpgradeStar,
   onBuyAmulet,
   onUpgradeSenzu,
+  onOpenUranaiBaba,
   onPlayerSync,
   onToast,
   onClose,
 }: InventoryShopModalProps) {
   const [tab, setTab] = useState<'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets'>(initialTab);
-  const [forgeSubTab, setForgeSubTab] = useState<'enhance' | 'perforate' | 'socket'>('enhance');
-  const [useSafeguard, setUseSafeguard] = useState(false);
   const [gemBusy, setGemBusy] = useState(false);
   const [nowEpoch, setNowEpoch] = useState(() => Date.now());
   const [amuletBusy, setAmuletBusy] = useState(false);
@@ -120,28 +113,7 @@ export function InventoryShopModal({
   const ownedItems = player.inventory.filter((i) => i.count > 0 && i.id in ITEM_CATALOG);
   const ownedGear = ownedItems.filter((i) => ITEM_CATALOG[i.id].kind === 'equipment');
   const stonesCount = player.inventory.find((i) => i.id === 'piedra_mejora')?.count ?? 0;
-
-  const [selectedUpgradeId, setSelectedUpgradeId] = useState<ItemId | null>(
-    ownedGear[0]?.id ?? null,
-  );
   const [upgradeBusy, setUpgradeBusy] = useState(false);
-  const [lastResult, setLastResult] = useState<{ ok: boolean; upgraded?: boolean; message?: string } | null>(null);
-
-  const activeUpgradeId =
-    selectedUpgradeId && ownedGear.some((g) => g.id === selectedUpgradeId)
-      ? selectedUpgradeId
-      : (ownedGear[0]?.id ?? null);
-
-  const handleUpgrade = async () => {
-    if (!activeUpgradeId || upgradeBusy) return;
-    setUpgradeBusy(true);
-    try {
-      const res = await onUpgradeStar(activeUpgradeId);
-      setLastResult(res);
-    } finally {
-      setUpgradeBusy(false);
-    }
-  };
 
   const callForgeApi = async (url: string, body: Record<string, unknown>) => {
     if (upgradeBusy) return;
@@ -163,11 +135,6 @@ export function InventoryShopModal({
       if (data.player) onPlayerSync?.(data.player);
       const msg = data.message ?? data.reason;
       if (msg) {
-        setLastResult({
-          ok: data.ok,
-          upgraded: Boolean(data.success ?? data.upgraded ?? data.ok),
-          message: msg,
-        });
         onToast?.(msg, data.ok && (data.success ?? true) ? 'success' : 'warn');
       }
     } catch {
@@ -300,7 +267,7 @@ export function InventoryShopModal({
         <div className="flex items-start justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Mochila, Equipo 3D y Bà Hạt Mít
+              Mochila y Equipo 3D
             </h2>
             <p className="mt-0.5 text-xs text-slate-300">
               Saldo:{' '}
@@ -398,7 +365,7 @@ export function InventoryShopModal({
             }`}
           >
             <Star className="h-3.5 w-3.5" />
-            <span>Bà Hạt Mít (0–7★)</span>
+            <span>Uranai Baba</span>
           </button>
           <button
             type="button"
@@ -734,319 +701,64 @@ export function InventoryShopModal({
           )}
 
           {tab === 'upgrade' && (
-            <div className="space-y-3">
-              {/* 3 Forge Sub-Tabs */}
-              <div className="grid grid-cols-3 gap-2">
-                {([
-                  { id: 'enhance', label: 'Reforzar (+1..+8)' },
-                  { id: 'perforate', label: 'Perforar (1★–7★)' },
-                  { id: 'socket', label: 'Engarzar Gemas' },
-                ] as const).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => {
-                      setForgeSubTab(st.id);
-                      setLastResult(null);
-                    }}
-                    className={`rounded-lg border py-1.5 font-display text-xs font-bold transition-colors ${
-                      forgeSubTab === st.id
-                        ? 'border-purple-400 bg-purple-500/25 text-purple-100'
-                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
+            <div className="space-y-4 rounded-2xl border border-fuchsia-400/40 bg-gradient-to-br from-[#1d1138]/90 via-slate-950/92 to-[#120b24]/95 p-6 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-fuchsia-300/70 bg-fuchsia-500/20 shadow-[0_0_30px_rgba(232,121,249,0.35)]">
+                <Sparkles className="h-8 w-8 text-fuchsia-200" />
+              </div>
+              <div className="mx-auto max-w-md">
+                <h3 className="font-display text-lg font-bold text-white">
+                  Forja y Mejoras con Uranai Baba
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                  La mejora de equipamiento con piedras, la perforación de estrellas (1★–7★), el engarce de gemas y el{' '}
+                  <strong className="text-fuchsia-200">crafteo de equipamiento especial</strong> ahora se realizan exclusivamente con{' '}
+                  <strong className="text-amber-300">Uranai Baba</strong> en el{' '}
+                  <strong className="text-cyan-300">Planeta Yardrat</strong>.
+                </p>
               </div>
 
-              {ownedGear.length === 0 ? (
-                <div className="rounded-xl border border-white/10 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
-                  No tienes piezas de equipamiento todavía. Compra equipo en la Tienda NPC o derrota Super Bosses.
+              <div className="mx-auto grid max-w-lg grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-purple-400/30 bg-slate-950/75 px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Piedras ★</div>
+                  <div className="font-mono-num text-base font-bold text-purple-300">{stonesCount}</div>
                 </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {ownedGear.map((entry) => {
-                      const def = ITEM_CATALOG[entry.id];
-                      const meta = player.equipmentMeta?.[entry.id];
-                      const rCfg = RARITY_CONFIG[meta?.rarity ?? 'comun'];
-                      const selected = activeUpgradeId === entry.id;
-                      return (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedUpgradeId(entry.id);
-                            setLastResult(null);
-                          }}
-                          className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
-                            selected
-                              ? 'border-amber-400 bg-amber-950/40'
-                              : `${rCfg.borderClass} ${rCfg.bgClass} hover:border-white/40`
-                          }`}
-                        >
-                          <ItemIconBadge
-                            itemId={entry.id}
-                            rarity={meta?.rarity}
-                            stars={meta?.stars ?? 0}
-                            enhanceLevel={meta?.enhanceLevel ?? 0}
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className={`truncate font-display text-xs font-bold ${rCfg.textClass}`}>
-                              {def.name} {(meta?.enhanceLevel ?? 0) > 0 ? `+${meta?.enhanceLevel}` : ''}
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between text-[11px]">
-                              <span className="text-slate-300">{rCfg.label.split(' ')[0]}</span>
-                              <span className="font-mono-num font-bold text-amber-300">
-                                {meta?.stars ?? 0}★/7★ · {meta?.socketedGems?.length ?? 0}/{meta?.stars ?? 0}
-                              </span>
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {activeUpgradeId && (() => {
-                    const def = ITEM_CATALOG[activeUpgradeId];
-                    const meta = player.equipmentMeta?.[activeUpgradeId] ?? {
-                      rarity: 'comun' as EquipmentRarity,
-                      stars: 0,
-                      subStats: {},
-                      enhanceLevel: 0,
-                      socketedGems: [],
-                      starPityCount: 0,
-                    };
-                    const rCfg = RARITY_CONFIG[meta.rarity];
-                    const enhLv = meta.enhanceLevel ?? 0;
-                    const enhTier = enhLv < ENHANCE_MAX_LEVEL ? ENHANCE_TIERS[enhLv] : null;
-                    const perfTier = meta.stars < 7 ? STAR_PERFORATE_TABLE[meta.stars] : null;
-                    const oldTier = meta.stars < 7 ? STAR_UPGRADE_TABLE[meta.stars] : null;
-                    const safeguards = player.safeguardStones ?? 0;
-                    const pityCount = meta.starPityCount ?? 0;
-                    const socketed = meta.socketedGems ?? [];
-
-                    return (
-                      <div className="rounded-2xl border border-purple-400/50 bg-slate-950/85 p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h3 className={`font-display text-base font-bold ${rCfg.textClass}`}>
-                              {def.name} {enhLv > 0 ? `+${enhLv}` : ''} · [{rCfg.label}]
-                            </h3>
-                            <p className="font-mono-num text-xs text-amber-300">
-                              Refuerzo +{enhLv}/{ENHANCE_MAX_LEVEL} (+{enhLv * 12}%) · Huecos {meta.stars}★
-                            </p>
-                          </div>
-                          <div className="text-right text-[11px] text-slate-300">
-                            <div>Zeni: {player.zeni.toLocaleString('es-ES')}</div>
-                            <div>Piedras: {stonesCount} · Salvaguardas: {safeguards}</div>
-                          </div>
-                        </div>
-
-                        {forgeSubTab === 'enhance' && (
-                          enhTier ? (
-                            <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div className="space-y-0.5 text-xs text-slate-200">
-                                  <div>
-                                    Siguiente: <span className="font-bold text-purple-300">+{enhTier.targetLevel}</span>{' '}
-                                    · Éxito: <span className="font-mono-num font-bold text-emerald-300">{enhTier.successPct}%</span>
-                                    {enhTier.degradesOnFail && (
-                                      <span className="ml-1.5 text-[10px] text-rose-300">(Puede bajar si falla)</span>
-                                    )}
-                                  </div>
-                                  <div>
-                                    Costo: <span className="font-mono-num text-amber-300">{enhTier.goldCost.toLocaleString('es-ES')} Z</span> +{' '}
-                                    <span className="font-mono-num text-purple-300">{enhTier.stonesCost} Piedra(s)</span>
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={upgradeBusy || player.zeni < enhTier.goldCost || stonesCount < enhTier.stonesCost}
-                                  onClick={() =>
-                                    void callForgeApi('/api/forge/enhance', {
-                                      itemId: activeUpgradeId,
-                                      useSafeguard: enhTier.degradesOnFail && useSafeguard,
-                                    })
-                                  }
-                                  className="rounded-xl bg-purple-500 px-5 py-2 font-display text-xs font-bold text-white hover:bg-purple-400 disabled:bg-slate-800 disabled:text-slate-500"
-                                >
-                                  {upgradeBusy ? 'Reforzando...' : `Reforzar a +${enhTier.targetLevel}`}
-                                </button>
-                              </div>
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900/70 px-3 py-2 text-xs">
-                                <label className="flex cursor-pointer items-center gap-2 text-slate-200">
-                                  <input
-                                    type="checkbox"
-                                    checked={useSafeguard}
-                                    onChange={(e) => setUseSafeguard(e.target.checked)}
-                                    disabled={safeguards <= 0}
-                                  />
-                                  <span>Usar Piedra Salvaguarda (protege nivel en +4..+8)</span>
-                                </label>
-                                <button
-                                  type="button"
-                                  disabled={upgradeBusy || (player.gems ?? 0) < 3}
-                                  onClick={() => void callForgeApi('/api/forge/buy-safeguard', { qty: 1 })}
-                                  className="rounded bg-cyan-400 px-2.5 py-1 text-[10px] font-bold text-slate-950 disabled:bg-slate-800 disabled:text-slate-500"
-                                >
-                                  Comprar Salvaguarda (3 Crist.)
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="mt-3 rounded-lg border border-yellow-400/50 bg-amber-950/35 p-3 text-center font-display text-xs font-bold text-yellow-300">
-                              ¡Pieza reforzada al máximo (+8)!
-                            </div>
-                          )
-                        )}
-
-                        {forgeSubTab === 'perforate' && (
-                          perfTier ? (
-                            <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div className="space-y-0.5 text-xs text-slate-200">
-                                  <div>
-                                    Perforar hueco <span className="font-bold text-amber-300">{perfTier.targetStar}★</span> · Éxito:{' '}
-                                    <span className="font-mono-num font-bold text-emerald-300">{perfTier.successPct}%</span>
-                                  </div>
-                                  <div>
-                                    Costo: <span className="font-mono-num text-amber-300">{perfTier.zeniCost.toLocaleString('es-ES')} Z</span> +{' '}
-                                    <span className="font-mono-num text-purple-300">{perfTier.stonesCost} Piedra(s)</span>
-                                  </div>
-                                </div>
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={upgradeBusy || player.zeni < perfTier.zeniCost || stonesCount < perfTier.stonesCost}
-                                    onClick={() =>
-                                      void callForgeApi('/api/forge/perforate', { itemId: activeUpgradeId })
-                                    }
-                                    className="rounded-xl bg-amber-500 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500"
-                                  >
-                                    {upgradeBusy ? 'Perforando...' : `Perforar ${perfTier.targetStar}★`}
-                                  </button>
-                                  {oldTier && (
-                                    <button
-                                      type="button"
-                                      disabled={upgradeBusy || player.zeni < oldTier.zeniCost || stonesCount < oldTier.stonesCost}
-                                      onClick={() => void handleUpgrade()}
-                                      className="rounded-xl border border-purple-400/50 bg-purple-950/60 px-3 py-2 font-display text-[11px] font-bold text-purple-200 hover:bg-purple-900/60 disabled:opacity-40"
-                                    >
-                                      Bà Hạt Mít
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[10px] text-slate-300">
-                                  <span>Piedad (garantizado al llenar)</span>
-                                  <span className="font-mono-num text-amber-300">{pityCount} / {perfTier.pityLimit}</span>
-                                </div>
-                                <div className="mt-1 h-2 overflow-hidden rounded bg-slate-800">
-                                  <div
-                                    className="h-full bg-gradient-to-r from-amber-500 to-yellow-300"
-                                    style={{ width: `${Math.min(100, (pityCount / perfTier.pityLimit) * 100)}%` }}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="mt-3 rounded-lg border border-yellow-400/50 bg-amber-950/35 p-3 text-center font-display text-xs font-bold text-yellow-300">
-                              ¡Esta pieza alcanzó el máximo de 7 Estrellas (7 huecos)!
-                            </div>
-                          )
-                        )}
-
-                        {forgeSubTab === 'socket' && (
-                          <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
-                            <div className="text-xs text-slate-300">
-                              Huecos engarzados: <strong className="text-amber-300">{socketed.length} / {meta.stars}</strong>
-                              {socketed.length > 0 && (
-                                <span className="ml-2 inline-flex gap-1">
-                                  {socketed.map((gc, idx) => {
-                                    const gDef = STAR_GEM_CATALOG[gc as keyof typeof STAR_GEM_CATALOG];
-                                    return (
-                                      <span
-                                        key={`${gc}_${idx}`}
-                                        className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
-                                        style={{ backgroundColor: gDef?.hex ?? '#fff' }}
-                                      >
-                                        {gDef?.label ?? gc}
-                                      </span>
-                                    );
-                                  })}
-                                </span>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                              {STAR_GEM_IDS.map((color) => {
-                                const g = STAR_GEM_CATALOG[color];
-                                const owned = player.starGems?.[color] ?? 0;
-                                return (
-                                  <div
-                                    key={color}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/75 px-2.5 py-2 text-[11px]"
-                                  >
-                                    <div>
-                                      <div className="flex items-center gap-1.5 font-bold" style={{ color: g.hex }}>
-                                        <span>●</span> {g.name} ({owned})
-                                      </div>
-                                      <div className="text-[10px] text-slate-400">{g.label}</div>
-                                    </div>
-                                    <div className="flex gap-1">
-                                      <button
-                                        type="button"
-                                        disabled={upgradeBusy || owned <= 0 || socketed.length >= meta.stars}
-                                        onClick={() =>
-                                          void callForgeApi('/api/forge/socket', {
-                                            itemId: activeUpgradeId,
-                                            gemColor: color,
-                                          })
-                                        }
-                                        className="rounded bg-emerald-500 px-2 py-1 text-[10px] font-bold text-slate-950 disabled:bg-slate-800 disabled:text-slate-500"
-                                      >
-                                        Engarzar
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={upgradeBusy || (player.gems ?? 0) < g.priceGems}
-                                        onClick={() =>
-                                          void callForgeApi('/api/forge/buy-gem', {
-                                            gemColor: color,
-                                            qty: 1,
-                                          })
-                                        }
-                                        className="rounded bg-cyan-400 px-2 py-1 text-[10px] font-bold text-slate-950 disabled:bg-slate-800 disabled:text-slate-500"
-                                      >
-                                        {g.priceGems}C
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {lastResult?.message && (
-                          <div
-                            className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${
-                              lastResult.upgraded
-                                ? 'border-emerald-400/70 bg-emerald-950/50 text-emerald-200'
-                                : 'border-red-400/60 bg-red-950/45 text-red-200'
-                            }`}
-                          >
-                            {lastResult.message}
-                          </div>
-                        )}
+                {CRAFTING_MATERIAL_IDS.map((mId) => {
+                  const mDef = ITEM_CATALOG[mId];
+                  const cnt = player.inventory.find((i) => i.id === mId)?.count ?? 0;
+                  return (
+                    <div key={mId} className="flex items-center gap-2 rounded-xl border border-fuchsia-400/25 bg-slate-950/75 px-2.5 py-2 text-left">
+                      <ItemIconBadge itemId={mId} rarity={getDisplayRarityForItem(mId)} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-[9px] font-bold text-slate-300">{mDef.name}</div>
+                        <div className="font-mono-num text-xs font-bold text-white">{cnt}</div>
                       </div>
-                    );
-                  })()}
-                </>
-              )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1">
+                {player.zoneId === 'planeta_yardrat' && onOpenUranaiBaba ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenUranaiBaba();
+                    }}
+                    className="rounded-xl bg-gradient-to-r from-fuchsia-500 to-amber-500 px-6 py-2.5 font-display text-xs font-bold text-slate-950 shadow-lg hover:brightness-110"
+                  >
+                    Abrir Uranai Baba
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-xl border border-fuchsia-400/50 bg-fuchsia-950/50 px-5 py-2 font-display text-xs font-bold text-fuchsia-200 hover:bg-fuchsia-900/50"
+                  >
+                    Viajar a Planeta Yardrat con la Nave Espacial
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

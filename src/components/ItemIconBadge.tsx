@@ -1,16 +1,21 @@
 import {
   BookOpen,
   Compass,
+  Crown,
+  Flame,
   Footprints,
   Gem,
   Hand,
+  Hexagon,
   KeyRound,
   Leaf,
+  Orbit,
   Pill,
   Radar,
   ScanEye,
   Shield,
   Sparkles,
+  Star,
   Swords,
   Zap,
 } from 'lucide-react';
@@ -33,16 +38,24 @@ export function getDisplayRarityForItem(
   if (metaRarity) return metaRarity;
   switch (itemId) {
     case 'pendientes_pothala':
+    case 'nucleo_supremo':
+    case 'armadura_divina_yardrat':
+    case 'visera_estelar':
       return 'activado';
     case 'llave_excursion':
     case 'armadura_saiyan':
+    case 'fragmento_estelar':
+    case 'guantes_espirales':
+    case 'botas_teletransporte':
       return 'legendario';
     case 'piedra_mejora':
     case 'radar_dragon':
     case 'scouter_tactico':
+    case 'aleacion_galactica':
       return 'epico';
     case 'senzu':
     case 'esfera_fragmento':
+    case 'esencia_ki':
     case 'guantes_ki':
     case 'botas_gravedad':
       return 'raro';
@@ -160,6 +173,22 @@ function ItemGlyph({ itemId, className }: { itemId: ItemId; className: string })
       return <Sparkles className={className} />;
     case 'llave_excursion':
       return <KeyRound className={className} />;
+    case 'esencia_ki':
+      return <Flame className={className} />;
+    case 'aleacion_galactica':
+      return <Hexagon className={className} />;
+    case 'fragmento_estelar':
+      return <Star className={className} />;
+    case 'nucleo_supremo':
+      return <Orbit className={className} />;
+    case 'armadura_divina_yardrat':
+      return <Crown className={className} />;
+    case 'guantes_espirales':
+      return <Hand className={className} />;
+    case 'botas_teletransporte':
+      return <Footprints className={className} />;
+    case 'visera_estelar':
+      return <ScanEye className={className} />;
     default:
       return <Swords className={className} />;
   }

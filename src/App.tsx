@@ -9,6 +9,7 @@ import { MasterBooksModal } from './components/MasterBooksModal.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
+import { UranaiBabaModal } from './components/UranaiBabaModal.tsx';
 import { ZoneMapModal } from './components/ZoneMapModal.tsx';
 import { soundEngine } from './game/audio.ts';
 import {
@@ -64,6 +65,13 @@ export default function App() {
   const [nearbyPrompt, setNearbyPrompt] = useState<NearbyPrompt | null>(null);
   const [onlineCount, setOnlineCount] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [mobileMode, setMobileMode] = useState(() => {
+    try {
+      return localStorage.getItem('dragon_ki_mobile_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [defeated, setDefeated] = useState(false);
   const [deathNow, setDeathNow] = useState(() => Date.now());
 
@@ -75,7 +83,7 @@ export default function App() {
   }, [defeated, player?.isDead]);
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba'
   >('none');
   const [socialTab, setSocialTab] = useState<'party' | 'clan' | 'tournament' | 'trade'>('party');
   const [radarBalls, setRadarBalls] = useState<Array<{ dx: number; dz: number; star: number }>>([]);
@@ -142,6 +150,7 @@ export default function App() {
       },
       onOpenMaster: () => setActiveModal((cur) => (cur === 'master' ? 'none' : 'master')),
       onOpenAdventures: () => setActiveModal((cur) => (cur === 'activities' ? 'none' : 'activities')),
+      onOpenUranaiBaba: () => setActiveModal((cur) => (cur === 'uranai_baba' ? 'none' : 'uranai_baba')),
       onSelectRemotePlayer: (snap, x, y) => setSelectedRemote({ snap, x, y }),
       onRadarBalls: (dots) => setRadarBalls(dots),
       onZoneTransition: (zoneName) => setZoneTransition(zoneName),
@@ -243,6 +252,28 @@ export default function App() {
     soundEngine.setMuted(next);
   };
 
+  const handleToggleMobileMode = () => {
+    setMobileMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('dragon_ki_mobile_mode', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (!next) {
+        engineRef.current?.setVirtualMove(0, 0);
+        engineRef.current?.setVirtualVertical(false, false);
+        engineRef.current?.setCharging(false);
+      }
+      setToast({
+        id: Date.now(),
+        text: next ? 'Modo móvil activado.' : 'Modo móvil desactivado.',
+        tone: 'info',
+      });
+      return next;
+    });
+  };
+
   const handleInteractPrompt = () => {
     if (!nearbyPrompt) return;
     if (nearbyPrompt.kind === 'dragonball' && nearbyPrompt.ballId) {
@@ -255,6 +286,8 @@ export default function App() {
       void engineRef.current?.interactNpc();
     } else if (nearbyPrompt.kind === 'adventure_npc') {
       setActiveModal('activities');
+    } else if (nearbyPrompt.kind === 'uranai_baba') {
+      setActiveModal('uranai_baba');
     } else if (nearbyPrompt.kind === 'portal' && nearbyPrompt.zoneId) {
       void engineRef.current?.travelZone(nearbyPrompt.zoneId);
     }
@@ -263,7 +296,7 @@ export default function App() {
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b101b]">
       {/* Isolated WebGL mount container */}
-      <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
+      <div ref={canvasMountRef} className="absolute inset-0 h-full w-full touch-none" />
 
       {mode === 'title' && (
         <TitleScreen
@@ -286,6 +319,14 @@ export default function App() {
           muted={muted}
           worldEvent={worldEvent}
           onToggleMute={handleToggleMute}
+          mobileMode={mobileMode}
+          onToggleMobileMode={handleToggleMobileMode}
+          onMobileMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
+          onMobileVertical={(a, d) => engineRef.current?.setVirtualVertical(a, d)}
+          onMobileJump={() => engineRef.current?.triggerJump()}
+          onMobileDash={() => engineRef.current?.triggerDash()}
+          onMobileCycleTarget={() => engineRef.current?.triggerCycleTarget()}
+          onMobileInteract={() => engineRef.current?.triggerInteract()}
           onOpenStats={() => setActiveModal(activeModal === 'stats' ? 'none' : 'stats')}
           onOpenBag={() => setActiveModal(activeModal === 'bag' ? 'none' : 'bag')}
           onOpenShop={() => setActiveModal(activeModal === 'shop' ? 'none' : 'shop')}
@@ -490,15 +531,13 @@ export default function App() {
           onBuyGemOffer={async (offerId: string) =>
             (await engineRef.current?.buyGemShopItem(offerId)) ?? { ok: false }
           }
-          onUpgradeStar={async (itemId: ItemId) =>
-            (await engineRef.current?.upgradeEquipmentStar(itemId)) ?? { ok: false }
-          }
           onBuyAmulet={async (amuletId: AmuletId, durationKey: AmuletDurationKey) =>
             (await engineRef.current?.buyAmulet(amuletId, durationKey)) ?? { ok: false }
           }
           onUpgradeSenzu={async () =>
             (await engineRef.current?.upgradeSenzuLevel()) ?? { ok: false }
           }
+          onOpenUranaiBaba={() => setActiveModal('uranai_baba')}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
@@ -580,6 +619,18 @@ export default function App() {
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onEnterExcursion={async () => (await engineRef.current?.enterExcursion()) ?? false}
           onEnterRedRibbonRaid={async () => (await engineRef.current?.enterRedRibbonRaid()) ?? false}
+          onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'uranai_baba' && player && (
+        <UranaiBabaModal
+          player={player}
+          onUpgradeStar={async (itemId: ItemId) =>
+            (await engineRef.current?.upgradeEquipmentStar(itemId)) ?? { ok: false }
+          }
+          onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
         />

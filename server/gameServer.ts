@@ -58,6 +58,7 @@ import {
   AMULET_MAGNET_RANGE,
   APPEARANCE_PALETTES,
   COMBAT_CONSTANTS,
+  CRAFTING_RECIPES,
   EXCURSION_CONSTANTS,
   GEM_SHOP_ITEMS,
   ITEM_CATALOG,
@@ -2669,6 +2670,67 @@ export class AuthoritativeGameServer {
         }
       }
 
+      // Uranai Baba Crafting Material Drops across ALL maps
+      const matDropList: Array<{ id: ItemId; amount: number; rarityTier: LootDrop['rarityTier'] }> = [];
+      const szTier = SUB_ZONE_MAP[player.currentSubZoneId ?? 'aldea_aru']?.tier ?? 1;
+      if (tpl.isSuperBoss) {
+        matDropList.push(
+          { id: 'esencia_ki', amount: 4, rarityTier: 'rare' },
+          { id: 'aleacion_galactica', amount: 3, rarityTier: 'epic' },
+          { id: 'fragmento_estelar', amount: 1 + (Math.random() < 0.55 ? 1 : 0), rarityTier: 'legendary' },
+          { id: 'nucleo_supremo', amount: 1 + (Math.random() < 0.45 ? 1 : 0), rarityTier: 'mythic' },
+        );
+      } else if (tpl.archetype === 'boss') {
+        matDropList.push(
+          { id: 'esencia_ki', amount: 3, rarityTier: 'rare' },
+          { id: 'aleacion_galactica', amount: 2, rarityTier: 'epic' },
+        );
+        if (Math.random() < 0.65) {
+          matDropList.push({ id: 'fragmento_estelar', amount: 1, rarityTier: 'legendary' });
+        }
+        if (Math.random() < 0.30) {
+          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'mythic' });
+        }
+      } else if (tpl.archetype === 'elite') {
+        matDropList.push({ id: 'esencia_ki', amount: 1 + (Math.random() < 0.5 ? 1 : 0), rarityTier: 'rare' });
+        if (Math.random() < 0.25) {
+          matDropList.push({ id: 'aleacion_galactica', amount: 1, rarityTier: 'epic' });
+        }
+        if (Math.random() < 0.07) {
+          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'mythic' });
+        }
+      } else {
+        if (Math.random() < 0.24) {
+          matDropList.push({ id: 'esencia_ki', amount: szTier >= 3 ? 2 : 1, rarityTier: 'rare' });
+        }
+        if (Math.random() < 0.05) {
+          matDropList.push({ id: 'aleacion_galactica', amount: 1, rarityTier: 'epic' });
+        }
+      }
+      for (const mDrop of matDropList) {
+        const mDef = ITEM_CATALOG[mDrop.id];
+        const drop: LootDrop = {
+          id: `loot_${crypto.randomBytes(4).toString('hex')}`,
+          zoneId: player.zoneId,
+          kind: mDrop.id,
+          label: mDrop.amount > 1 ? `${mDef.name} ×${mDrop.amount}` : mDef.name,
+          amount: mDrop.amount,
+          position: {
+            x: mob.position.x + (Math.random() - 0.5) * 3.8,
+            y: mob.position.y + 0.65,
+            z: mob.position.z + (Math.random() - 0.5) * 3.8,
+          },
+          createdAt: now,
+          ownerId: protectedOwnerId ?? (tpl.archetype === 'boss' || tpl.isSuperBoss ? player.id : undefined),
+          ownerName: protectedOwnerName ?? (tpl.archetype === 'boss' || tpl.isSuperBoss ? player.name : undefined),
+          protectedUntil: protectedUntil ?? (tpl.archetype === 'boss' || tpl.isSuperBoss ? now + SUPER_BOSS_CONSTANTS.LOOT_PROTECT_MS : undefined),
+          excursionOwnerId: mob.excursionOwnerId,
+          rarityTier: mDrop.rarityTier,
+        };
+        zoneLoot.push(drop);
+        loot.push(drop);
+      }
+
       // NRO Loot Enhancements: Skill Books (Lv.5-7), Scroll Fragments, Safeguard Stones & Star Gems
       const ownerLockUntil = protectedOwnerId
         ? now + SUPER_BOSS_CONSTANTS.LOOT_PROTECT_MS
@@ -3190,6 +3252,12 @@ export class AuthoritativeGameServer {
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     if (player.isTrading) {
       return { ok: false, reason: 'Mejora bloqueada durante un Comercio Seguro.' };
+    }
+    if (player.zoneId !== 'planeta_yardrat') {
+      return {
+        ok: false,
+        reason: 'Debes visitar a Uranai Baba en el Planeta Yardrat para mejorar equipamiento.',
+      };
     }
     const def = ITEM_CATALOG[itemId];
     if (!def || def.kind !== 'equipment') {
@@ -7666,6 +7734,15 @@ export class AuthoritativeGameServer {
   ): { ok: boolean; success?: boolean; degraded?: boolean; newLevel?: number; reason?: string; message?: string; player?: PlayerState } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isTrading) {
+      return { ok: false, reason: 'Mejora bloqueada durante un Comercio Seguro.' };
+    }
+    if (player.zoneId !== 'planeta_yardrat') {
+      return {
+        ok: false,
+        reason: 'Debes visitar a Uranai Baba en el Planeta Yardrat para mejorar equipamiento.',
+      };
+    }
     const def = ITEM_CATALOG[itemId];
     if (!def || def.kind !== 'equipment') return { ok: false, reason: 'Solo puedes reforzar equipo.' };
     const owned = player.inventory.find((i) => i.id === itemId && i.count > 0);
@@ -7738,6 +7815,15 @@ export class AuthoritativeGameServer {
   ): { ok: boolean; success?: boolean; pityTriggered?: boolean; stars?: number; pityCount?: number; reason?: string; message?: string; player?: PlayerState } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isTrading) {
+      return { ok: false, reason: 'Mejora bloqueada durante un Comercio Seguro.' };
+    }
+    if (player.zoneId !== 'planeta_yardrat') {
+      return {
+        ok: false,
+        reason: 'Debes visitar a Uranai Baba en el Planeta Yardrat para perforar equipamiento.',
+      };
+    }
     const def = ITEM_CATALOG[itemId];
     if (!def || def.kind !== 'equipment') return { ok: false, reason: 'Solo puedes perforar equipo.' };
     const owned = player.inventory.find((i) => i.id === itemId && i.count > 0);
@@ -7804,6 +7890,15 @@ export class AuthoritativeGameServer {
   ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isTrading) {
+      return { ok: false, reason: 'Mejora bloqueada durante un Comercio Seguro.' };
+    }
+    if (player.zoneId !== 'planeta_yardrat') {
+      return {
+        ok: false,
+        reason: 'Debes visitar a Uranai Baba en el Planeta Yardrat para engarzar gemas.',
+      };
+    }
     if (!STAR_GEM_CATALOG[gemColor]) return { ok: false, reason: 'Gema inválida.' };
     const def = ITEM_CATALOG[itemId];
     if (!def || def.kind !== 'equipment') return { ok: false, reason: 'Equipo inválido.' };
@@ -7865,6 +7960,85 @@ export class AuthoritativeGameServer {
     return {
       ok: true,
       message: `Compraste 1 Piedra Salvaguarda por ${price} Cristales Divinos.`,
+      player: this.clonePlayer(player),
+    };
+  }
+
+  craftSpecialEquipment(
+    playerId: string,
+    recipeId: string,
+  ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isTrading) {
+      return { ok: false, reason: 'Crafteo bloqueado durante un Comercio Seguro.' };
+    }
+    if (player.zoneId !== 'planeta_yardrat') {
+      return {
+        ok: false,
+        reason: 'Debes visitar a Uranai Baba en el Planeta Yardrat para craftear equipamiento especial.',
+      };
+    }
+    const recipe = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return { ok: false, reason: 'Receta de crafteo no encontrada.' };
+    const resultDef = ITEM_CATALOG[recipe.resultItemId];
+    if (!resultDef || resultDef.kind !== 'equipment') {
+      return { ok: false, reason: 'Equipamiento de receta inválido.' };
+    }
+    if (player.zeni < recipe.zeniCost) {
+      return {
+        ok: false,
+        reason: `Necesitas ${recipe.zeniCost.toLocaleString('es-ES')} Zeni para forjar ${resultDef.name}.`,
+      };
+    }
+    for (const req of recipe.materials) {
+      const owned = player.inventory.find((i) => i.id === req.itemId)?.count ?? 0;
+      if (owned < req.count) {
+        const mName = ITEM_CATALOG[req.itemId]?.name ?? req.itemId;
+        return {
+          ok: false,
+          reason: `Necesitas ${req.count} ${mName} (tienes ${owned}).`,
+        };
+      }
+    }
+
+    // Deduct Zeni and materials
+    player.zeni -= recipe.zeniCost;
+    for (const req of recipe.materials) {
+      const slot = player.inventory.find((i) => i.id === req.itemId);
+      if (slot) slot.count = Math.max(0, slot.count - req.count);
+    }
+
+    // Grant item and guarantee high rarity with bonus substats
+    this.addInventoryItem(player, recipe.resultItemId, 1, true);
+    if (!player.equipmentMeta) player.equipmentMeta = {};
+    const existing = player.equipmentMeta[recipe.resultItemId];
+    const order: Record<string, number> = { comun: 0, raro: 1, epico: 2, legendario: 3, activado: 4 };
+    const rolled = rollEquipmentMeta(recipe.targetRarity, true);
+    rolled.subStats = {
+      ...rolled.subStats,
+      critDamagePct: Math.max(rolled.subStats.critDamagePct ?? 0, recipe.targetRarity === 'activado' ? 12 : 8),
+      bonusAtk: Math.max(rolled.subStats.bonusAtk ?? 0, recipe.targetRarity === 'activado' ? 35 : 22),
+      bonusHp: Math.max(rolled.subStats.bonusHp ?? 0, recipe.targetRarity === 'activado' ? 180 : 120),
+    };
+    if (!existing || (order[rolled.rarity] ?? 0) >= (order[existing.rarity] ?? 0)) {
+      player.equipmentMeta[recipe.resultItemId] = {
+        ...rolled,
+        stars: existing?.stars ?? 0,
+        enhanceLevel: existing?.enhanceLevel ?? 0,
+        socketedGems: existing?.socketedGems ?? [],
+        starPityCount: existing?.starPityCount ?? 0,
+      };
+    }
+
+    recalculateStats(player);
+    this.pushSelfSync(
+      player,
+      `¡Uranai Baba ha forjado ${resultDef.name} [${RARITY_CONFIG[recipe.targetRarity].label}]!`,
+    );
+    return {
+      ok: true,
+      message: `¡Éxito! Uranai Baba ha forjado ${resultDef.name} [${RARITY_CONFIG[recipe.targetRarity].label}].`,
       player: this.clonePlayer(player),
     };
   }

@@ -525,6 +525,13 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/uranai/craft', (req, res) => {
+    const { playerId, recipeId } = req.body as { playerId?: string; recipeId?: string };
+    if (!playerId || !recipeId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.craftSpecialEquipment(playerId, recipeId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   app.post('/api/shenlong/toggle-aura', (req, res) => {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });

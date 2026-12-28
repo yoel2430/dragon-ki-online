@@ -7,6 +7,7 @@ import {
   Magnet,
   Shield,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Swords,
   UserPlus,
@@ -17,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { MobileControls } from './MobileControls.tsx';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
   AMULET_CATALOG,
@@ -53,6 +55,14 @@ interface GameHudProps {
   onlineCount: number;
   muted: boolean;
   onToggleMute: () => void;
+  mobileMode: boolean;
+  onToggleMobileMode: () => void;
+  onMobileMove: (x: number, y: number) => void;
+  onMobileVertical: (ascend: boolean, descend: boolean) => void;
+  onMobileJump: () => void;
+  onMobileDash: () => void;
+  onMobileCycleTarget: () => void;
+  onMobileInteract: () => void;
   onOpenStats: () => void;
   onOpenBag: () => void;
   onOpenShop: () => void;
@@ -91,6 +101,14 @@ export function GameHud({
   onlineCount,
   muted,
   onToggleMute,
+  mobileMode,
+  onToggleMobileMode,
+  onMobileMove,
+  onMobileVertical,
+  onMobileJump,
+  onMobileDash,
+  onMobileCycleTarget,
+  onMobileInteract,
   onOpenStats,
   onOpenBag,
   onOpenShop,
@@ -490,7 +508,7 @@ export function GameHud({
           </div>
         )}
 
-        <div className="flex flex-wrap justify-end items-center gap-1.5">
+        <div className="flex flex-wrap justify-end items-start gap-1.5">
           <button
             type="button"
             onClick={onOpenStats}
@@ -548,14 +566,30 @@ export function GameHud({
               <span>Clan (G)</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
-            className="rounded-lg hud-surface p-1.5 text-slate-200 hover:border-amber-400"
-          >
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          </button>
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
+              title={muted ? 'Activar audio' : 'Silenciar audio'}
+              className="rounded-lg hud-surface p-1.5 text-slate-200 hover:border-amber-400"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMobileMode}
+              aria-label={mobileMode ? 'Desactivar modo móvil' : 'Activar modo móvil'}
+              title={mobileMode ? 'Desactivar modo móvil' : 'Activar modo móvil'}
+              className={`rounded-lg border p-1.5 transition-colors ${
+                mobileMode
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.35)]'
+                  : 'hud-surface text-slate-200 hover:border-amber-400'
+              }`}
+            >
+              <Smartphone className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Circular Dragon Radar */}
@@ -744,7 +778,27 @@ export function GameHud({
         </div>
       )}
 
-      {/* BOTTOM-CENTER: Quick Combat & Skill Bar (Slots 1-5) */}
+      {/* BOTTOM: Either full touch Mobile Controls OR desktop quick combat bar */}
+      {mobileMode ? (
+        <MobileControls
+          player={player}
+          now={now}
+          hasNearbyPrompt={Boolean(nearbyPrompt)}
+          onMove={onMobileMove}
+          onVertical={onMobileVertical}
+          onJump={onMobileJump}
+          onToggleFlight={onToggleFlight}
+          onMelee={onMelee}
+          onKiBlast={onKiBlast}
+          onChargeStart={onChargeStart}
+          onChargeEnd={onChargeEnd}
+          onDash={onMobileDash}
+          onCycleTarget={onMobileCycleTarget}
+          onInteract={onMobileInteract}
+          onUseSenzu={onUseSenzu}
+          onSkill={onSkill}
+        />
+      ) : (
       <div className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[96vw] -translate-x-1/2 items-center gap-1.5 rounded-2xl hud-surface p-2 shadow-2xl">
         {/* Core Actions */}
         <button
@@ -874,6 +928,7 @@ export function GameHud({
           <span className="font-mono-num mt-0.5">{senzuCount}</span>
         </button>
       </div>
+      )}
     </div>
   );
 }
