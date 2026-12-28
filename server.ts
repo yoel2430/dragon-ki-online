@@ -359,6 +359,13 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/adventure/goal/claim', (req, res) => {
+    const { playerId, goalId } = req.body as { playerId?: string; goalId?: string };
+    if (!playerId || !goalId) return void res.status(400).json({ ok: false });
+    const result = gameServer.claimGoal(playerId, goalId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   // --- Excursión Dimensional & Cuartel Patrulla Roja 3D en Tiempo Real ---
   app.post('/api/excursion/enter', (req, res) => {
     const { playerId } = req.body as { playerId?: string };
@@ -416,6 +423,15 @@ async function bootstrap() {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
     const result = gameServer.completeStoryQuest(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/world/bounty/accept', (req, res) => {
+    const { playerId, bountyId } = req.body as { playerId?: string; bountyId?: string };
+    if (!playerId || !bountyId) {
+      return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    }
+    const result = gameServer.acceptBounty(playerId, bountyId);
     res.status(result.ok ? 200 : 400).json(result);
   });
 
