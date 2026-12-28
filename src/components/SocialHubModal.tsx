@@ -2,8 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeftRight, Shield, Swords, Trophy, Users, X } from 'lucide-react';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import { ITEM_CATALOG, RACE_CONFIGS, SOCIAL_CONSTANTS } from '../shared/gameConfig.ts';
+import {
+  CLAN_CREATE_COST_GEMS,
+  CLAN_CREATE_COST_ZENI,
+  CLAN_LEVEL_TABLE,
+  CLAN_WAR_CRYSTAL_META,
+  FUSION_CONFIG,
+} from '../shared/clanFusionConfig.ts';
 import type {
   ClanState,
+  ClanWarState,
+  FusionRequestState,
   ItemId,
   PartyState,
   PlayerState,
@@ -35,6 +44,8 @@ interface SocialSnapshot {
   tournament: TournamentState;
   ranking: TournamentRankEntry[];
   trade: TradeSessionState | null;
+  pendingFusionRequests?: FusionRequestState[];
+  clanWar?: ClanWarState | null;
 }
 
 interface SocialHubModalProps {
@@ -53,6 +64,8 @@ export function SocialHubModal({
   onClose,
 }: SocialHubModalProps) {
   const [tab, setTab] = useState<'party' | 'clan' | 'tournament' | 'trade'>(initialTab);
+  const [clanSubTab, setClanSubTab] = useState<'members' | 'buffs' | 'war'>('members');
+  const [createPayWith, setCreatePayWith] = useState<'zeni' | 'gems'>('zeni');
   const [snap, setSnap] = useState<SocialSnapshot | null>(null);
   const [clanName, setClanName] = useState('');
   const [clanTag, setClanTag] = useState('');
@@ -265,93 +278,417 @@ export function SocialHubModal({
                 </p>
               )}
             </div>
+
+            {/* Fusion Controls (Metamoru Dance / Potara / Disciple) */}
+            <div className="rounded-xl border border-amber-400/35 bg-gradient-to-r from-amber-950/35 via-slate-950/75 to-sky-950/35 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-display text-sm font-bold text-amber-300">
+                    Fusión Metamoru / Pendientes Potara
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    Danza: ×1.25 (10 min, diff ≤20% PL) · Potara: ×1.40 (+15% Crítico, 15 min, sin restricción PL)
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {!player.knowsFusionDance && (
+                    <button
+                      type="button"
+                      disabled={player.zeni < FUSION_CONFIG.DANCE_LEARN_COST_ZENI}
+                      onClick={() => void callApi('/api/fusion/learn-dance', {})}
+                      className="rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500"
+                    >
+                      Aprender Danza ({FUSION_CONFIG.DANCE_LEARN_COST_ZENI.toLocaleString('es-ES')} Z)
+                    </button>
+                  )}
+                  {player.fusion?.active ? (
+                    <button
+                      type="button"
+                      onClick={() => void callApi('/api/fusion/cancel', {})}
+                      className="rounded-lg bg-rose-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      Separar Fusión
+                    </button>
+                  ) : (
+                    player.disciple?.unlocked && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void callApi('/api/fusion/pothala', { method: 'dance' })}
+                          className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500"
+                        >
+                          Danza c/ Discípulo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void callApi('/api/fusion/pothala', { method: 'pothala' })}
+                          className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
+                        >
+                          Potara c/ Discípulo
+                        </button>
+                      </>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {(snap?.pendingFusionRequests ?? []).length > 0 && (
+                <div className="mt-2.5 space-y-1.5">
+                  {(snap?.pendingFusionRequests ?? []).map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between rounded-lg border border-yellow-400/50 bg-yellow-950/35 px-3 py-2 text-xs"
+                    >
+                      <span className="text-yellow-100">
+                        <strong>{req.fromName}</strong> solicita Fusión{' '}
+                        <span className="font-bold text-yellow-300">
+                          {req.kind === 'pothala' ? 'Potara' : 'Danza Metamoru'}
+                        </span>
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void callApi('/api/fusion/respond', { requestId: req.id, accept: true })}
+                          className="rounded bg-emerald-500 px-2.5 py-1 text-[10px] font-bold text-slate-950"
+                        >
+                          Aceptar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void callApi('/api/fusion/respond', { requestId: req.id, accept: false })}
+                          className="rounded bg-rose-600 px-2.5 py-1 text-[10px] font-bold text-white"
+                        >
+                          Rechazar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* CLAN TAB */}
+        {/* CLAN TAB (3 Sub-Tabs: Miembros, Habilidades/Buffs, Guerra y Mazmorras) */}
         {tab === 'clan' && (
           <div className="mt-4 space-y-3">
-            {snap?.clan ? (
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                  <div className="flex items-center justify-between">
+            {snap?.clan ? (() => {
+              const myMember = snap.clan.members.find((m) => m.id === player.id);
+              const myRole = myMember?.role ?? 'member';
+              const isLeader = myRole === 'leader';
+              const isOfficer = myRole === 'leader' || myRole === 'captain';
+              const war = snap.clanWar;
+              const tpCdSec = Math.max(0, Math.ceil(((player.leaderTeleportCooldownUntil ?? 0) - nowTick) / 1000));
+              const roleBadge = (r: string) =>
+                r === 'leader' ? 'Líder' : r === 'captain' ? 'Sub-Líder' : 'Miembro';
+
+              return (
+                <div className="space-y-3">
+                  {/* Clan Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-slate-950/70 px-4 py-2.5">
                     <div>
                       <div className="font-display text-base font-bold text-amber-300">
-                        [{snap.clan.tag}] {snap.clan.name}
+                        [{snap.clan.tag}] {snap.clan.name} · Nv.{snap.clan.level}
                       </div>
-                      <div className="text-xs text-slate-300">
-                        Nv.{snap.clan.level} · +{snap.clan.defBonusPct}% DEF · +{snap.clan.kiRegenBonusPct}% Ki Regen
+                      <div className="text-[11px] text-slate-300">
+                        Miembros: {snap.clan.members.length}/{snap.clan.maxMembers ?? 15} · Tesoro:{' '}
+                        <span className="font-mono-num text-amber-300">{(snap.clan.treasuryZeni ?? snap.clan.donations).toLocaleString('es-ES')} Z</span> ·{' '}
+                        <span className="font-mono-num text-cyan-300">{snap.clan.treasuryGems ?? 0} Crist.</span> · Victorias Guerra: {snap.clan.warWins ?? 0}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void callApi('/api/clan/leave', {})}
-                      className="rounded border border-red-400/50 px-2 py-1 text-[10px] text-red-300"
+                      className="rounded border border-red-400/50 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-950/50"
                     >
-                      Salir
+                      Salir del Clan
                     </button>
                   </div>
-                  <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-900/70 px-3 py-2 text-xs">
-                    <span className="text-slate-300">Fondo: {snap.clan.donations.toLocaleString('es-ES')} Zeni</span>
-                    <button
-                      type="button"
-                      onClick={() => void callApi('/api/clan/donate', {})}
-                      className="rounded bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-slate-950"
-                    >
-                      Donar 5,000 Zeni
-                    </button>
-                  </div>
-                  <div className="mt-3 max-h-36 space-y-1 overflow-y-auto">
-                    {snap.clan.members.map((m) => (
-                      <div key={m.id} className="flex justify-between rounded bg-slate-900/50 px-2.5 py-1 text-xs">
-                        <span className="text-white">
-                          {m.name} {m.role === 'leader' ? '👑' : ''}
-                        </span>
-                        <span className="font-mono-num text-amber-300">
-                          PL {formatPowerLevel(m.powerLevel)}
-                        </span>
-                      </div>
+
+                  {/* 3 Clan Sub-Tabs */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {([
+                      { id: 'members', label: 'Miembros' },
+                      { id: 'buffs', label: 'Habilidades / Buffs' },
+                      { id: 'war', label: 'Guerra y Mazmorras' },
+                    ] as const).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setClanSubTab(st.id)}
+                        className={`rounded-lg border py-1.5 font-display text-xs font-bold transition-colors ${
+                          clanSubTab === st.id
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
                     ))}
                   </div>
-                </div>
-                <div className="flex flex-col rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-sky-300">
-                    Chat Privado del Clan (/c)
-                  </div>
-                  <div className="mt-2 h-44 flex-1 space-y-1.5 overflow-y-auto rounded-lg bg-slate-900/70 p-2.5 text-xs">
-                    {snap.clan.chatLog.map((c) => (
-                      <div key={c.id}>
-                        <span className="font-bold text-amber-300">{c.sender}: </span>
-                        <span className="text-slate-200">{c.text}</span>
+
+                  {clanSubTab === 'members' && (
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                            Lista de Miembros
+                          </span>
+                          {!isLeader && (
+                            <button
+                              type="button"
+                              disabled={tpCdSec > 0}
+                              onClick={() => void callApi('/api/clan/teleport-leader', {})}
+                              className="rounded bg-sky-600 px-2 py-1 text-[10px] font-bold text-white disabled:opacity-40"
+                            >
+                              {tpCdSec > 0 ? `TP Líder (${tpCdSec}s)` : 'TP al Líder'}
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-2 max-h-52 space-y-1.5 overflow-y-auto">
+                          {snap.clan.members.map((m) => (
+                            <div
+                              key={m.id}
+                              className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-slate-900/65 px-2.5 py-1.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-semibold text-white">{m.name}</span>{' '}
+                                <span className="text-[10px] text-amber-300">[{roleBadge(m.role)}]</span>
+                                <div className="text-[10px] text-slate-400">
+                                  PL {formatPowerLevel(m.powerLevel)} · Aporte: {(m.contribution ?? 0).toLocaleString('es-ES')}
+                                </div>
+                              </div>
+                              {isOfficer && m.id !== player.id && m.role !== 'leader' && (
+                                <div className="flex gap-1">
+                                  {isLeader && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void callApi('/api/clan/promote', {
+                                          targetPlayerId: m.id,
+                                          newRole: m.role === 'captain' ? 'member' : 'captain',
+                                        })
+                                      }
+                                      className="rounded bg-amber-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                                    >
+                                      {m.role === 'captain' ? 'Degradar' : 'Sub-Líder'}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void callApi('/api/clan/kick', { targetPlayerId: m.id })
+                                    }
+                                    className="rounded bg-rose-700 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                                  >
+                                    Expulsar
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                  <form
-                    className="mt-2 flex gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!chatText.trim()) return;
-                      void callApi('/api/clan/chat', { text: chatText });
-                      setChatText('');
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={chatText}
-                      onChange={(e) => setChatText(e.target.value)}
-                      placeholder="/c ¡Hola clan!"
-                      className="flex-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      Enviar
-                    </button>
-                  </form>
+
+                      <div className="flex flex-col rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                            Chat Privado (/c)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void callApi('/api/clan/senzu/request', {})}
+                            className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-500"
+                          >
+                            Pedir Senzu
+                          </button>
+                        </div>
+                        <div className="mt-2 h-44 flex-1 space-y-1.5 overflow-y-auto rounded-lg bg-slate-900/70 p-2.5 text-xs">
+                          {snap.clan.chatLog.map((c) => (
+                            <div key={c.id} className={c.kind === 'senzu_request' ? 'rounded border border-emerald-500/40 bg-emerald-950/40 p-1.5' : ''}>
+                              <span className="font-bold text-amber-300">{c.sender}: </span>
+                              <span className="text-slate-200">{c.text}</span>
+                              {c.kind === 'senzu_request' && c.requestId && (
+                                <div className="mt-1 flex items-center justify-between text-[10px]">
+                                  <span className="text-emerald-300">
+                                    Donadas: {c.donatedCount ?? 0}/{c.targetCount ?? 5}
+                                  </span>
+                                  {(c.donatedCount ?? 0) < (c.targetCount ?? 5) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void callApi('/api/clan/senzu/donate', { requestId: c.requestId })
+                                      }
+                                      className="rounded bg-emerald-500 px-2 py-0.5 font-bold text-slate-950"
+                                    >
+                                      Donar 1 Senzu
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        <form
+                          className="mt-2 flex gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!chatText.trim()) return;
+                            void callApi('/api/clan/chat', { text: chatText });
+                            setChatText('');
+                          }}
+                        >
+                          <input
+                            type="text"
+                            value={chatText}
+                            onChange={(e) => setChatText(e.target.value)}
+                            placeholder="/c ¡Hola clan!"
+                            className="flex-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            Enviar
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                  )}
+
+                  {clanSubTab === 'buffs' && (
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-display text-sm font-bold text-amber-300">
+                            Nivel del Clan {snap.clan.level} / 10
+                          </div>
+                          <div className="text-xs text-slate-300">
+                            XP Clan: {snap.clan.xp ?? 0} / {snap.clan.xpToNext ?? 1000} · Defensa Base: +{snap.clan.defBonusPct}% · Ki Regen: +{snap.clan.kiRegenBonusPct}%
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void callApi('/api/clan/donate', { amount: 5000 })}
+                          className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                        >
+                          Donar 5,000 Zeni (+XP)
+                        </button>
+                      </div>
+                      <div className="h-2.5 overflow-hidden rounded bg-slate-800">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-500 to-yellow-300"
+                          style={{
+                            width: `${Math.min(100, ((snap.clan.xp ?? 0) / Math.max(1, snap.clan.xpToNext ?? 1000)) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {CLAN_LEVEL_TABLE.filter((l) => l.level % 2 === 0).map((lvl) => {
+                          const unlocked = snap.clan!.level >= lvl.level;
+                          return (
+                            <div
+                              key={lvl.level}
+                              className={`rounded-lg border p-2.5 text-xs ${
+                                unlocked
+                                  ? 'border-emerald-400/60 bg-emerald-950/35 text-emerald-100'
+                                  : 'border-white/10 bg-slate-900/60 text-slate-400'
+                              }`}
+                            >
+                              <div className="font-bold">
+                                Nv.{lvl.level} · {lvl.maxMembers} miembros
+                              </div>
+                              <div className="mt-0.5 text-[11px]">
+                                {[
+                                  lvl.plGainPct > 0 ? `+${lvl.plGainPct}% SM/Pot` : '',
+                                  lvl.hpKiPct > 0 ? `+${lvl.hpKiPct}% HP/Ki` : '',
+                                  lvl.dmgDefPct > 0 ? `+${lvl.dmgDefPct}% Daño/DEF` : '',
+                                  lvl.bossDropPct > 0 ? `+${lvl.bossDropPct}% Drop Jefe` : '',
+                                  lvl.allStatsPct > 0 ? `+${lvl.allStatsPct}% Todas Stats` : '',
+                                ].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {clanSubTab === 'war' && (
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {/* Daily Clan Dungeon */}
+                      <div className="rounded-xl border border-red-400/40 bg-red-950/25 p-3.5">
+                        <div className="font-display text-sm font-bold text-red-300">
+                          Mazmorra: Asalto a la Base Red Ribbon
+                        </div>
+                        <p className="mt-1 text-xs text-slate-300">
+                          1 vez al día (30 min). Solo el Líder o Sub-Líder puede iniciar la incursión para el clan.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={!isOfficer}
+                          onClick={() => void callApi('/api/clan/dungeon/red-ribbon', {})}
+                          className="mt-3 w-full rounded-xl bg-red-600 py-2 font-display text-xs font-bold text-white hover:bg-red-500 disabled:bg-slate-800 disabled:text-slate-500"
+                        >
+                          {isOfficer ? 'Iniciar Asalto del Clan' : 'Solo Líder / Sub-Líder'}
+                        </button>
+                      </div>
+
+                      {/* Clan War PvP */}
+                      <div className="rounded-xl border border-purple-400/40 bg-purple-950/25 p-3.5">
+                        <div className="font-display text-sm font-bold text-purple-200">
+                          Guerra de Clanes PvP (15v15 · 2,000 Pts)
+                        </div>
+                        {war?.active ? (
+                          <div className="mt-2 space-y-2 text-xs">
+                            <div className="flex justify-between font-bold">
+                              <span className="text-sky-300">{war.clanA?.name ?? 'Equipo A'}: {war.clanA?.score ?? 0}</span>
+                              <span className="text-rose-300">{war.clanB?.name ?? 'Esperando rival'}: {war.clanB?.score ?? 0}</span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {war.crystals.map((cr) => {
+                                const meta = CLAN_WAR_CRYSTAL_META[cr.id as keyof typeof CLAN_WAR_CRYSTAL_META];
+                                const ownerName = cr.ownerClanId
+                                  ? cr.ownerClanId === war.clanA?.id
+                                    ? war.clanA.name
+                                    : war.clanB?.name ?? cr.ownerClanId
+                                  : 'Neutral';
+                                return (
+                                  <button
+                                    key={cr.id}
+                                    type="button"
+                                    onClick={() =>
+                                      void callApi('/api/clan/war/capture', { crystalId: cr.id })
+                                    }
+                                    className="rounded-lg border border-white/15 bg-slate-900/80 px-1.5 py-2 text-center text-[10px] hover:border-amber-400"
+                                  >
+                                    <div className="font-bold text-white">{meta?.name ?? cr.name}</div>
+                                    <div className="text-amber-300">{ownerName}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="mt-1 text-xs text-slate-300">
+                              Captura los 3 Cristales de Energía (+10 pts/5s) y derrota rivales (+5 pts). Premio: Título Clan Supremo (7d) + 2% impuesto tiendas.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => void callApi('/api/clan/war/join', {})}
+                              className="mt-3 w-full rounded-xl bg-purple-600 py-2 font-display text-xs font-bold text-white hover:bg-purple-500"
+                            >
+                              Unirse / Declarar Guerra
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ) : (
+              );
+            })() : (
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
                   <div className="font-display text-sm font-bold text-white">
@@ -381,7 +718,7 @@ export function SocialHubModal({
                 </div>
                 <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
                   <div className="font-display text-sm font-bold text-white">
-                    Fundar Clan ({SOCIAL_CONSTANTS.CLAN_CREATE_COST_ZENI.toLocaleString('es-ES')} Zeni)
+                    Fundar Clan (Administrador de Clanes)
                   </div>
                   <div className="mt-2 space-y-2">
                     <input
@@ -400,9 +737,39 @@ export function SocialHubModal({
                       placeholder="TAG (2–4 letras)"
                       className="w-full rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs text-white outline-none"
                     />
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setCreatePayWith('zeni')}
+                        className={`rounded-lg border py-1.5 font-bold ${
+                          createPayWith === 'zeni'
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-white/10 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {CLAN_CREATE_COST_ZENI.toLocaleString('es-ES')} Zeni
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCreatePayWith('gems')}
+                        className={`rounded-lg border py-1.5 font-bold ${
+                          createPayWith === 'gems'
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                            : 'border-white/10 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {CLAN_CREATE_COST_GEMS} Cristales
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => void callApi('/api/clan/create', { name: clanName, tag: clanTag })}
+                      onClick={() =>
+                        void callApi('/api/clan/create', {
+                          name: clanName,
+                          tag: clanTag,
+                          payWith: createPayWith,
+                        })
+                      }
                       className="w-full rounded-lg bg-amber-500 py-2 text-xs font-bold text-slate-950"
                     >
                       Crear Clan

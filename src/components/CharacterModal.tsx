@@ -142,7 +142,7 @@ export function CharacterModal({ player, onUpgrade, onClose }: CharacterModalPro
                 </span>
               </div>
               <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                {([1, 2, 3, 4, 5] as SkillSlot[]).map((slot) => {
+                {([1, 2, 3, 4, 5] as Array<1 | 2 | 3 | 4 | 5>).map((slot) => {
                   const sk = skills[slot];
                   const isUnlocked = isPlayerSkillUnlocked(player, sk);
                   const plRatio = Math.min(1, player.powerLevel / Math.max(1, sk.unlockPL));

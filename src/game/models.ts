@@ -37,6 +37,22 @@ export interface FighterRig {
   shadow: THREE.Mesh;
   race: RaceId;
   transformed: boolean;
+  gearMeshes: {
+    scouterGroup: THREE.Group;
+    scouterLensMat: THREE.MeshBasicMaterial;
+    saiyanPlateGroup: THREE.Group;
+    saiyanPlateMat: THREE.MeshStandardMaterial;
+    trainingVestGroup: THREE.Group;
+    trainingTrimMat: THREE.MeshStandardMaterial;
+    pantsGuardsGroup: THREE.Group[];
+    pantsGuardMat: THREE.MeshStandardMaterial;
+    kiGlovesGroup: THREE.Group[];
+    kiGloveMat: THREE.MeshStandardMaterial;
+    gravityBootsGroup: THREE.Group[];
+    gravityBootMat: THREE.MeshStandardMaterial;
+    radarGroup: THREE.Group;
+    radarScreenMat: THREE.MeshBasicMaterial;
+  };
 }
 
 /**
@@ -164,6 +180,34 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
   rEye.position.set(0.09, 0.01, 0.26);
   headGroup.add(lEye, rEye);
 
+  // Scouter Táctico (equipped accessory mesh on left ear + eye visor)
+  const scouterGroup = new THREE.Group();
+  scouterGroup.visible = false;
+  const scouterBodyMat = new THREE.MeshStandardMaterial({
+    color: '#e2e8f0',
+    roughness: 0.25,
+    metalness: 0.55,
+  });
+  const scouterEar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.18), scouterBodyMat);
+  scouterEar.position.set(-0.29, 0.02, 0.03);
+  const scouterBand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.06), scouterBodyMat);
+  scouterBand.position.set(-0.18, 0.02, 0.24);
+  const scouterLensMat = new THREE.MeshBasicMaterial({
+    color: '#22c55e',
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+  });
+  const scouterLens = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.025), scouterLensMat);
+  scouterLens.position.set(-0.09, 0.01, 0.305);
+  const scouterDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.026, 6, 6),
+    new THREE.MeshBasicMaterial({ color: '#ef4444' }),
+  );
+  scouterDot.position.set(-0.33, 0.06, 0.09);
+  scouterGroup.add(scouterEar, scouterBand, scouterLens, scouterDot);
+  headGroup.add(scouterGroup);
+
   // 4. Race Hair / Antennae crown
   const hairGroup = new THREE.Group();
   headGroup.add(hairGroup);
@@ -228,6 +272,25 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
     fist.position.y = -0.56;
     fist.castShadow = true;
     pivot.add(fist);
+
+    // Toggleable Ki Gloves gauntlet overlay
+    const gloveMount = new THREE.Group();
+    gloveMount.visible = false;
+    const gloveMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      roughness: 0.28,
+      metalness: 0.52,
+      emissive: '#facc15',
+      emissiveIntensity: 0.22,
+    });
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.136, 0.22, 10), gloveMat);
+    cuff.position.y = -0.44;
+    const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.22), gloveMat);
+    knuckle.position.y = -0.57;
+    gloveMount.add(cuff, knuckle);
+    pivot.add(gloveMount);
+    pivot.userData.gloveMount = gloveMount;
+    pivot.userData.gloveMat = gloveMat;
     return pivot;
   };
   const leftArm = makeArm(-1);
@@ -247,11 +310,115 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
     boot.position.set(0, -0.72, 0.04);
     boot.castShadow = true;
     pivot.add(boot);
+
+    // Toggleable Heavy Pants armor knee/thigh guard
+    const pantsMount = new THREE.Group();
+    pantsMount.visible = false;
+    const pantsMat = new THREE.MeshStandardMaterial({
+      color: '#3b82f6',
+      roughness: 0.45,
+      metalness: 0.25,
+    });
+    const thighBand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.148, 0.24, 10), pantsMat);
+    thighBand.position.y = -0.24;
+    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.14, 0.12), pantsMat);
+    kneePad.position.set(0, -0.42, 0.11);
+    pantsMount.add(thighBand, kneePad);
+    pivot.add(pantsMount);
+    pivot.userData.pantsMount = pantsMount;
+    pivot.userData.pantsMat = pantsMat;
+
+    // Toggleable Gravity Boots heavy cuffs
+    const bootMount = new THREE.Group();
+    bootMount.visible = false;
+    const gBootMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      roughness: 0.3,
+      metalness: 0.6,
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.18,
+    });
+    const shinGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.165, 0.19, 10), gBootMat);
+    shinGuard.position.set(0, -0.56, 0.02);
+    const heavyToe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.38), gBootMat);
+    heavyToe.position.set(0, -0.8, 0.06);
+    bootMount.add(shinGuard, heavyToe);
+    pivot.add(bootMount);
+    pivot.userData.bootMount = bootMount;
+    pivot.userData.gBootMat = gBootMat;
     return pivot;
   };
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
   body.add(leftLeg, rightLeg);
+
+  // Toggleable Armor Overlays (Saiyan Battle Armor vs Training Gi Vest)
+  const saiyanPlateGroup = new THREE.Group();
+  saiyanPlateGroup.visible = false;
+  const saiyanPlateMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    roughness: 0.28,
+    metalness: 0.45,
+  });
+  const sChest = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.56, 0.45), saiyanPlateMat);
+  sChest.position.y = 0.47;
+  const sTrimMat = new THREE.MeshStandardMaterial({
+    color: '#eab308',
+    roughness: 0.3,
+    metalness: 0.6,
+  });
+  const sPauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.46), sTrimMat);
+  sPauldronL.position.set(-0.46, 0.74, 0);
+  sPauldronL.rotation.z = 0.3;
+  const sPauldronR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.46), sTrimMat);
+  sPauldronR.position.set(0.46, 0.74, 0);
+  sPauldronR.rotation.z = -0.3;
+  const sCore = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.06), sTrimMat);
+  sCore.position.set(0, 0.48, 0.23);
+  saiyanPlateGroup.add(sChest, sPauldronL, sPauldronR, sCore);
+  body.add(saiyanPlateGroup);
+
+  const trainingVestGroup = new THREE.Group();
+  trainingVestGroup.visible = false;
+  const trainingTrimMat = new THREE.MeshStandardMaterial({
+    color: '#1d4ed8',
+    roughness: 0.5,
+    metalness: 0.15,
+  });
+  const tSash = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.18, 0.46), trainingTrimMat);
+  tSash.position.y = 0.03;
+  const tCollar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.44), trainingTrimMat);
+  tCollar.position.y = 0.72;
+  const tKnot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.08), trainingTrimMat);
+  tKnot.position.set(0.18, -0.1, 0.24);
+  tKnot.rotation.z = -0.25;
+  trainingVestGroup.add(tSash, tCollar, tKnot);
+  body.add(trainingVestGroup);
+
+  // Toggleable Dragon Radar clipped on right hip
+  const radarGroup = new THREE.Group();
+  radarGroup.visible = false;
+  radarGroup.position.set(0.41, 0.02, 0.14);
+  const radarCase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.14, 0.065, 16),
+    new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25, metalness: 0.5 }),
+  );
+  radarCase.rotation.x = Math.PI / 2;
+  const radarTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.035, 0.07, 8),
+    new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.3, metalness: 0.7 }),
+  );
+  radarTop.position.set(0, 0.15, 0);
+  const radarScreenMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+  const radarScreen = new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), radarScreenMat);
+  radarScreen.position.z = 0.036;
+  const radarDot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.025, 8),
+    new THREE.MeshBasicMaterial({ color: '#facc15' }),
+  );
+  radarDot.position.set(0.03, 0.025, 0.04);
+  radarGroup.add(radarCase, radarTop, radarScreen, radarDot);
+  body.add(radarGroup);
 
   // 7. Contact Shadow grounded at y=0.04
   const shadow = new THREE.Mesh(
@@ -358,6 +525,22 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
     shadow,
     race,
     transformed: false,
+    gearMeshes: {
+      scouterGroup,
+      scouterLensMat,
+      saiyanPlateGroup,
+      saiyanPlateMat,
+      trainingVestGroup,
+      trainingTrimMat,
+      pantsGuardsGroup: [leftLeg.userData.pantsMount as THREE.Group, rightLeg.userData.pantsMount as THREE.Group],
+      pantsGuardMat: leftLeg.userData.pantsMat as THREE.MeshStandardMaterial,
+      kiGlovesGroup: [leftArm.userData.gloveMount as THREE.Group, rightArm.userData.gloveMount as THREE.Group],
+      kiGloveMat: leftArm.userData.gloveMat as THREE.MeshStandardMaterial,
+      gravityBootsGroup: [leftLeg.userData.bootMount as THREE.Group, rightLeg.userData.bootMount as THREE.Group],
+      gravityBootMat: leftLeg.userData.gBootMat as THREE.MeshStandardMaterial,
+      radarGroup,
+      radarScreenMat,
+    },
   };
 }
 
@@ -377,11 +560,11 @@ export function applyAppearanceToRig(
   rig.hairMat.color.set(hair);
   rig.baseHairColor = hair;
 
-  // Fase 14: 3D equipment visual override for equipped armor/pants/boots/gloves
+  // Fase 14: 3D equipment visual override for equipped armor/pants/boots/gloves/scouter/radar
   let giColor = outfit.gi;
   let accentColor = outfit.accent;
   if (equipped?.armor === 'armadura_saiyan') {
-    giColor = '#f8fafc';
+    giColor = '#1e293b';
     accentColor = '#eab308';
   } else if (equipped?.armor === 'traje_entrenamiento') {
     giColor = '#ea580c';
@@ -408,6 +591,93 @@ export function applyAppearanceToRig(
     rig.giMat.emissiveIntensity = 0;
     rig.accentMat.emissive.set('#000000');
     rig.accentMat.emissiveIntensity = 0;
+  }
+
+  // Toggle visible 3D gear meshes for all 6 equipment slots with rarity tinting
+  const gm = rig.gearMeshes;
+  if (!gm) return;
+
+  // 1. Armor overlay
+  const isSaiyanArmor = equipped?.armor === 'armadura_saiyan';
+  const isTrainingGi = equipped?.armor === 'traje_entrenamiento';
+  gm.saiyanPlateGroup.visible = isSaiyanArmor;
+  gm.trainingVestGroup.visible = isTrainingGi;
+  if (armorMeta && armorMeta.rarity !== 'comun') {
+    const aHex = RARITY_CONFIG[armorMeta.rarity].colorHex;
+    gm.saiyanPlateMat.emissive.set(aHex);
+    gm.saiyanPlateMat.emissiveIntensity = Math.min(0.45, 0.12 + armorMeta.stars * 0.04);
+    gm.trainingTrimMat.emissive.set(aHex);
+    gm.trainingTrimMat.emissiveIntensity = Math.min(0.42, 0.1 + armorMeta.stars * 0.04);
+  } else {
+    gm.saiyanPlateMat.emissive.set('#000000');
+    gm.saiyanPlateMat.emissiveIntensity = 0;
+    gm.trainingTrimMat.emissive.set('#000000');
+    gm.trainingTrimMat.emissiveIntensity = 0;
+  }
+
+  // 2. Scouter Táctico (accessory slot)
+  const hasScouter = Boolean(equipped?.accessory);
+  gm.scouterGroup.visible = hasScouter;
+  if (hasScouter) {
+    const sMeta = equipped?.accessory ? equipmentMeta?.[equipped.accessory] : undefined;
+    gm.scouterLensMat.color.set(
+      sMeta && sMeta.rarity !== 'comun' ? RARITY_CONFIG[sMeta.rarity].colorHex : '#22c55e',
+    );
+  }
+
+  // 3. Heavy Pants (pants slot)
+  const hasPants = Boolean(equipped?.pants);
+  const pMeta = equipped?.pants ? equipmentMeta?.[equipped.pants] : undefined;
+  const pColor = pMeta && pMeta.rarity !== 'comun' ? RARITY_CONFIG[pMeta.rarity].colorHex : '#2563eb';
+  for (const pm of gm.pantsGuardsGroup) {
+    pm.visible = hasPants;
+    pm.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        obj.material.color.set(pColor);
+        obj.material.emissive.set(pMeta && pMeta.rarity !== 'comun' ? pColor : '#000000');
+        obj.material.emissiveIntensity = pMeta && pMeta.rarity !== 'comun' ? 0.25 : 0;
+      }
+    });
+  }
+
+  // 4. Ki Gloves (gloves slot)
+  const hasGloves = Boolean(equipped?.gloves);
+  const gMeta = equipped?.gloves ? equipmentMeta?.[equipped.gloves] : undefined;
+  const gColor = gMeta && gMeta.rarity !== 'comun' ? RARITY_CONFIG[gMeta.rarity].colorHex : '#facc15';
+  for (const gg of gm.kiGlovesGroup) {
+    gg.visible = hasGloves;
+    gg.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        obj.material.color.set(gColor);
+        obj.material.emissive.set(gColor);
+        obj.material.emissiveIntensity = gMeta && gMeta.rarity !== 'comun' ? 0.42 : 0.18;
+      }
+    });
+  }
+
+  // 5. Gravity Boots (boots slot)
+  const hasBoots = Boolean(equipped?.boots);
+  const bMeta = equipped?.boots ? equipmentMeta?.[equipped.boots] : undefined;
+  const bColor = bMeta && bMeta.rarity !== 'comun' ? RARITY_CONFIG[bMeta.rarity].colorHex : '#38bdf8';
+  for (const bg of gm.gravityBootsGroup) {
+    bg.visible = hasBoots;
+    bg.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        obj.material.color.set(bColor);
+        obj.material.emissive.set(bColor);
+        obj.material.emissiveIntensity = bMeta && bMeta.rarity !== 'comun' ? 0.36 : 0.16;
+      }
+    });
+  }
+
+  // 6. Dragon Radar (radar slot)
+  const hasRadar = Boolean(equipped?.radar);
+  gm.radarGroup.visible = hasRadar;
+  if (hasRadar) {
+    const rMeta = equipped?.radar ? equipmentMeta?.[equipped.radar] : undefined;
+    gm.radarScreenMat.color.set(
+      rMeta && rMeta.rarity !== 'comun' ? RARITY_CONFIG[rMeta.rarity].colorHex : '#22c55e',
+    );
   }
 }
 

@@ -470,7 +470,11 @@ export interface PlayerState {
   senzuLevel?: number; // 1..10 (Lv1: 500, Lv5: 15,000, Lv10: 100%)
   activeAmulets?: ActiveAmuletsMap;
   currentSubZoneId?: string;
-  storyQuestIndex?: number; // 0..25 (26 misiones principales)
+  storyQuestIndex?: number; // 0..35 (36 misiones principales)
+  storyQuestProgress?: { questIndex: number; kills: number; bossKills: number };
+  activeBounty?: { id: string; kills: number; targetKills: number } | null;
+  bountyCooldowns?: Record<string, number>;
+  castLockUntil?: number;
   unlockedRegions?: string[]; // ['tierra', 'namek', 'espacio', 'divino']
   defeatedRegionalBosses?: string[];
   excursion?: ExcursionRunState | null;
@@ -496,6 +500,7 @@ export interface PlayerState {
   lastMeleeAt: number;
   kills: number;
   dragonBallsCollected: number;
+  claimedMilestones?: string[];
   appearance: AppearanceConfig;
   disciple: DiscipleState;
   fusion: FusionState;
@@ -751,6 +756,7 @@ export interface CombatActionResponse {
   hitCount?: number;
   aoeRadius?: number;
   castTimeMs?: number;
+  castCategory?: string;
 }
 
 export interface RemotePlayerSnapshot {
@@ -919,12 +925,46 @@ export interface WorldEventState {
   remainingInvaders?: number;
 }
 
+export interface DailyGoalProgress {
+  kills: number;
+  bossKills: number;
+  activities: number;
+  quests: number;
+}
+
+export type PlayerGoalMetric =
+  | 'daily_kills'
+  | 'daily_boss_kills'
+  | 'daily_activities'
+  | 'daily_quests'
+  | 'total_kills'
+  | 'power_level'
+  | 'best_phase'
+  | 'dragon_balls'
+  | 'disciple_unlocked';
+
+export interface PlayerGoalDef {
+  id: string;
+  category: 'daily' | 'progress';
+  title: string;
+  description: string;
+  metric: PlayerGoalMetric;
+  target: number;
+  rewardZeni: number;
+  rewardStones?: number;
+  rewardSenzu?: number;
+  rewardPotential?: number;
+  rewardGems?: number;
+}
+
 export interface DailyActivitiesState {
   dateKey: string; // YYYY-MM-DD
   dungeonEntriesLeft: number; // max 2/day
-  timeChamberSecondsLeft: number; // max 600s/day (10 min 2x PL)
-  timeChamberActive: boolean;
-  openedChests: Record<string, number>; // chestId -> epoch ms ready again
+  timeChamberSecondsLeft: number; // legacy field retained for backwards compatibility
+  timeChamberActive: boolean; // disabled in favor of Metas
+  openedChests: Record<string, number>; // legacy field retained for backwards compatibility
+  dailyProgress?: DailyGoalProgress;
+  claimedDailyGoals?: string[];
 }
 
 export interface DungeonRoomState {

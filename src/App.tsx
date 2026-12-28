@@ -5,6 +5,7 @@ import { DiscipleModal } from './components/DiscipleModal.tsx';
 import { GameHud } from './components/GameHud.tsx';
 import { GranPatriarcaModal } from './components/GranPatriarcaModal.tsx';
 import { InventoryShopModal } from './components/InventoryShopModal.tsx';
+import { MasterBooksModal } from './components/MasterBooksModal.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
@@ -19,10 +20,12 @@ import type {
   AmuletDurationKey,
   AmuletId,
   AppearanceConfig,
+  FusionRequestState,
   ItemId,
   MobState,
   PlayerState,
   RaceId,
+  RemotePlayerSnapshot,
   SaveSlotId,
   SkillSlot,
   StatKey,
@@ -72,13 +75,45 @@ export default function App() {
   }, [defeated, player?.isDead]);
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master'
   >('none');
+  const [socialTab, setSocialTab] = useState<'party' | 'clan' | 'tournament' | 'trade'>('party');
+  const [radarBalls, setRadarBalls] = useState<Array<{ dx: number; dz: number; star: number }>>([]);
+  const [selectedRemote, setSelectedRemote] = useState<{ snap: RemotePlayerSnapshot; x: number; y: number } | null>(null);
+  const [pendingFusionRequests, setPendingFusionRequests] = useState<FusionRequestState[]>([]);
   const [dialogue, setDialogue] = useState<{ npc: string; text: string } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [announcement, setAnnouncement] = useState<AnnouncementMessage | null>(null);
   const [zoneTransition, setZoneTransition] = useState<string | null>(null);
   const [worldEvent, setWorldEvent] = useState<WorldEventState | null>(null);
+  const [castLock, setCastLock] = useState<{
+    name: string;
+    color: string;
+    pct: number;
+    remainingSec: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'playing' || !player?.id) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/social/${player.id}`);
+        const data = (await res.json()) as { ok: boolean; pendingFusionRequests?: FusionRequestState[] };
+        if (alive && data.ok) {
+          setPendingFusionRequests(data.pendingFusionRequests ?? []);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [mode, player?.id]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -101,8 +136,17 @@ export default function App() {
       onOpenMap: () => setActiveModal('map'),
       onOpenWish: () => setActiveModal('wish'),
       onOpenGranPatriarca: () => setActiveModal('gran_patriarca'),
+      onOpenClan: () => {
+        setSocialTab('clan');
+        setActiveModal((cur) => (cur === 'social' ? 'none' : 'social'));
+      },
+      onOpenMaster: () => setActiveModal((cur) => (cur === 'master' ? 'none' : 'master')),
+      onOpenAdventures: () => setActiveModal((cur) => (cur === 'activities' ? 'none' : 'activities')),
+      onSelectRemotePlayer: (snap, x, y) => setSelectedRemote({ snap, x, y }),
+      onRadarBalls: (dots) => setRadarBalls(dots),
       onZoneTransition: (zoneName) => setZoneTransition(zoneName),
       onWorldEvent: (ev) => setWorldEvent(ev),
+      onCastLock: (st) => setCastLock(st),
       onDialogue: (npc, text) => {
         setDialogue({ npc, text });
       },
@@ -209,6 +253,8 @@ export default function App() {
       setActiveModal('map');
     } else if (nearbyPrompt.kind === 'npc') {
       void engineRef.current?.interactNpc();
+    } else if (nearbyPrompt.kind === 'adventure_npc') {
+      setActiveModal('activities');
     } else if (nearbyPrompt.kind === 'portal' && nearbyPrompt.zoneId) {
       void engineRef.current?.travelZone(nearbyPrompt.zoneId);
     }
@@ -243,11 +289,16 @@ export default function App() {
           onOpenStats={() => setActiveModal(activeModal === 'stats' ? 'none' : 'stats')}
           onOpenBag={() => setActiveModal(activeModal === 'bag' ? 'none' : 'bag')}
           onOpenShop={() => setActiveModal(activeModal === 'shop' ? 'none' : 'shop')}
-          onOpenMap={() => setActiveModal(activeModal === 'map' ? 'none' : 'map')}
           onOpenWish={() => setActiveModal(activeModal === 'wish' ? 'none' : 'wish')}
           onOpenDisciple={() => setActiveModal(activeModal === 'disciple' ? 'none' : 'disciple')}
-          onOpenSocial={() => setActiveModal(activeModal === 'social' ? 'none' : 'social')}
-          onOpenAdventures={() => setActiveModal(activeModal === 'activities' ? 'none' : 'activities')}
+          onOpenSocial={() => {
+            setSocialTab('party');
+            setActiveModal(activeModal === 'social' ? 'none' : 'social');
+          }}
+          onOpenClan={() => {
+            setSocialTab('clan');
+            setActiveModal(activeModal === 'social' && socialTab === 'clan' ? 'none' : 'social');
+          }}
           onMelee={() => void engineRef.current?.triggerMelee()}
           onKiBlast={() => void engineRef.current?.triggerKiBlast()}
           onChargeStart={() => engineRef.current?.setCharging(true)}
@@ -257,6 +308,42 @@ export default function App() {
           onUseSenzu={() => void engineRef.current?.useItem('use_senzu')}
           onInteractPrompt={handleInteractPrompt}
           onLeaveExcursion={() => void engineRef.current?.leaveExcursion()}
+          radarBalls={radarBalls}
+          pendingFusionRequests={pendingFusionRequests}
+          onRespondFusion={(requestId, accept) => {
+            void handleServerAction('/api/fusion/respond', {
+              playerId: player.id,
+              requestId,
+              accept,
+            });
+            setPendingFusionRequests((cur) => cur.filter((r) => r.id !== requestId));
+          }}
+          onCopilotAction={(action) =>
+            void handleServerAction('/api/fusion/copilot', { playerId: player.id, action })
+          }
+          onCancelFusion={() =>
+            void handleServerAction('/api/fusion/cancel', { playerId: player.id })
+          }
+          selectedRemote={selectedRemote}
+          onCloseRemoteMenu={() => setSelectedRemote(null)}
+          onRemoteAction={(action, targetId) => {
+            setSelectedRemote(null);
+            if (action === 'party') {
+              void handleServerAction('/api/party/invite', { playerId: player.id, targetPlayerId: targetId });
+            } else if (action === 'fusion_dance') {
+              void handleServerAction('/api/fusion/request', { playerId: player.id, targetPlayerId: targetId, kind: 'dance' });
+            } else if (action === 'fusion_potara') {
+              void handleServerAction('/api/fusion/request', { playerId: player.id, targetPlayerId: targetId, kind: 'pothala' });
+            } else if (action === 'clan') {
+              setSocialTab('clan');
+              setActiveModal('social');
+              setToast({ id: Date.now(), text: 'Usa el panel de Clan para gestionar invitaciones.', tone: 'info' });
+            } else if (action === 'trade') {
+              setSocialTab('trade');
+              setActiveModal('social');
+              void handleServerAction('/api/trade/open', { playerId: player.id, partnerId: targetId });
+            }
+          }}
         />
       )}
 
@@ -304,6 +391,30 @@ export default function App() {
         </div>
       )}
 
+      {/* Skill Cast-Lock Bar */}
+      {castLock && mode === 'playing' && (
+        <div className="pointer-events-none fixed bottom-28 left-1/2 z-30 w-[260px] -translate-x-1/2">
+          <div className="rounded-xl border border-white/20 bg-slate-950/88 px-3 py-2 shadow-2xl backdrop-blur">
+            <div className="mb-1 flex items-center justify-between text-[11px] font-bold">
+              <span className="font-display text-white">{castLock.name}</span>
+              <span className="font-mono-num text-amber-300">
+                {castLock.remainingSec.toFixed(1)}s
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full transition-[width] duration-75"
+                style={{
+                  width: `${castLock.pct}%`,
+                  backgroundColor: castLock.color || '#38bdf8',
+                  boxShadow: `0 0 12px ${castLock.color || '#38bdf8'}`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Fade-to-Black Planet Transition Overlay */}
       {zoneTransition && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black transition-opacity duration-300">
@@ -326,6 +437,18 @@ export default function App() {
               </p>
             </div>
             <div className="flex shrink-0 flex-col gap-1.5">
+              {dialogue.npc.toLowerCase().includes('roshi') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDialogue(null);
+                    setActiveModal('master');
+                  }}
+                  className="rounded-lg bg-yellow-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-yellow-300"
+                >
+                  Libros de Habilidad
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -376,6 +499,8 @@ export default function App() {
           onUpgradeSenzu={async () =>
             (await engineRef.current?.upgradeSenzuLevel()) ?? { ok: false }
           }
+          onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
+          onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -387,6 +512,9 @@ export default function App() {
           onCompleteStoryQuest={async () =>
             (await engineRef.current?.completeStoryQuest()) ?? { ok: false }
           }
+          onAcceptBounty={async (bountyId) =>
+            (await engineRef.current?.acceptBounty(bountyId)) ?? { ok: false }
+          }
           onCompleteBounty={async (bountyId) =>
             (await engineRef.current?.completeBounty(bountyId)) ?? { ok: false }
           }
@@ -397,11 +525,23 @@ export default function App() {
       {activeModal === 'wish' && player && (
         <ShenlongWishModal
           player={player}
-          onSelectWish={(wishId: WishId) => {
-            void engineRef.current?.grantWish(wishId).then((ok) => {
+          onSelectWish={(wishId: WishId, wishIds?: WishId[]) => {
+            void engineRef.current?.grantWish(wishId, wishIds).then((ok) => {
               if (ok) setActiveModal('none');
             });
           }}
+          onToggleAura={async () => {
+            await handleServerAction('/api/shenlong/toggle-aura', { playerId: player.id });
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'master' && player && (
+        <MasterBooksModal
+          player={player}
+          onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
+          onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -427,6 +567,7 @@ export default function App() {
       {activeModal === 'social' && player && (
         <SocialHubModal
           player={player}
+          initialTab={socialTab}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}

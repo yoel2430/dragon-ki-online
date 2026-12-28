@@ -1,13 +1,13 @@
-import { Clock, Gift, KeyRound, Skull, Swords, X } from 'lucide-react';
+import { CheckCircle2, KeyRound, Skull, Swords, Trophy, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   EXCURSION_CONSTANTS,
-  HIDDEN_CHESTS,
+  PLAYER_GOALS,
   RED_RIBBON_CONSTANTS,
   getExcursionOddsForPhase,
   getRedRibbonOddsForPhase,
 } from '../shared/gameConfig.ts';
-import type { DailyActivitiesState, PlayerState } from '../shared/types.ts';
+import type { DailyActivitiesState, PlayerGoalDef, PlayerState } from '../shared/types.ts';
 
 interface ActivitiesModalProps {
   player: PlayerState;
@@ -18,7 +18,7 @@ interface ActivitiesModalProps {
   onClose: () => void;
 }
 
-type TabKey = 'excursion' | 'red_ribbon' | 'chests';
+type TabKey = 'excursion' | 'red_ribbon' | 'goals';
 
 export function ActivitiesModal({
   player,
@@ -86,11 +86,112 @@ export function ActivitiesModal({
     }
   };
 
-  const tcSecs = Math.max(0, Math.round(daily?.timeChamberSecondsLeft ?? 600));
-  const tcMin = Math.floor(tcSecs / 60);
-  const tcRem = tcSecs % 60;
   const keyCount = player.inventory.find((i) => i.id === 'llave_excursion')?.count ?? 0;
   const rrEntriesLeft = daily?.dungeonEntriesLeft ?? RED_RIBBON_CONSTANTS.DAILY_LIMIT;
+  const dailyProgress = daily?.dailyProgress ?? { kills: 0, bossKills: 0, activities: 0, quests: 0 };
+  const claimedDaily = new Set(daily?.claimedDailyGoals ?? []);
+  const claimedProg = new Set(player.claimedMilestones ?? []);
+
+  const getGoalCurrent = (goal: PlayerGoalDef): number => {
+    switch (goal.metric) {
+      case 'daily_kills':
+        return dailyProgress.kills;
+      case 'daily_boss_kills':
+        return dailyProgress.bossKills;
+      case 'daily_activities':
+        return dailyProgress.activities;
+      case 'daily_quests':
+        return dailyProgress.quests;
+      case 'total_kills':
+        return player.kills;
+      case 'power_level':
+        return Math.floor(player.powerLevel);
+      case 'best_phase':
+        return player.bestExcursionPhase ?? 0;
+      case 'dragon_balls':
+        return player.dragonBallsCollected ?? 0;
+      case 'disciple_unlocked':
+        return player.disciple?.unlocked ? 1 : 0;
+    }
+  };
+
+  const dailyGoals = PLAYER_GOALS.filter((g) => g.category === 'daily');
+  const progressGoals = PLAYER_GOALS.filter((g) => g.category === 'progress');
+  const readyGoalsCount = PLAYER_GOALS.filter((g) => {
+    const claimed = g.category === 'daily' ? claimedDaily.has(g.id) : claimedProg.has(g.id);
+    return !claimed && getGoalCurrent(g) >= g.target;
+  }).length;
+
+  const formatRewards = (g: PlayerGoalDef): string => {
+    const parts: string[] = [];
+    if (g.rewardZeni > 0) parts.push(`+${g.rewardZeni.toLocaleString('es-ES')} Zeni`);
+    if (g.rewardStones) parts.push(`+${g.rewardStones} Piedra${g.rewardStones > 1 ? 's' : ''} ★`);
+    if (g.rewardSenzu) parts.push(`+${g.rewardSenzu} Semilla${g.rewardSenzu > 1 ? 's' : ''}`);
+    if (g.rewardPotential) parts.push(`+${g.rewardPotential} Potencial`);
+    if (g.rewardGems) parts.push(`+${g.rewardGems} Cristal${g.rewardGems > 1 ? 'es' : ''}`);
+    return parts.join(' · ');
+  };
+
+  const renderGoalCard = (g: PlayerGoalDef) => {
+    const current = getGoalCurrent(g);
+    const clamped = Math.min(current, g.target);
+    const pct = Math.min(100, Math.round((clamped / Math.max(1, g.target)) * 100));
+    const claimed = g.category === 'daily' ? claimedDaily.has(g.id) : claimedProg.has(g.id);
+    const completed = current >= g.target;
+
+    return (
+      <div
+        key={g.id}
+        className={`rounded-xl border p-3 transition ${
+          claimed
+            ? 'border-white/10 bg-slate-950/45 opacity-75'
+            : completed
+              ? 'border-emerald-400/55 bg-emerald-950/20'
+              : 'border-white/10 bg-slate-950/75'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 font-display text-xs font-bold text-white">
+              {claimed && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+              <span className="truncate">{g.title}</span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-300">{g.description}</p>
+          </div>
+          <span className="shrink-0 font-mono-num text-[11px] font-bold text-slate-200">
+            {clamped.toLocaleString('es-ES')}/{g.target.toLocaleString('es-ES')}
+          </span>
+        </div>
+
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div
+            className={`h-full rounded-full transition-all ${
+              claimed ? 'bg-emerald-500/60' : completed ? 'bg-emerald-400' : 'bg-amber-400'
+            }`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="text-[10px] font-medium text-amber-200">{formatRewards(g)}</span>
+          <button
+            type="button"
+            disabled={busy || claimed || !completed}
+            onClick={() => void callAction('/api/adventure/goal/claim', { goalId: g.id })}
+            className={`shrink-0 rounded-lg px-2.5 py-1 font-display text-[11px] font-bold transition ${
+              claimed
+                ? 'bg-slate-800/80 text-emerald-300'
+                : completed
+                  ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {claimed ? 'Reclamada' : completed ? 'Reclamar' : 'En progreso'}
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
@@ -99,13 +200,11 @@ export function ActivitiesModal({
         <div className="flex items-start justify-between border-b border-white/10 pb-3.5">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Aventuras Diarias e Incursiones 3D
+              Aventuras, Incursiones y Metas
             </h2>
             <p className="mt-0.5 text-xs text-slate-300">
-              Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT} hoy) · Habitación del Tiempo:{' '}
-              <span className="font-mono-num font-bold text-sky-300">
-                {tcMin}:{tcRem.toString().padStart(2, '0')}
-              </span>
+              Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT} hoy) · Metas listas:{' '}
+              <span className="font-mono-num font-bold text-emerald-300">{readyGoalsCount}</span>
             </p>
           </div>
           <button
@@ -146,15 +245,15 @@ export function ActivitiesModal({
           </button>
           <button
             type="button"
-            onClick={() => setTab('chests')}
+            onClick={() => setTab('goals')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold ${
-              tab === 'chests'
-                ? 'bg-sky-500 text-slate-950'
+              tab === 'goals'
+                ? 'bg-emerald-500 text-slate-950'
                 : 'bg-slate-900/80 text-slate-300 hover:text-white'
             }`}
           >
-            <Gift className="h-3.5 w-3.5" />
-            <span>Cofres & Tiempo</span>
+            <Trophy className="h-3.5 w-3.5" />
+            <span>Metas{readyGoalsCount > 0 ? ` (${readyGoalsCount})` : ''}</span>
           </button>
         </div>
 
@@ -329,73 +428,34 @@ export function ActivitiesModal({
             </div>
           )}
 
-          {tab === 'chests' && (
-            <div className="space-y-3">
-              {/* Habitación del Tiempo */}
-              <div className="rounded-xl border border-sky-400/50 bg-slate-950/85 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-sky-300">
-                      <Clock className="h-4 w-4" />
-                      <span>Habitación del Tiempo (2x PowerLevel)</span>
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-300">
-                      Entrena durante 10 minutos diarios con el doble de ganancia de PowerLevel al combatir.
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-mono-num text-sm font-bold text-white">
-                      {tcMin}:{tcRem.toString().padStart(2, '0')}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy || (!daily?.timeChamberActive && tcSecs <= 0)}
-                      onClick={() => void callAction('/api/adventure/timechamber/toggle', {})}
-                      className={`mt-1 rounded-lg px-3 py-1.5 font-display text-xs font-bold ${
-                        daily?.timeChamberActive
-                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                          : 'bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500'
-                      }`}
-                    >
-                      {daily?.timeChamberActive ? 'Salir (Activo 2x)' : 'Entrar (2x PL)'}
-                    </button>
-                  </div>
+          {tab === 'goals' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-emerald-400/35 bg-slate-950/75 px-3.5 py-2.5 text-xs text-slate-300">
+                Completa metas reales mientras combates, superas misiones y exploras incursiones. Las metas diarias se reinician cada día y ofrecen recompensas equilibradas para cuidar el progreso del juego.
+              </div>
+
+              <div>
+                <h3 className="mb-2 flex items-center justify-between font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <span>Metas Diarias</span>
+                  <span className="font-mono-num text-[11px] font-normal text-slate-400">
+                    {dailyGoals.filter((g) => claimedDaily.has(g.id)).length}/{dailyGoals.length} completadas hoy
+                  </span>
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {dailyGoals.map(renderGoalCard)}
                 </div>
               </div>
 
-              {/* Cofres Ocultos */}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {HIDDEN_CHESTS.map((ch) => {
-                  const readyAt = daily?.openedChests?.[ch.id] ?? 0;
-                  const onCooldown = Date.now() < readyAt;
-                  const minsLeft = onCooldown ? Math.ceil((readyAt - Date.now()) / 60_000) : 0;
-                  return (
-                    <div
-                      key={ch.id}
-                      className="rounded-xl border border-white/10 bg-slate-950/75 p-3"
-                    >
-                      <div className="font-display text-xs font-bold text-amber-300">
-                        {ch.name}
-                      </div>
-                      <div className="text-[11px] text-slate-300">
-                        {ch.zoneLabel} · {ch.heightHint}
-                      </div>
-                      <div className="mt-1 text-[10px] text-emerald-300">
-                        +{ch.zeniReward} Zeni · +{ch.stonesReward} Piedras ★ · +{ch.senzuReward} Semillas
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy || onCooldown}
-                        onClick={() =>
-                          void callAction('/api/adventure/chest/open', { chestId: ch.id })
-                        }
-                        className="mt-2 w-full rounded-lg bg-amber-500 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500"
-                      >
-                        {onCooldown ? `Reaparece en ${minsLeft}m` : 'Abrir Cofre'}
-                      </button>
-                    </div>
-                  );
-                })}
+              <div>
+                <h3 className="mb-2 flex items-center justify-between font-display text-xs font-bold uppercase tracking-wider text-sky-300">
+                  <span>Metas de Progreso</span>
+                  <span className="font-mono-num text-[11px] font-normal text-slate-400">
+                    {progressGoals.filter((g) => claimedProg.has(g.id)).length}/{progressGoals.length} reclamadas
+                  </span>
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {progressGoals.map(renderGoalCard)}
+                </div>
               </div>
             </div>
           )}

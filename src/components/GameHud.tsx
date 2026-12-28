@@ -1,6 +1,5 @@
 import {
   Backpack,
-  Compass,
   Feather,
   Flame,
   Heart,
@@ -14,6 +13,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -27,11 +27,22 @@ import {
   ZONES,
   formatAmuletRemaining,
   getPowerLimitForTier,
-  getSkillsForRace,
-  isPlayerSkillUnlocked,
 } from '../shared/gameConfig.ts';
+import {
+  calcSkillKiCost,
+  getNroSkillsForRace,
+  getPlayerSkillLevel,
+} from '../shared/nroSkills.ts';
 import { SUB_ZONE_MAP, WORLD_REGIONS } from '../shared/worldExpansion.ts';
-import type { AmuletId, MobState, PlayerState, SkillSlot, WorldEventState } from '../shared/types.ts';
+import type {
+  AmuletId,
+  FusionRequestState,
+  MobState,
+  PlayerState,
+  RemotePlayerSnapshot,
+  SkillSlot,
+  WorldEventState,
+} from '../shared/types.ts';
 import type { FloatingText, NearbyPrompt } from '../game/DragonBallEngine.ts';
 
 interface GameHudProps {
@@ -45,11 +56,10 @@ interface GameHudProps {
   onOpenStats: () => void;
   onOpenBag: () => void;
   onOpenShop: () => void;
-  onOpenMap: () => void;
   onOpenWish: () => void;
   onOpenDisciple: () => void;
   onOpenSocial: () => void;
-  onOpenAdventures: () => void;
+  onOpenClan?: () => void;
   onMelee: () => void;
   onKiBlast: () => void;
   onChargeStart: () => void;
@@ -60,6 +70,17 @@ interface GameHudProps {
   onInteractPrompt: () => void;
   onLeaveExcursion?: () => void;
   worldEvent?: WorldEventState | null;
+  radarBalls?: Array<{ dx: number; dz: number; star: number }>;
+  pendingFusionRequests?: FusionRequestState[];
+  onRespondFusion?: (requestId: string, accept: boolean) => void;
+  onCopilotAction?: (action: 'heal' | 'ki' | 'blast') => void;
+  onCancelFusion?: () => void;
+  selectedRemote?: { snap: RemotePlayerSnapshot; x: number; y: number } | null;
+  onCloseRemoteMenu?: () => void;
+  onRemoteAction?: (
+    action: 'party' | 'fusion_dance' | 'fusion_potara' | 'clan' | 'trade',
+    targetId: string,
+  ) => void;
 }
 
 export function GameHud({
@@ -73,11 +94,10 @@ export function GameHud({
   onOpenStats,
   onOpenBag,
   onOpenShop,
-  onOpenMap,
   onOpenWish,
   onOpenDisciple,
   onOpenSocial,
-  onOpenAdventures,
+  onOpenClan,
   onMelee,
   onKiBlast,
   onChargeStart,
@@ -88,10 +108,18 @@ export function GameHud({
   onInteractPrompt,
   onLeaveExcursion,
   worldEvent,
+  radarBalls = [],
+  pendingFusionRequests = [],
+  onRespondFusion,
+  onCopilotAction,
+  onCancelFusion,
+  selectedRemote,
+  onCloseRemoteMenu,
+  onRemoteAction,
 }: GameHudProps) {
   const raceCfg = RACE_CONFIGS[player.race];
   const zone = ZONES[player.zoneId];
-  const skills = getSkillsForRace(player.race);
+  const nroSkills = getNroSkillsForRace(player.race);
   const quest = QUEST_CHAIN[player.questIndex];
   const senzuCount = player.inventory.find((i) => i.id === 'senzu')?.count ?? 0;
   const senzuLevel = Math.min(10, Math.max(1, Math.round(player.senzuLevel ?? 1)));
@@ -100,7 +128,14 @@ export function GameHud({
   const hasAnyAmulet = AMULET_IDS.some(
     (id) => (player.activeAmulets?.[id] ?? 0) > nowEpoch,
   );
-  const hasLiveTimer = hasAnyAmulet || Boolean(player.excursion?.active);
+  const hasAnyNroBuff = Boolean(
+    (player.activeBuffs?.kaiokenUntil ?? 0) > nowEpoch ||
+      (player.activeBuffs?.shieldUntil ?? 0) > nowEpoch ||
+      (player.activeBuffs?.regenUntil ?? 0) > nowEpoch ||
+      (player.activeBuffs?.furyUntil ?? 0) > nowEpoch ||
+      player.fusion?.active,
+  );
+  const hasLiveTimer = hasAnyAmulet || hasAnyNroBuff || Boolean(player.excursion?.active);
   useEffect(() => {
     if (!hasLiveTimer) return;
     const t = window.setInterval(() => setNowEpoch(Date.now()), 1000);
@@ -310,17 +345,53 @@ export function GameHud({
           </span>
         </div>
 
-        {(player.transformed || player.isFlying || player.hasShenlongPower || player.fusion?.active || player.isTrading) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-wider">
+        {(player.transformed ||
+          player.isFlying ||
+          player.hasShenlongPower ||
+          player.shenlongAuraEquipped ||
+          player.fusion?.active ||
+          player.isTrading ||
+          (player.supremeClanTitleUntil ?? 0) > now ||
+          (player.activeBuffs?.kaiokenUntil ?? 0) > now ||
+          (player.activeBuffs?.shieldUntil ?? 0) > now ||
+          (player.activeBuffs?.furyUntil ?? 0) > now ||
+          (player.activeBuffs?.regenUntil ?? 0) > now) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider">
             {player.fusion?.active && (
-              <span className="text-yellow-300">
-                Pothala {Math.max(0, Math.ceil((player.fusion.endsAt - now) / 1000))}s
+              <span className="rounded bg-yellow-500/20 px-1.5 py-0.5 text-yellow-300">
+                {player.fusion.kind === 'dance' ? 'Metamoru' : 'Potara'}{' '}
+                {Math.max(0, Math.ceil((player.fusion.endsAt - now) / 1000))}s
+              </span>
+            )}
+            {(player.activeBuffs?.kaiokenUntil ?? 0) > now && (
+              <span className="rounded bg-red-500/25 px-1.5 py-0.5 text-red-300">
+                Kaioken {Math.ceil(((player.activeBuffs?.kaiokenUntil ?? 0) - now) / 1000)}s
+              </span>
+            )}
+            {(player.activeBuffs?.shieldUntil ?? 0) > now && (
+              <span className="rounded bg-cyan-500/25 px-1.5 py-0.5 text-cyan-200">
+                Escudo {Math.ceil(((player.activeBuffs?.shieldUntil ?? 0) - now) / 1000)}s
+              </span>
+            )}
+            {(player.activeBuffs?.furyUntil ?? 0) > now && (
+              <span className="rounded bg-pink-500/25 px-1.5 py-0.5 text-pink-200">
+                Furia {Math.ceil(((player.activeBuffs?.furyUntil ?? 0) - now) / 1000)}s
+              </span>
+            )}
+            {(player.activeBuffs?.regenUntil ?? 0) > now && (
+              <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-emerald-200">
+                Regen {Math.ceil(((player.activeBuffs?.regenUntil ?? 0) - now) / 1000)}s
+              </span>
+            )}
+            {(player.supremeClanTitleUntil ?? 0) > now && (
+              <span className="rounded bg-amber-400/25 px-1.5 py-0.5 text-amber-200">
+                Clan Supremo
               </span>
             )}
             {player.transformed && (
               <span className="text-amber-300">{player.transformation.name}</span>
             )}
-            {player.hasShenlongPower && (
+            {(player.hasShenlongPower || player.shenlongAuraEquipped) && (
               <span className="text-emerald-300">Aura Divina</span>
             )}
             {player.isFlying && <span className="text-sky-300">Volando</span>}
@@ -450,14 +521,6 @@ export function GameHud({
           </button>
           <button
             type="button"
-            onClick={onOpenMap}
-            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
-          >
-            <Compass className="h-3.5 w-3.5 text-sky-400" />
-            <span>Planetas</span>
-          </button>
-          <button
-            type="button"
             onClick={onOpenDisciple}
             className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-sky-400"
             title="Discípulo (Đệ Tử) y Fusión Pothala"
@@ -469,22 +532,22 @@ export function GameHud({
             type="button"
             onClick={onOpenSocial}
             className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-amber-400"
-            title="Party, Clan, Torneo PvP y Comercio"
+            title="Party, Clan (G), Torneo PvP y Comercio"
           >
             <Users className="h-3.5 w-3.5 text-amber-400" />
             <span>Social</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenAdventures}
-            className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-white hover:border-red-400"
-            title="Cuartel Patrulla Roja, Excursión, Cofres y Habitación del Tiempo"
-          >
-            <Swords className="h-3.5 w-3.5 text-red-400" />
-            <span>
-              {player.dailyActivities?.timeChamberActive ? 'Aventuras (2x)' : 'Aventuras'}
-            </span>
-          </button>
+          {onOpenClan && (
+            <button
+              type="button"
+              onClick={onOpenClan}
+              className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:border-amber-400"
+              title="Panel de Clan (Tecla G)"
+            >
+              <Shield className="h-3.5 w-3.5 text-amber-300" />
+              <span>Clan (G)</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleMute}
@@ -494,7 +557,159 @@ export function GameHud({
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
         </div>
+
+        {/* Circular Dragon Radar */}
+        <div
+          className="relative mt-1 flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/70 bg-emerald-950/75 shadow-lg backdrop-blur-sm"
+          title="Radar del Dragón"
+        >
+          <div className="pointer-events-none absolute inset-0 rounded-full border border-emerald-400/20" />
+          <div className="pointer-events-none absolute h-px w-full bg-emerald-400/25" />
+          <div className="pointer-events-none absolute h-full w-px bg-emerald-400/25" />
+          <div className="h-1.5 w-1.5 rounded-full bg-white shadow" />
+          {radarBalls.map((b, i) => {
+            const scale = 0.55;
+            const px = Math.max(-34, Math.min(34, b.dx * scale));
+            const py = Math.max(-34, Math.min(34, b.dz * scale));
+            return (
+              <span
+                key={`${b.star}_${i}`}
+                className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-yellow-300 shadow-[0_0_6px_#facc15]"
+                style={{ left: `calc(50% + ${px}px)`, top: `calc(50% + ${py}px)` }}
+              />
+            );
+          })}
+        </div>
       </div>
+
+      {/* Pending Fusion Request Floating Banner */}
+      {pendingFusionRequests.length > 0 && onRespondFusion && (
+        <div className="pointer-events-auto absolute top-28 left-1/2 z-30 flex -translate-x-1/2 flex-col gap-1.5">
+          {pendingFusionRequests.map((req) => (
+            <div
+              key={req.id}
+              className="flex items-center gap-3 rounded-xl border-2 border-yellow-300 bg-slate-950/95 px-4 py-2 text-xs shadow-2xl"
+            >
+              <span className="font-display font-bold text-yellow-200">
+                {req.fromName} solicita Fusión{' '}
+                {req.kind === 'pothala' ? 'Potara' : 'Danza Metamoru'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onRespondFusion(req.id, true)}
+                className="rounded-lg bg-emerald-500 px-2.5 py-1 font-bold text-slate-950 hover:bg-emerald-400"
+              >
+                Aceptar
+              </button>
+              <button
+                type="button"
+                onClick={() => onRespondFusion(req.id, false)}
+                className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500"
+              >
+                Rechazar
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Copilot / Artillero Action Bar when fused as guest */}
+      {player.fusion?.active && player.fusion.isCopilot && onCopilotAction && (
+        <div className="pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-yellow-300/70 bg-slate-950/92 px-3 py-1.5 shadow-xl">
+          <span className="text-[11px] font-bold text-yellow-300">Copiloto:</span>
+          <button
+            type="button"
+            onClick={() => onCopilotAction('heal')}
+            className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
+          >
+            Curar
+          </button>
+          <button
+            type="button"
+            onClick={() => onCopilotAction('ki')}
+            className="rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
+          >
+            Recargar Ki
+          </button>
+          <button
+            type="button"
+            onClick={() => onCopilotAction('blast')}
+            className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950"
+          >
+            Disparo de Apoyo
+          </button>
+          {onCancelFusion && (
+            <button
+              type="button"
+              onClick={onCancelFusion}
+              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white"
+            >
+              Separar
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Radial Player Interaction Menu (click on remote player) */}
+      {selectedRemote && onRemoteAction && onCloseRemoteMenu && (
+        <div
+          className="pointer-events-auto fixed z-40 w-[200px] rounded-2xl border border-amber-400/70 bg-slate-950/95 p-2.5 shadow-2xl"
+          style={{
+            left: Math.min(window.innerWidth - 220, Math.max(16, selectedRemote.x + 12)),
+            top: Math.min(window.innerHeight - 220, Math.max(16, selectedRemote.y - 20)),
+          }}
+        >
+          <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+            <span className="truncate font-display text-xs font-bold text-amber-300">
+              {selectedRemote.snap.name}
+            </span>
+            <button
+              type="button"
+              onClick={onCloseRemoteMenu}
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-col gap-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onRemoteAction('party', selectedRemote.snap.id)}
+              className="rounded-lg bg-sky-600/80 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-sky-500"
+            >
+              Invitar a Party
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemoteAction('fusion_dance', selectedRemote.snap.id)}
+              className="rounded-lg bg-cyan-600/80 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-cyan-500"
+            >
+              Solicitar Fusión Danza
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemoteAction('fusion_potara', selectedRemote.snap.id)}
+              className="rounded-lg bg-amber-500/90 px-2.5 py-1.5 text-left font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              Solicitar Fusión Potara
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemoteAction('clan', selectedRemote.snap.id)}
+              className="rounded-lg bg-purple-600/80 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-purple-500"
+            >
+              Invitar a Clan
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemoteAction('trade', selectedRemote.snap.id)}
+              className="rounded-lg bg-emerald-600/80 px-2.5 py-1.5 text-left font-semibold text-white hover:bg-emerald-500"
+            >
+              Intercambiar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* BOTTOM-LEFT: Compact Active Quest Tracker */}
       {quest && (
@@ -580,19 +795,16 @@ export function GameHud({
 
         <div className="mx-1 h-8 w-px bg-white/15" />
 
-        {/* Skill Slots 1-5 */}
-        {([1, 2, 3, 4, 5] as SkillSlot[]).map((slot) => {
-          const sk = skills[slot];
+        {/* NRO Skill Slots 1-9 */}
+        {([1, 2, 3, 4, 5, 6, 7, 8, 9] as SkillSlot[]).map((slot) => {
+          const sk = nroSkills.find((s) => s.slot === slot);
+          if (!sk) return null;
+          const lv = getPlayerSkillLevel(player.skillLevels, sk);
+          const locked = lv < 1;
           const readyAt = player.cooldowns[slot] ?? 0;
           const remSec = Math.max(0, (readyAt - now) / 1000);
-          const unlocked = isPlayerSkillUnlocked(player, sk);
-          const locked = !unlocked;
-          const plRatio = Math.min(1, player.powerLevel / Math.max(1, sk.unlockPL));
-          const xpRatio = sk.unlockTotalXp
-            ? Math.min(1, (player.totalXp ?? 0) / Math.max(1, sk.unlockTotalXp))
-            : 0;
-          const bestPct = Math.round(Math.max(plRatio, xpRatio) * 100);
-          const isTransformActive = sk.type === 'transform' && player.transformed;
+          const kiCost = calcSkillKiCost(sk, Math.max(1, lv), player.stats.maxKi);
+          const isTransformActive = sk.category === 'transform' && player.transformed;
           return (
             <button
               key={slot}
@@ -601,39 +813,38 @@ export function GameHud({
               disabled={locked}
               title={
                 locked
-                  ? `${sk.name} (BLOQUEADA) — Meta: ${formatPowerLevel(sk.unlockPL)} PL${sk.unlockTotalXp ? ` ó ${sk.unlockTotalXp.toLocaleString('es-ES')} XP` : ''}`
-                  : `${sk.name}: ${sk.shortDesc} (${sk.kiCost} KI)`
+                  ? `${sk.name} (BLOQUEADA) — Consigue su Libro en el Maestro${sk.isSecret ? ' o 99 Fragmentos de Pergamino' : ''}`
+                  : `${sk.name} Nv.${lv}: ${sk.shortDesc} (${kiCost} KI)`
               }
-              className={`relative flex h-12 w-[62px] flex-col items-center justify-center overflow-hidden rounded-lg border px-1 text-center transition-colors ${
+              className={`relative flex h-12 w-[54px] flex-col items-center justify-center overflow-hidden rounded-lg border px-1 text-center transition-colors ${
                 locked
                   ? 'border-white/10 bg-slate-950/80 text-slate-500'
                   : isTransformActive
                     ? 'border-amber-300 bg-amber-500/30 text-white'
-                    : 'border-white/20 bg-slate-900/90 text-white hover:border-amber-400'
+                    : sk.isSecret
+                      ? 'border-yellow-400/75 bg-amber-950/55 text-yellow-100 hover:border-yellow-300'
+                      : 'border-white/20 bg-slate-900/90 text-white hover:border-amber-400'
               }`}
             >
-              <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-slate-400">
+              <span className="absolute top-0.5 left-1 font-mono-num text-[8px] text-slate-400">
                 {slot}
               </span>
               {locked ? (
                 <>
                   <Lock className="h-3 w-3 text-slate-500" />
-                  <span className="w-full truncate text-[8px] font-semibold text-slate-400">
-                    {formatPowerLevel(sk.unlockPL)}
+                  <span className="w-full truncate text-[8px] font-semibold text-slate-500">
+                    Libro
                   </span>
-                  <div className="absolute right-0 bottom-0 left-0 h-1 bg-slate-900">
-                    <div
-                      className="h-full transition-all"
-                      style={{ width: `${bestPct}%`, backgroundColor: sk.color }}
-                    />
-                  </div>
                 </>
               ) : (
                 <>
-                  {slot === 5 && <Sparkles className="h-3.5 w-3.5" style={{ color: sk.color }} />}
-                  <span className="w-full truncate text-[9px] font-semibold">{sk.name}</span>
+                  <span className="absolute top-0.5 right-0.5 font-mono-num text-[8px] font-bold text-amber-300">
+                    {lv}
+                  </span>
+                  {sk.isSecret && <Sparkles className="h-3 w-3" style={{ color: sk.color }} />}
+                  <span className="mt-1 w-full truncate text-[8px] font-semibold">{sk.name}</span>
                   <span className="font-mono-num text-[8px] text-sky-300">
-                    {sk.kiCost} KI
+                    {kiCost} KI
                   </span>
                 </>
               )}

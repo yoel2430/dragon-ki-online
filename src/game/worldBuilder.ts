@@ -16,30 +16,81 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Gradient Sky Dome
-  const skyGeo = new THREE.SphereGeometry(280, 24, 16);
+  // 1. Stylized Dragon Ball Anime Sky Dome (3-stop gradient + sun halo / twin suns / starfield)
+  const isNamek = zone.id === 'planeta_namek';
+  const isCosmic =
+    zone.id === 'planeta_yardrat' ||
+    zone.id === 'planeta_bills' ||
+    zone.id === 'excursion_dimensional' ||
+    zone.id === 'reino_supremo';
+  const skyGeo = new THREE.SphereGeometry(280, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
       topColor: { value: new THREE.Color(zone.skyTop) },
       horizonColor: { value: new THREE.Color(zone.skyHorizon) },
+      sunDir: { value: new THREE.Vector3(0.45, 0.42, -0.78).normalize() },
+      sunColor: { value: new THREE.Color(isNamek ? '#d9f99d' : isCosmic ? '#e9d5ff' : '#fef3c7') },
+      isTwinSun: { value: isNamek ? 1.0 : 0.0 },
+      isCosmic: { value: isCosmic ? 1.0 : 0.0 },
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
+        vDir = normalize(position);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform vec3 topColor;
       uniform vec3 horizonColor;
-      varying vec3 vWorldPos;
+      uniform vec3 sunDir;
+      uniform vec3 sunColor;
+      uniform float isTwinSun;
+      uniform float isCosmic;
+      varying vec3 vDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+
       void main() {
-        float h = clamp(normalize(vWorldPos).y * 1.35 + 0.08, 0.0, 1.0);
-        vec3 col = mix(horizonColor, topColor, pow(h, 0.72));
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y * 1.45 + 0.06, 0.0, 1.0);
+        vec3 midColor = mix(horizonColor, topColor, 0.42);
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.45, h));
+        col = mix(col, topColor, smoothstep(0.35, 1.0, h));
+
+        // Soft glowing horizon mist band
+        float band = exp(-abs(d.y - 0.02) * 14.0);
+        col = mix(col, horizonColor * 1.15, band * 0.45);
+
+        // Main stylized sun + volumetric halo
+        float sunDot = max(dot(d, sunDir), 0.0);
+        col += sunColor * pow(sunDot, 10.0) * 0.28;
+        col += sunColor * smoothstep(0.991, 0.9965, sunDot) * 0.95;
+
+        // Twin suns on Namek
+        if (isTwinSun > 0.5) {
+          vec3 sun2 = normalize(vec3(-0.35, 0.52, -0.78));
+          float s2 = max(dot(d, sun2), 0.0);
+          col += vec3(0.75, 1.0, 0.85) * pow(s2, 14.0) * 0.24;
+          col += vec3(0.92, 1.0, 0.95) * smoothstep(0.9935, 0.9978, s2) * 0.85;
+        }
+
+        // Cosmic starfield & subtle nebula shimmer on Space / Divine zones
+        if (isCosmic > 0.5 && d.y > 0.02) {
+          vec2 grid = floor(d.xz / (d.y + 0.25) * 42.0);
+          float st = hash(grid);
+          if (st > 0.992) {
+            col += vec3(0.95, 0.95, 1.0) * (st - 0.992) * 115.0 * smoothstep(0.02, 0.35, d.y);
+          }
+          float neb = sin(d.x * 5.0 + d.z * 3.0) * cos(d.y * 4.0);
+          col += vec3(0.28, 0.14, 0.42) * max(0.0, neb) * 0.22 * smoothstep(0.05, 0.5, d.y);
+        }
+
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -47,6 +98,64 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   group.add(skyDome);
   disposables.push(skyGeo, skyMat);
+
+  // 1b. Panoramic stylized anime clouds overhead
+  const cloudGroup = new THREE.Group();
+  const cloudGeo = new THREE.SphereGeometry(1, 10, 8);
+  const cloudMat = new THREE.MeshBasicMaterial({
+    color: isCosmic ? '#c4b5fd' : isNamek ? '#d1fae5' : '#fffbeb',
+    transparent: true,
+    opacity: isCosmic ? 0.24 : 0.72,
+    depthWrite: false,
+  });
+  const cloudCount = 16;
+  for (let i = 0; i < cloudCount; i++) {
+    const ang = (i / cloudCount) * Math.PI * 2 + (i % 2) * 0.15;
+    const dist = 120 + (i % 3) * 28;
+    const y = 34 + (i % 4) * 9;
+    const cluster = new THREE.Group();
+    cluster.position.set(Math.cos(ang) * dist, y, Math.sin(ang) * dist);
+    cluster.rotation.y = -ang + Math.PI / 2;
+    for (let p = 0; p < 3; p++) {
+      const puff = new THREE.Mesh(cloudGeo, cloudMat);
+      puff.position.set((p - 1) * 7.5, p === 1 ? 1.8 : 0, (p % 2) * 1.4);
+      const r = p === 1 ? 8.2 : 5.6;
+      puff.scale.set(r * 1.55, r * 0.58, r * 0.95);
+      cluster.add(puff);
+    }
+    cloudGroup.add(cluster);
+  }
+  group.add(cloudGroup);
+  disposables.push(cloudGeo, cloudMat);
+
+  // 1c. Distant atmospheric silhouette mountain ring (hand-painted horizon depth)
+  const ridgeGeo = new THREE.ConeGeometry(1, 1, 5);
+  const ridgeColor = new THREE.Color(zone.skyHorizon).lerp(
+    new THREE.Color(isNamek ? '#0f766e' : isCosmic ? '#3b0764' : '#475569'),
+    0.48,
+  );
+  const ridgeMat = new THREE.MeshBasicMaterial({
+    color: ridgeColor,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const ridgeCount = 26;
+  const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, ridgeCount);
+  const rDummy = new THREE.Object3D();
+  for (let i = 0; i < ridgeCount; i++) {
+    const a = (i / ridgeCount) * Math.PI * 2;
+    const dist = zone.radius + 72 + (i % 3) * 16;
+    const h = 30 + ((i * 11) % 34);
+    const w = 28 + ((i * 7) % 18);
+    rDummy.position.set(Math.cos(a) * dist, h * 0.32 - 4, Math.sin(a) * dist);
+    rDummy.rotation.set(0, a + i * 0.6, 0);
+    rDummy.scale.set(w, h, w * 0.72);
+    rDummy.updateMatrix();
+    ridges.setMatrixAt(i, rDummy.matrix);
+  }
+  ridges.computeBoundingSphere();
+  group.add(ridges);
+  disposables.push(ridgeGeo, ridgeMat);
 
   // 2. Sculpted Terrain Mesh extending past playable zone
   const size = 260;

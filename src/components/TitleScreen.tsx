@@ -43,9 +43,13 @@ export function TitleScreen({
 
   const handleDeleteSlot = () => {
     if (!deleteTarget || deleteConfirmText.trim().toUpperCase() !== 'BORRAR') return;
-    DragonBallEngine.deleteSaveSlot(deleteTarget);
+    const removedSlot = deleteTarget;
+    DragonBallEngine.deleteSaveSlot(removedSlot);
     const updated = DragonBallEngine.listSaveSlots();
     setSlots(updated);
+    if (activeSlot === removedSlot) {
+      setName('Kaito');
+    }
     setDeleteTarget(null);
     setDeleteConfirmText('');
   };
@@ -134,7 +138,8 @@ export function TitleScreen({
                     {!slot.empty && (
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setDeleteTarget(slot.slotId);
                           setDeleteConfirmText('');
                         }}
@@ -282,15 +287,28 @@ export function TitleScreen({
             </p>
             <input
               type="text"
+              autoFocus
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && deleteConfirmText.trim().toUpperCase() === 'BORRAR') {
+                  e.preventDefault();
+                  handleDeleteSlot();
+                } else if (e.key === 'Escape') {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText('');
+                }
+              }}
               placeholder="BORRAR"
               className="mt-3 w-full rounded-lg border border-red-400/40 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-red-400"
             />
             <div className="mt-4 flex gap-2">
               <button
                 type="button"
-                onClick={() => setDeleteTarget(null)}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText('');
+                }}
                 className="flex-1 rounded-lg border border-white/15 py-2 text-xs font-semibold text-slate-300"
               >
                 Cancelar

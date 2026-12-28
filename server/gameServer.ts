@@ -60,9 +60,9 @@ import {
   COMBAT_CONSTANTS,
   EXCURSION_CONSTANTS,
   GEM_SHOP_ITEMS,
-  HIDDEN_CHESTS,
   ITEM_CATALOG,
   MOB_TEMPLATES,
+  PLAYER_GOALS,
   POWER_LIMIT_TIERS,
   QUEST_CHAIN,
   RACE_CONFIGS,
@@ -92,11 +92,13 @@ import {
 } from '../src/shared/gameConfig.ts';
 import {
   AI_OPTIMIZATION_CONSTANTS,
+  BOUNTY_COOLDOWN_MS,
   LOOT_TABLE_CONFIG,
   MAIN_QUEST_CHAIN_26,
   REGIONAL_BOSS_MAP,
   REPEATABLE_BOUNTIES,
   SUB_ZONE_MAP,
+  getStoryQuestRequirement,
 } from '../src/shared/worldExpansion.ts';
 import type {
   ActiveAmuletsMap,
@@ -739,11 +741,29 @@ export class AuthoritativeGameServer {
       questIndex: clamp(Math.round(input.savedState?.questIndex ?? 0), 0, QUEST_CHAIN.length),
       questProgress: Math.max(0, Math.round(input.savedState?.questProgress ?? 0)),
       questReadyToTurnIn: Boolean(input.savedState?.questReadyToTurnIn ?? false),
+      storyQuestProgress: input.savedState?.storyQuestProgress
+        ? {
+            questIndex: Math.max(0, Math.round(input.savedState.storyQuestProgress.questIndex ?? 0)),
+            kills: Math.max(0, Math.round(input.savedState.storyQuestProgress.kills ?? 0)),
+            bossKills: Math.max(0, Math.round(input.savedState.storyQuestProgress.bossKills ?? 0)),
+          }
+        : { questIndex: clamp(Math.round(input.savedState?.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length), kills: 0, bossKills: 0 },
+      activeBounty: input.savedState?.activeBounty
+        ? {
+            id: input.savedState.activeBounty.id,
+            kills: Math.max(0, Math.round(input.savedState.activeBounty.kills ?? 0)),
+            targetKills: Math.max(1, Math.round(input.savedState.activeBounty.targetKills ?? 8)),
+          }
+        : null,
+      bountyCooldowns: input.savedState?.bountyCooldowns ? { ...input.savedState.bountyCooldowns } : {},
       cooldowns: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
       meleeComboStep: 0,
       lastMeleeAt: 0,
       kills: Math.max(0, Math.round(input.savedState?.kills ?? 0)),
       dragonBallsCollected: Math.max(0, Math.round(input.savedState?.dragonBallsCollected ?? 0)),
+      claimedMilestones: Array.isArray(input.savedState?.claimedMilestones)
+        ? [...new Set(input.savedState.claimedMilestones.filter((id): id is string => typeof id === 'string'))]
+        : [],
       appearance: this.sanitizeAppearance(race, input.savedState?.appearance),
       disciple: this.createDefaultDisciple(zoneId, spawn, race, input.savedState?.disciple),
       fusion: {
@@ -932,10 +952,18 @@ export class AuthoritativeGameServer {
       shenlongAuraUnlocked: Boolean(p.shenlongAuraUnlocked),
       shenlongAuraEquipped: Boolean(p.shenlongAuraEquipped),
       disciplePermanentBoostPct: Math.max(0, Math.round(p.disciplePermanentBoostPct ?? 0)),
+      knowsFusionDance: Boolean(p.knowsFusionDance),
+      leaderTeleportCooldownUntil: Math.max(0, p.leaderTeleportCooldownUntil ?? 0),
+      supremeClanTitleUntil: Math.max(0, p.supremeClanTitleUntil ?? 0),
+      copilotHostId: p.copilotHostId ?? null,
       dailyActivities: p.dailyActivities
         ? {
             ...p.dailyActivities,
             openedChests: { ...p.dailyActivities.openedChests },
+            dailyProgress: p.dailyActivities.dailyProgress
+              ? { ...p.dailyActivities.dailyProgress }
+              : { kills: 0, bossKills: 0, activities: 0, quests: 0 },
+            claimedDailyGoals: [...(p.dailyActivities.claimedDailyGoals ?? [])],
           }
         : this.ensureDailyActivities(),
       senzuLevel: clamp(Math.round(p.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL),
@@ -945,6 +973,12 @@ export class AuthoritativeGameServer {
       powerLimitTier: clamp(Math.round(p.powerLimitTier ?? 0), 0, POWER_LIMIT_TIERS.length - 1),
       powerLimit: getPowerLimitForTier(p.powerLimitTier),
       storyQuestIndex: clamp(Math.round(p.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length),
+      storyQuestProgress: p.storyQuestProgress
+        ? { ...p.storyQuestProgress }
+        : { questIndex: clamp(Math.round(p.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length), kills: 0, bossKills: 0 },
+      activeBounty: p.activeBounty ? { ...p.activeBounty } : null,
+      bountyCooldowns: p.bountyCooldowns ? { ...p.bountyCooldowns } : {},
+      castLockUntil: p.castLockUntil ?? 0,
       unlockedRegions: p.unlockedRegions ? [...p.unlockedRegions] : ['tierra'],
       defeatedRegionalBosses: p.defeatedRegionalBosses ? [...p.defeatedRegionalBosses] : [],
       excursion: p.excursion
@@ -955,6 +989,7 @@ export class AuthoritativeGameServer {
           }
         : null,
       bestExcursionPhase: Math.max(0, Math.round(p.bestExcursionPhase ?? 0)),
+      claimedMilestones: [...(p.claimedMilestones ?? [])],
       dragonBalls: [...p.dragonBalls],
       inventory: p.inventory.map((i) => ({ ...i })),
       appearance: { ...p.appearance },
@@ -1051,9 +1086,20 @@ export class AuthoritativeGameServer {
       potentialGained: 0,
     });
 
-    if (player.isDead && now < (player.respawnAt ?? 0)) {
-      const rem = Math.max(1, Math.ceil(((player.respawnAt ?? now) - now) / 1000));
-      return baseFail(`Has caído en combate. Revivirás en Aldea Aru en ${rem}s.`);
+    if (player.isDead) {
+      const rem = Math.max(0, Math.ceil(((player.respawnAt ?? now) - now) / 1000));
+      return baseFail(
+        rem > 0
+          ? `Has caído en combate. Revivirás en Aldea Aru en ${rem}s.`
+          : 'Has caído en combate. Presiona Revivir para volver a Aldea Aru.',
+      );
+    }
+
+    if (
+      (req.action === 'melee' || req.action === 'ki_blast' || req.action === 'skill') &&
+      now < (player.castLockUntil ?? 0)
+    ) {
+      return baseFail('Estás lanzando una técnica...');
     }
 
     // Item use: Senzu Bean
@@ -1406,7 +1452,30 @@ export class AuthoritativeGameServer {
       player.cooldowns[slot] = now + cdMs;
       player.isCharging = false;
 
-      const castTimeMs = Math.round(skill.castTimeSec * 1000);
+      const rawCastMs = Math.round(skill.castTimeSec * 1000);
+      const isClientCharged =
+        skill.category === 'beam' ||
+        skill.category === 'pierce_beam' ||
+        skill.category === 'secret_line' ||
+        skill.category === 'ultimate_aoe' ||
+        skill.category === 'aoe_orb' ||
+        skill.category === 'vortex' ||
+        skill.category === 'self_destruct';
+      // Charged skills already run their full cast animation on the client before sending
+      // the release request, so only apply a short follow-through recoil lock server-side.
+      const castTimeMs = isClientCharged
+        ? skill.category === 'ultimate_aoe' || skill.category === 'self_destruct'
+          ? 380
+          : 300
+        : skill.category === 'melee'
+          ? 320
+          : skill.category === 'barrage' ||
+              skill.category === 'precision' ||
+              skill.category === 'bind' ||
+              skill.category === 'chocolate'
+            ? Math.max(520, rawCastMs + 240)
+            : Math.max(460, rawCastMs + 200);
+      player.castLockUntil = now + castTimeMs;
       const pickTarget = (): MobState | undefined => {
         if (targetMob && distance3D(player.position, targetMob.position) <= skill.range + targetMob.scale) {
           return targetMob;
@@ -1461,6 +1530,7 @@ export class AuthoritativeGameServer {
             vfxTarget: { ...hitMob.position, y: hitMob.position.y + 1.2 },
             vfxColor: skill.color,
             vfxSecondaryColor: skill.secondaryColor,
+            castTimeMs,
             skillId: skill.id,
           };
         }
@@ -1476,6 +1546,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position, y: player.position.y + 1.3 },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1509,6 +1580,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1541,6 +1613,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1583,6 +1656,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1636,6 +1710,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1672,6 +1747,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1723,6 +1799,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
           aoeRadius: skill.aoeRadius,
         };
@@ -1770,6 +1847,7 @@ export class AuthoritativeGameServer {
           vfxOrigin: { ...player.summonedPet.position },
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1925,6 +2003,7 @@ export class AuthoritativeGameServer {
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
           hitCount: hits,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -1973,6 +2052,7 @@ export class AuthoritativeGameServer {
           vfxTarget: end,
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
+          castTimeMs,
           skillId: skill.id,
         };
       }
@@ -2124,11 +2204,7 @@ export class AuthoritativeGameServer {
 
     const gemBonuses = getEquippedGemBonuses(player);
     const basePlGain = calculateHitPowerGain(mitigated, isCrit, player.transformed);
-    const tcMult =
-      player.dailyActivities?.timeChamberActive &&
-      player.dailyActivities.timeChamberSecondsLeft > 0
-        ? 2
-        : 1;
+    const tcMult = 1; // Habitación del Tiempo desactivada en favor del sistema balanceado de Metas
     const triTueMult = hasActiveAmulet(player, 'bua_tri_tue', now) ? 2 : 1;
     const eventPlMult = this.activeWorldEvent?.id === 'lluvia_ki' ? WORLD_EVENT_CONSTANTS.KI_STORM_MULT : 1;
     const gemPlMult = 1 + gemBonuses.plGainPct / 100;
@@ -2156,6 +2232,11 @@ export class AuthoritativeGameServer {
       mob.targetPlayerId = null;
       mob.aiState = 'patrol';
       player.kills += 1;
+      this.recordDailyProgress(player, 'kills', 1);
+      this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+      if (tpl.archetype === 'boss') {
+        this.recordDailyProgress(player, 'bossKills', 1);
+      }
       const bossEventMult =
         this.activeWorldEvent?.id === 'despertar_esferas' && tpl.archetype === 'boss' ? 1.35 : 1;
       const runModeMult =
@@ -2935,6 +3016,7 @@ export class AuthoritativeGameServer {
       player.questIndex += 1;
       player.questProgress = 0;
       player.questReadyToTurnIn = false;
+      this.recordDailyProgress(player, 'quests', 1);
       player.stats.hp = player.stats.maxHp;
       player.stats.ki = player.stats.maxKi;
       this.checkQuestAutoProgress(player);
@@ -3286,6 +3368,7 @@ export class AuthoritativeGameServer {
           raro: 10,
           epico: 30,
           legendario: 60,
+          activado: 0,
         });
         rolled.meta.enhanceLevel = 4;
         this.applyRolledEquipmentMeta(player, rolled.itemId, rolled.meta);
@@ -3455,6 +3538,7 @@ export class AuthoritativeGameServer {
     player.respawnAt = now + COMBAT_CONSTANTS.PLAYER_RESPAWN_COOLDOWN_MS;
     player.isFlying = false;
     player.isCharging = false;
+    player.castLockUntil = 0;
     player.transformed = false;
     player.transformation.active = false;
     if (this.isPrivateRunZone(player.zoneId) || player.excursion) {
@@ -3557,6 +3641,7 @@ export class AuthoritativeGameServer {
 
     player.isDead = false;
     player.respawnAt = 0;
+    player.castLockUntil = 0;
     player.stats.hp = player.stats.maxHp;
     player.stats.ki = Math.max(player.stats.ki, Math.round(player.stats.maxKi * 0.5));
     player.transformed = false;
@@ -3696,15 +3781,10 @@ export class AuthoritativeGameServer {
       // Update Discípulo (Đệ Tử) AI loop
       this.tickDisciple(player, dt, now);
 
-      // Fase 15: Time Chamber 2x PL countdown
+      // Daily activities rollover check (Time Chamber disabled in favor of Metas)
       const da = this.ensureDailyActivities(player.dailyActivities);
+      da.timeChamberActive = false;
       player.dailyActivities = da;
-      if (da.timeChamberActive) {
-        da.timeChamberSecondsLeft = Math.max(0, da.timeChamberSecondsLeft - dt);
-        if (da.timeChamberSecondsLeft <= 0) {
-          da.timeChamberActive = false;
-        }
-      }
     }
 
     // 1b. Dragon Ball periodic wave respawn (15 min or 25s after wish)
@@ -3989,6 +4069,15 @@ export class AuthoritativeGameServer {
             // Execute telegraph attack
             mob.aiState = 'chase';
             mob.nextAttackAt = now + tpl.attackCooldownMs;
+            const mobVfx = distToPlayer > 7 ? 'mob_ki_blast' : 'mob_strike';
+            this.broadcastToZone(zoneId, {
+              type: 'combat_vfx',
+              sourceId: mob.instanceId,
+              vfx: mobVfx,
+              origin: { ...mob.position, y: mob.position.y + 1.5 },
+              target: { ...targetPos, y: targetPos.y + 1.3 },
+              color: mob.isSuperBoss ? '#facc15' : mob.archetype === 'boss' ? '#f43f5e' : '#fb923c',
+            });
             if (distToPlayer <= tpl.attackRange + 2.8) {
               const raw = Math.round(mob.attack * (0.9 + Math.random() * 0.2));
               if (attackingDisciple) {
@@ -4046,6 +4135,14 @@ export class AuthoritativeGameServer {
           );
           const count = isSuper ? 4 : Math.random() < 0.5 ? 1 : 3;
           const radius = isSuper ? 7.2 : count === 1 ? 8.5 : 5.2;
+          this.broadcastToZone(zoneId, {
+            type: 'combat_vfx',
+            sourceId: mob.instanceId,
+            vfx: 'mob_skill',
+            origin: { ...mob.position, y: mob.position.y + 2.0 },
+            target: { ...target.position, y: target.position.y + 1.2 },
+            color: isSuper ? '#facc15' : '#ef4444',
+          });
           for (let i = 0; i < count; i++) {
             const ox = count === 1 ? 0 : (Math.random() - 0.5) * (isSuper ? 18 : 14);
             const oz = count === 1 ? 0 : (Math.random() - 0.5) * (isSuper ? 18 : 14);
@@ -4388,6 +4485,10 @@ export class AuthoritativeGameServer {
     const dz = dest.z - d.position.z;
     const dist = Math.hypot(dx, dz);
 
+    if (targetMob && dist > 0.1) {
+      d.rotationY = Math.atan2(dx, dz);
+    }
+
     if (dist > (targetMob ? SOCIAL_CONSTANTS.DISCIPLE_ATTACK_RANGE - 1.2 : 1.0)) {
       const speed = targetMob ? 11.5 : 10.5;
       const step = Math.min(dist, speed * dt);
@@ -4431,7 +4532,7 @@ export class AuthoritativeGameServer {
       this.broadcastToZone(player.zoneId, {
         type: 'combat_vfx',
         sourceId: `${player.id}_disciple`,
-        vfx: 'ki_blast',
+        vfx: dist <= 6.2 ? 'disciple_melee' : 'ki_blast',
         origin: { ...d.position, y: d.position.y + 1.4 },
         target: { ...targetMob.position, y: targetMob.position.y + 1.3 },
         color: RACE_CONFIGS[d.race].kiBlastColor,
@@ -4444,6 +4545,11 @@ export class AuthoritativeGameServer {
         targetMob.targetPlayerId = null;
         targetMob.aiState = 'patrol';
         d.kills += 1;
+        this.recordDailyProgress(player, 'kills', 1);
+        this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+        if (tpl.archetype === 'boss') {
+          this.recordDailyProgress(player, 'bossKills', 1);
+        }
         d.powerLevel += Math.round(tpl.powerReward * 0.55) * deTuMult;
         this.grantDiscipleXp(player, Math.max(18, Math.round(tpl.powerReward * 0.32)) * deTuMult, now);
         this.addPlayerPower(player, Math.round(tpl.powerReward * 0.45));
@@ -4784,6 +4890,7 @@ export class AuthoritativeGameServer {
       sourceId: host.id,
       vfx: req.kind === 'pothala' ? 'potara_flash' : 'dance_flash',
       origin: { ...host.position, y: host.position.y + 1.5 },
+      target: { ...host.position, y: host.position.y + 1.5 },
       color: req.kind === 'pothala' ? '#facc15' : '#fef08a',
     });
     this.broadcastToZone(host.zoneId, { type: 'player_updated', player: this.toSnapshot(host) });
@@ -4896,6 +5003,7 @@ export class AuthoritativeGameServer {
       sourceId: player.id,
       vfx: kind === 'pothala' ? 'potara_flash' : 'dance_flash',
       origin: { ...player.position, y: player.position.y + 1.5 },
+      target: { ...player.position, y: player.position.y + 1.5 },
       color: kind === 'pothala' ? '#facc15' : '#fef08a',
     });
     this.broadcastToZone(player.zoneId, {
@@ -5829,22 +5937,80 @@ export class AuthoritativeGameServer {
           0,
           ADVENTURE_CONSTANTS.DUNGEON_DAILY_LIMIT,
         ),
-        timeChamberSecondsLeft: clamp(
-          Number(saved.timeChamberSecondsLeft ?? ADVENTURE_CONSTANTS.TIME_CHAMBER_DAILY_SECONDS),
-          0,
-          ADVENTURE_CONSTANTS.TIME_CHAMBER_DAILY_SECONDS,
-        ),
-        timeChamberActive: Boolean(saved.timeChamberActive),
+        timeChamberSecondsLeft: 0,
+        timeChamberActive: false,
         openedChests: saved.openedChests ? { ...saved.openedChests } : {},
+        dailyProgress: {
+          kills: Math.max(0, Math.round(saved.dailyProgress?.kills ?? 0)),
+          bossKills: Math.max(0, Math.round(saved.dailyProgress?.bossKills ?? 0)),
+          activities: Math.max(0, Math.round(saved.dailyProgress?.activities ?? 0)),
+          quests: Math.max(0, Math.round(saved.dailyProgress?.quests ?? 0)),
+        },
+        claimedDailyGoals: Array.isArray(saved.claimedDailyGoals)
+          ? [...new Set(saved.claimedDailyGoals.filter((id): id is string => typeof id === 'string'))]
+          : [],
       };
     }
     return {
       dateKey: today,
       dungeonEntriesLeft: ADVENTURE_CONSTANTS.DUNGEON_DAILY_LIMIT,
-      timeChamberSecondsLeft: ADVENTURE_CONSTANTS.TIME_CHAMBER_DAILY_SECONDS,
+      timeChamberSecondsLeft: 0,
       timeChamberActive: false,
       openedChests: {},
+      dailyProgress: { kills: 0, bossKills: 0, activities: 0, quests: 0 },
+      claimedDailyGoals: [],
     };
+  }
+
+  private cloneDailyActivities(daily: DailyActivitiesState): DailyActivitiesState {
+    return {
+      ...daily,
+      openedChests: { ...daily.openedChests },
+      dailyProgress: daily.dailyProgress
+        ? { ...daily.dailyProgress }
+        : { kills: 0, bossKills: 0, activities: 0, quests: 0 },
+      claimedDailyGoals: [...(daily.claimedDailyGoals ?? [])],
+    };
+  }
+
+  private recordDailyProgress(
+    player: PlayerState,
+    metric: 'kills' | 'bossKills' | 'activities' | 'quests',
+    amount = 1,
+  ): void {
+    const da = this.ensureDailyActivities(player.dailyActivities);
+    if (!da.dailyProgress) {
+      da.dailyProgress = { kills: 0, bossKills: 0, activities: 0, quests: 0 };
+    }
+    da.dailyProgress[metric] = Math.max(0, (da.dailyProgress[metric] ?? 0) + amount);
+    player.dailyActivities = da;
+  }
+
+  private getGoalProgressValue(player: PlayerState, metric: string): number {
+    const da = this.ensureDailyActivities(player.dailyActivities);
+    const prog = da.dailyProgress ?? { kills: 0, bossKills: 0, activities: 0, quests: 0 };
+    switch (metric) {
+      case 'daily_kills':
+        return prog.kills;
+      case 'daily_boss_kills':
+        return prog.bossKills;
+      case 'daily_activities':
+        return prog.activities;
+      case 'daily_quests':
+        return prog.quests;
+      case 'total_kills':
+        return player.kills;
+      case 'power_level':
+        return Math.floor(player.powerLevel);
+      case 'best_phase':
+        return player.bestExcursionPhase ?? 0;
+      case 'dragon_balls':
+        return player.dragonBallsCollected ?? 0;
+      case 'disciple_unlocked':
+        return player.disciple?.unlocked ? 1 : 0;
+      default:
+        return 0;
+    }
   }
 
   getAdventureState(playerId: string): {
@@ -5857,14 +6023,14 @@ export class AuthoritativeGameServer {
     player.dailyActivities = this.ensureDailyActivities(player.dailyActivities);
     return {
       ok: true,
-      daily: { ...player.dailyActivities, openedChests: { ...player.dailyActivities.openedChests } },
+      daily: this.cloneDailyActivities(player.dailyActivities),
       player: this.clonePlayer(player),
     };
   }
 
-  openHiddenChest(
+  claimGoal(
     playerId: string,
-    chestId: string,
+    goalId: string,
   ): {
     ok: boolean;
     reason?: string;
@@ -5874,28 +6040,81 @@ export class AuthoritativeGameServer {
   } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
-    const chest = HIDDEN_CHESTS.find((c) => c.id === chestId);
-    if (!chest) return { ok: false, reason: 'Cofre no encontrado.' };
+    const goal = PLAYER_GOALS.find((g) => g.id === goalId);
+    if (!goal) return { ok: false, reason: 'Meta no encontrada.' };
+
     const daily = this.ensureDailyActivities(player.dailyActivities);
     player.dailyActivities = daily;
-    const now = Date.now();
-    const readyAt = daily.openedChests[chestId] ?? 0;
-    if (now < readyAt) {
-      const mins = Math.ceil((readyAt - now) / 60_000);
+    if (!player.claimedMilestones) player.claimedMilestones = [];
+    if (!daily.claimedDailyGoals) daily.claimedDailyGoals = [];
+
+    const alreadyClaimed =
+      goal.category === 'daily'
+        ? daily.claimedDailyGoals.includes(goal.id)
+        : player.claimedMilestones.includes(goal.id);
+    if (alreadyClaimed) {
+      return { ok: false, reason: 'Ya reclamaste la recompensa de esta meta.' };
+    }
+
+    const current = this.getGoalProgressValue(player, goal.metric);
+    if (current < goal.target) {
       return {
         ok: false,
-        reason: `Este cofre reaparecerá para ti en ${mins} min.`,
+        reason: `Aún te falta progreso (${Math.min(current, goal.target)}/${goal.target}).`,
       };
     }
-    daily.openedChests[chestId] = now + chest.cooldownMs;
-    player.zeni += chest.zeniReward;
-    this.addInventoryItem(player, 'piedra_mejora', chest.stonesReward);
-    this.addInventoryItem(player, 'senzu', chest.senzuReward);
+
+    if (goal.category === 'daily') {
+      daily.claimedDailyGoals.push(goal.id);
+    } else {
+      player.claimedMilestones.push(goal.id);
+    }
+
+    const parts: string[] = [];
+    if (goal.rewardZeni > 0) {
+      player.zeni += goal.rewardZeni;
+      parts.push(`+${goal.rewardZeni.toLocaleString('es-ES')} Zeni`);
+    }
+    if (goal.rewardStones && goal.rewardStones > 0) {
+      this.addInventoryItem(player, 'piedra_mejora', goal.rewardStones, false);
+      parts.push(`+${goal.rewardStones} Piedra${goal.rewardStones > 1 ? 's' : ''} ★`);
+    }
+    if (goal.rewardSenzu && goal.rewardSenzu > 0) {
+      this.addInventoryItem(player, 'senzu', goal.rewardSenzu, false);
+      parts.push(`+${goal.rewardSenzu} Semilla${goal.rewardSenzu > 1 ? 's' : ''}`);
+    }
+    if (goal.rewardPotential && goal.rewardPotential > 0) {
+      player.potentialPoints += goal.rewardPotential;
+      parts.push(`+${goal.rewardPotential} Potencial`);
+    }
+    if (goal.rewardGems && goal.rewardGems > 0) {
+      this.addPlayerGems(player, goal.rewardGems);
+      parts.push(`+${goal.rewardGems} Cristal${goal.rewardGems > 1 ? 'es' : ''}`);
+    }
+
     return {
       ok: true,
-      message: `¡Abriste ${chest.name}! +${chest.zeniReward} Zeni, +${chest.stonesReward} Piedras ★ y +${chest.senzuReward} Semillas.`,
-      daily: { ...daily, openedChests: { ...daily.openedChests } },
+      message: `¡Meta "${goal.title}" completada! ${parts.join(' · ')}`,
+      daily: this.cloneDailyActivities(daily),
       player: this.clonePlayer(player),
+    };
+  }
+
+  openHiddenChest(
+    playerId: string,
+    _chestId: string,
+  ): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    daily?: DailyActivitiesState;
+    player?: PlayerState;
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    return {
+      ok: false,
+      reason: 'Los cofres gratis fueron reemplazados por el sistema de Metas con recompensas balanceadas.',
     };
   }
 
@@ -5908,22 +6127,9 @@ export class AuthoritativeGameServer {
   } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
-    const daily = this.ensureDailyActivities(player.dailyActivities);
-    player.dailyActivities = daily;
-    if (!daily.timeChamberActive && daily.timeChamberSecondsLeft <= 0) {
-      return {
-        ok: false,
-        reason: 'Ya consumiste tus 10 minutos diarios de la Habitación del Tiempo.',
-      };
-    }
-    daily.timeChamberActive = !daily.timeChamberActive;
     return {
-      ok: true,
-      message: daily.timeChamberActive
-        ? 'Entraste a la Habitación del Tiempo: ¡2x PowerLevel activo!'
-        : 'Saliste de la Habitación del Tiempo (tiempo restante guardado).',
-      daily: { ...daily, openedChests: { ...daily.openedChests } },
-      player: this.clonePlayer(player),
+      ok: false,
+      reason: 'La Habitación del Tiempo gratis fue reemplazada por el sistema de Metas.',
     };
   }
 
@@ -6102,6 +6308,24 @@ export class AuthoritativeGameServer {
     };
   }
 
+  private recordStoryAndBountyKill(player: PlayerState, isBoss: boolean): void {
+    const qIdx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
+    if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== qIdx) {
+      player.storyQuestProgress = { questIndex: qIdx, kills: 0, bossKills: 0 };
+    }
+    player.storyQuestProgress.kills += 1;
+    if (isBoss) {
+      player.storyQuestProgress.bossKills += 1;
+    }
+
+    if (player.activeBounty && player.activeBounty.kills < player.activeBounty.targetKills) {
+      player.activeBounty.kills = Math.min(
+        player.activeBounty.targetKills,
+        player.activeBounty.kills + 1,
+      );
+    }
+  }
+
   completeStoryQuest(playerId: string): {
     ok: boolean;
     reason?: string;
@@ -6112,7 +6336,7 @@ export class AuthoritativeGameServer {
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     const idx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
     if (idx >= MAIN_QUEST_CHAIN_26.length) {
-      return { ok: false, reason: '¡Completaste las 26 misiones principales de la leyenda!' };
+      return { ok: false, reason: '¡Completaste las 36 misiones principales de la leyenda!' };
     }
     const q = MAIN_QUEST_CHAIN_26[idx];
     if (player.powerLevel < q.requiredPL) {
@@ -6121,18 +6345,52 @@ export class AuthoritativeGameServer {
         reason: `Necesitas ${q.requiredPL.toLocaleString('es-ES')} de Poder para completar "${q.title}".`,
       };
     }
+
+    const req = getStoryQuestRequirement(q);
+    if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== idx) {
+      player.storyQuestProgress = { questIndex: idx, kills: 0, bossKills: 0 };
+    }
+    const targetSub = SUB_ZONE_MAP[q.subZoneId];
+    if (req.kind === 'explore') {
+      const inTarget =
+        player.currentSubZoneId === q.subZoneId ||
+        (targetSub && player.zoneId === targetSub.zoneId);
+      if (!inTarget) {
+        return {
+          ok: false,
+          reason: `Viaja primero a ${targetSub?.name ?? q.subZoneId} para completar esta misión.`,
+        };
+      }
+    } else if (req.kind === 'kills') {
+      if (player.storyQuestProgress.kills < req.target) {
+        return {
+          ok: false,
+          reason: `Aún te falta derrotar enemigos (${player.storyQuestProgress.kills}/${req.target}).`,
+        };
+      }
+    } else if (req.kind === 'boss') {
+      if (player.storyQuestProgress.bossKills < req.target) {
+        return {
+          ok: false,
+          reason: `Debes derrotar 1 Jefe en combate (${player.storyQuestProgress.bossKills}/${req.target}).`,
+        };
+      }
+    }
+
     player.storyQuestIndex = idx + 1;
+    player.storyQuestProgress = { questIndex: idx + 1, kills: 0, bossKills: 0 };
+    this.recordDailyProgress(player, 'quests', 1);
     player.zeni += q.rewardZeni;
     this.addPlayerPower(player, q.rewardPL);
-    this.grantPlayerXp(player, Math.max(20, Math.round(q.rewardPL * 0.18)), Date.now());
+    this.grantPlayerXp(player, Math.max(16, Math.round(q.rewardPL * 0.16)), Date.now());
     player.potentialPoints += q.rewardPotential;
     if (q.rewardStones > 0) {
       this.addInventoryItem(player, 'piedra_mejora', q.rewardStones, false);
     }
     let gemText = '';
-    if (q.objectiveType === 'boss' || q.index % 5 === 0) {
-      this.addPlayerGems(player, 2);
-      gemText = ', +2 Cristales Divinos';
+    if (q.objectiveType === 'boss') {
+      this.addPlayerGems(player, 1);
+      gemText = ', +1 Cristal Divino';
     }
     if (q.objectiveType === 'boss') {
       const sz = SUB_ZONE_MAP[q.subZoneId];
@@ -6155,6 +6413,41 @@ export class AuthoritativeGameServer {
     };
   }
 
+  acceptBounty(playerId: string, bountyId: string): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    player?: PlayerState;
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    const bounty = REPEATABLE_BOUNTIES.find((b) => b.id === bountyId);
+    if (!bounty) return { ok: false, reason: 'Caza inválida.' };
+    if (player.powerLevel < bounty.minPL) {
+      return {
+        ok: false,
+        reason: `Necesitas ${bounty.minPL.toLocaleString('es-ES')} PL para "${bounty.title}".`,
+      };
+    }
+    if (!player.bountyCooldowns) player.bountyCooldowns = {};
+    const now = Date.now();
+    const readyAt = player.bountyCooldowns[bountyId] ?? 0;
+    if (now < readyAt) {
+      const mins = Math.ceil((readyAt - now) / 60_000);
+      return { ok: false, reason: `Esta caza estará disponible de nuevo en ${mins} min.` };
+    }
+    player.activeBounty = {
+      id: bounty.id,
+      kills: 0,
+      targetKills: bounty.targetKills,
+    };
+    return {
+      ok: true,
+      message: `Caza "${bounty.title}" aceptada: derrota ${bounty.targetKills} enemigos.`,
+      player: this.clonePlayer(player),
+    };
+  }
+
   completeBounty(playerId: string, bountyId: string): {
     ok: boolean;
     reason?: string;
@@ -6173,11 +6466,29 @@ export class AuthoritativeGameServer {
         reason: `Necesitas ${bounty.minPL.toLocaleString('es-ES')} PL para "${bounty.title}".`,
       };
     }
+    if (!player.bountyCooldowns) player.bountyCooldowns = {};
+    const now = Date.now();
+    const readyAt = player.bountyCooldowns[bountyId] ?? 0;
+    if (now < readyAt) {
+      const mins = Math.ceil((readyAt - now) / 60_000);
+      return { ok: false, reason: `Esta caza estará disponible de nuevo en ${mins} min.` };
+    }
+    if (!player.activeBounty || player.activeBounty.id !== bounty.id) {
+      return { ok: false, reason: 'Primero acepta esta caza para empezar a contar derrotas.' };
+    }
+    if (player.activeBounty.kills < player.activeBounty.targetKills) {
+      return {
+        ok: false,
+        reason: `Aún te falta derrotar enemigos (${player.activeBounty.kills}/${player.activeBounty.targetKills}).`,
+      };
+    }
 
+    player.activeBounty = null;
+    player.bountyCooldowns[bounty.id] = now + BOUNTY_COOLDOWN_MS;
     const triTueMult = hasActiveAmulet(player, 'bua_tri_tue') ? 2 : 1;
     player.zeni += bounty.rewardZeni;
     this.addPlayerPower(player, bounty.rewardPL * triTueMult);
-    this.grantPlayerXp(player, Math.max(18, Math.round(bounty.rewardPL * 0.16)) * triTueMult, Date.now());
+    this.grantPlayerXp(player, Math.max(14, Math.round(bounty.rewardPL * 0.14)) * triTueMult, now);
     this.addInventoryItem(player, 'piedra_mejora', bounty.rewardStones, false);
 
     let dropLabel: string | undefined;
@@ -6191,7 +6502,7 @@ export class AuthoritativeGameServer {
 
     return {
       ok: true,
-      message: `Caza "${bounty.title}" completada: +${bounty.rewardZeni.toLocaleString('es-ES')} Z, +${bounty.rewardStones} Piedras ★${dropLabel ? ` y Cofre: ${dropLabel}` : ''}.`,
+      message: `Caza "${bounty.title}" entregada: +${bounty.rewardZeni.toLocaleString('es-ES')} Z, +${bounty.rewardStones} Piedras ★${dropLabel ? ` y ${dropLabel}` : ''}.`,
       dropLabel,
       player: this.clonePlayer(player),
     };
@@ -6341,7 +6652,7 @@ export class AuthoritativeGameServer {
     const skills = getSkillsForRace(player.race);
     const newlyUnlocked: string[] = [];
 
-    for (const slot of [1, 2, 3, 4, 5] as SkillSlot[]) {
+    for (const slot of [1, 2, 3, 4, 5] as Array<1 | 2 | 3 | 4 | 5>) {
       const sk = skills[slot];
       if (!sk || unlockedSet.has(sk.id)) continue;
       if (isPlayerSkillUnlocked(player, sk)) {
@@ -6395,7 +6706,7 @@ export class AuthoritativeGameServer {
         this.broadcastToZone(player.zoneId, {
           type: 'combat_vfx',
           sourceId: `${player.id}_disciple`,
-          vfx: 'ki_blast',
+          vfx: 'heal',
           origin: { ...d.position, y: d.position.y + 1.4 },
           target: { ...player.position, y: player.position.y + 1.3 },
           color: sk.color,
@@ -6443,6 +6754,11 @@ export class AuthoritativeGameServer {
           m.targetPlayerId = null;
           m.aiState = 'patrol';
           d.kills += 1;
+          this.recordDailyProgress(player, 'kills', 1);
+          this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+          if (tpl.archetype === 'boss') {
+            this.recordDailyProgress(player, 'bossKills', 1);
+          }
           d.powerLevel += Math.round(tpl.powerReward * 0.65) * deTuMult;
           this.grantDiscipleXp(player, Math.max(22, Math.round(tpl.powerReward * 0.4)) * deTuMult, now);
           this.addPlayerPower(player, Math.round(tpl.powerReward * 0.45));
@@ -6490,10 +6806,16 @@ export class AuthoritativeGameServer {
       d.powerLevel += Math.max(2, Math.round(totalDealt * 0.12)) * deTuMult;
       this.grantDiscipleXp(player, Math.max(8, Math.round(totalDealt * 0.16)) * deTuMult, now);
 
+      const skillVfx =
+        sk.type === 'aoe_stun'
+          ? 'solar_flare'
+          : sk.type === 'ultimate'
+            ? 'genkidama'
+            : 'beam';
       const vfxMsg: WsServerMessage = {
         type: 'combat_vfx',
         sourceId: `${player.id}_disciple`,
-        vfx: 'beam',
+        vfx: skillVfx,
         origin: { ...d.position, y: d.position.y + 1.5 },
         target: { ...targetMob.position, y: targetMob.position.y + 1.3 },
         color: sk.color,
@@ -6748,6 +7070,7 @@ export class AuthoritativeGameServer {
       lastMessage: '¡Fase 1 iniciada! Llega tan lejos como puedas para mejores drops.',
     };
     player.bestExcursionPhase = Math.max(player.bestExcursionPhase ?? 0, 1);
+    this.recordDailyProgress(player, 'activities', 1);
 
     for (const c of this.sockets) {
       if (c.playerId === playerId) c.zoneId = 'excursion_dimensional';
@@ -6842,6 +7165,7 @@ export class AuthoritativeGameServer {
       lastMessage: '¡Asalto al Cuartel Patrulla Roja iniciado! Más difícil, mejores recompensas.',
     };
     player.bestExcursionPhase = Math.max(player.bestExcursionPhase ?? 0, 1);
+    this.recordDailyProgress(player, 'activities', 1);
 
     for (const c of this.sockets) {
       if (c.playerId === playerId) c.zoneId = 'cuartel_patrulla_roja';
@@ -7082,8 +7406,17 @@ export class AuthoritativeGameServer {
   private addSkillBook(player: PlayerState, bookId: string, qty = 1): void {
     if (!player.skillBooks) player.skillBooks = [];
     const existing = player.skillBooks.find((b) => b.bookId === bookId);
-    if (existing) existing.count += qty;
-    else player.skillBooks.push({ bookId, count: qty });
+    if (existing) {
+      existing.count += qty;
+    } else {
+      const parsed = parseBookId(bookId);
+      player.skillBooks.push({
+        bookId,
+        skillId: parsed?.skillId ?? bookId,
+        targetLevel: parsed?.targetLevel ?? 1,
+        count: qty,
+      });
+    }
   }
 
   private grantLootDropToPlayer(player: PlayerState, item: LootDrop): void {
@@ -7186,9 +7519,9 @@ export class AuthoritativeGameServer {
           ...def,
           skillName: sk.name,
           skillSlot: sk.slot,
-          description: sk.description,
+          description: sk.shortDesc,
           rarity: getBookRarityForLevel(lv, sk.isSecret),
-          currentLevel: getPlayerSkillLevel(player.race, player.skillLevels, sk.id),
+          currentLevel: getPlayerSkillLevel(player.skillLevels, sk),
         });
       }
     }
@@ -7256,7 +7589,7 @@ export class AuthoritativeGameServer {
     if (!player.skillBooks) player.skillBooks = [];
     const owned = player.skillBooks.find((b) => b.bookId === bookId && b.count > 0);
     if (!owned) return { ok: false, reason: 'No posees este libro en tu mochila.' };
-    const currentLv = getPlayerSkillLevel(player.race, player.skillLevels, skill.id);
+    const currentLv = getPlayerSkillLevel(player.skillLevels, skill);
     if (currentLv >= SKILL_MAX_LEVEL) {
       return { ok: false, reason: `${skill.name} ya alcanzó el Nivel máximo (7).` };
     }
@@ -7285,6 +7618,7 @@ export class AuthoritativeGameServer {
       sourceId: player.id,
       vfx: 'book_learn',
       origin: { ...player.position, y: player.position.y + 1.2 },
+      target: { ...player.position, y: player.position.y + 1.2 },
       color: '#facc15',
     });
     return {
@@ -7310,7 +7644,7 @@ export class AuthoritativeGameServer {
     }
     const secretSkill = getNroSkillBySlot(player.race, 9);
     if (!secretSkill) return { ok: false, reason: 'Técnica secreta no encontrada.' };
-    const currentLv = getPlayerSkillLevel(player.race, player.skillLevels, secretSkill.id);
+    const currentLv = getPlayerSkillLevel(player.skillLevels, secretSkill);
     if (currentLv >= SKILL_MAX_LEVEL) {
       return { ok: false, reason: `${secretSkill.name} ya está en Nivel 7.` };
     }
@@ -7340,7 +7674,7 @@ export class AuthoritativeGameServer {
 
     if (!player.equipmentMeta) player.equipmentMeta = {};
     if (!player.equipmentMeta[itemId]) {
-      player.equipmentMeta[itemId] = { rarity: 'comun', stars: 0, enhanceLevel: 0, socketedGems: [] };
+      player.equipmentMeta[itemId] = { rarity: 'comun', stars: 0, subStats: {}, enhanceLevel: 0, socketedGems: [] };
     }
     const meta = player.equipmentMeta[itemId]!;
     const currentLv = meta.enhanceLevel ?? 0;
@@ -7412,7 +7746,7 @@ export class AuthoritativeGameServer {
 
     if (!player.equipmentMeta) player.equipmentMeta = {};
     if (!player.equipmentMeta[itemId]) {
-      player.equipmentMeta[itemId] = { rarity: 'comun', stars: 0, enhanceLevel: 0, socketedGems: [], starPityCount: 0 };
+      player.equipmentMeta[itemId] = { rarity: 'comun', stars: 0, subStats: {}, enhanceLevel: 0, socketedGems: [], starPityCount: 0 };
     }
     const meta = player.equipmentMeta[itemId]!;
     const currentStars = meta.stars ?? 0;

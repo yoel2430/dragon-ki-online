@@ -77,11 +77,31 @@ export interface RepeatableBountyDef {
   subZoneId: string;
   title: string;
   targetLabel: string;
+  targetKills: number;
   rewardZeni: number;
   rewardPL: number;
   rewardStones: number;
   equipChestChancePct: number;
   minPL: number;
+}
+
+export const BOUNTY_COOLDOWN_MS = 10 * 60_000;
+
+export function getStoryQuestRequirement(q: ExtendedQuestDef): {
+  kind: 'explore' | 'kills' | 'boss';
+  target: number;
+  label: string;
+} {
+  if (q.objectiveType === 'boss') {
+    return { kind: 'boss', target: 1, label: 'Derrota 1 Jefe' };
+  }
+  if (q.objectiveType === 'wave') {
+    return { kind: 'kills', target: 5, label: 'Derrota 5 enemigos' };
+  }
+  if (q.objectiveType === 'collect') {
+    return { kind: 'kills', target: 4, label: 'Derrota 4 enemigos para reunir esencia' };
+  }
+  return { kind: 'explore', target: 1, label: 'Viaja a la zona indicada' };
 }
 
 export const AI_OPTIMIZATION_CONSTANTS = {
@@ -624,58 +644,58 @@ export const LOOT_TABLE_CONFIG = {
   },
 };
 
-// 26 Misiones Principales Secuenciales (Fase 17)
+// 36 Misiones Principales Secuenciales (Recompensas moderadas y progreso real)
 export const MAIN_QUEST_CHAIN_26: ExtendedQuestDef[] = [
-  { id: 'mq01', index: 1, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Despertar en Aldea Aru', npcName: 'Maestro Roshi', objectiveType: 'explore', objectiveLabel: 'Habla con Roshi en Aldea Aru', rewardZeni: 200, rewardPL: 38, rewardPotential: 2, rewardStones: 0, requiredPL: 0 },
-  { id: 'mq02', index: 2, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Limpieza de Saibaman', npcName: 'Maestro Roshi', objectiveType: 'wave', objectiveLabel: 'Repele la oleada en Aldea Aru', rewardZeni: 350, rewardPL: 60, rewardPotential: 3, rewardStones: 1, requiredPL: 0 },
-  { id: 'mq03', index: 3, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Ruta al Bosque de Bambú', npcName: 'Explorador Yamcha', objectiveType: 'explore', objectiveLabel: 'Contacta a Yamcha en el Bosque', rewardZeni: 420, rewardPL: 70, rewardPotential: 3, rewardStones: 1, requiredPL: 150 },
-  { id: 'mq04', index: 4, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Manada de Lobos Alfa', npcName: 'Explorador Yamcha', objectiveType: 'wave', objectiveLabel: 'Derrota bandidos y lobos alfa', rewardZeni: 550, rewardPL: 90, rewardPotential: 4, rewardStones: 1, requiredPL: 150 },
-  { id: 'mq05', index: 5, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Prueba del Rey Ox', npcName: 'Explorador Yamcha', objectiveType: 'boss', objectiveLabel: 'Supera el entrenamiento del Rey Ox', rewardZeni: 900, rewardPL: 140, rewardPotential: 5, rewardStones: 2, requiredPL: 180 },
-  { id: 'mq06', index: 6, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Ascenso a Paozu', npcName: 'Abuelo Gohan', objectiveType: 'explore', objectiveLabel: 'Saluda al Abuelo Gohan', rewardZeni: 650, rewardPL: 105, rewardPotential: 4, rewardStones: 1, requiredPL: 220 },
-  { id: 'mq07', index: 7, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Patrulla Roja en la Cumbre', npcName: 'Abuelo Gohan', objectiveType: 'wave', objectiveLabel: 'Desaloja a los soldados RR', rewardZeni: 800, rewardPL: 135, rewardPotential: 5, rewardStones: 2, requiredPL: 240 },
-  { id: 'mq08', index: 8, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'El Asesino Tao Pai Pai', npcName: 'Abuelo Gohan', objectiveType: 'boss', objectiveLabel: 'Derrota a Tao Pai Pai', rewardZeni: 1400, rewardPL: 210, rewardPotential: 7, rewardStones: 2, requiredPL: 320 },
-  { id: 'mq09', index: 9, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Agua Sagrada de Karin', npcName: 'Maestro Karin', objectiveType: 'collect', objectiveLabel: 'Reúne esencia de Ki celeste', rewardZeni: 1200, rewardPL: 180, rewardPotential: 6, rewardStones: 2, requiredPL: 450 },
-  { id: 'mq10', index: 10, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Permiso a Namek: Raditz', npcName: 'Maestro Karin', objectiveType: 'boss', objectiveLabel: 'Vence a Raditz y obtén el pase a Namek', rewardZeni: 2400, rewardPL: 330, rewardPotential: 10, rewardStones: 3, requiredPL: 620 },
+  { id: 'mq01', index: 1, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Despertar en Aldea Aru', npcName: 'Maestro Roshi', objectiveType: 'explore', objectiveLabel: 'Habla con Roshi en Aldea Aru', rewardZeni: 150, rewardPL: 28, rewardPotential: 2, rewardStones: 0, requiredPL: 0 },
+  { id: 'mq02', index: 2, regionId: 'tierra', subZoneId: 'aldea_aru', title: 'Limpieza de Saibaman', npcName: 'Maestro Roshi', objectiveType: 'wave', objectiveLabel: 'Repele la oleada en Aldea Aru', rewardZeni: 240, rewardPL: 40, rewardPotential: 2, rewardStones: 1, requiredPL: 0 },
+  { id: 'mq03', index: 3, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Ruta al Bosque de Bambú', npcName: 'Explorador Yamcha', objectiveType: 'explore', objectiveLabel: 'Viaja al Bosque de Bambú', rewardZeni: 280, rewardPL: 45, rewardPotential: 2, rewardStones: 1, requiredPL: 150 },
+  { id: 'mq04', index: 4, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Manada de Lobos Alfa', npcName: 'Explorador Yamcha', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos en combate', rewardZeni: 360, rewardPL: 60, rewardPotential: 3, rewardStones: 1, requiredPL: 150 },
+  { id: 'mq05', index: 5, regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Prueba del Rey Ox', npcName: 'Explorador Yamcha', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe para probar tu fuerza', rewardZeni: 550, rewardPL: 90, rewardPotential: 4, rewardStones: 1, requiredPL: 180 },
+  { id: 'mq06', index: 6, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Ascenso a Paozu', npcName: 'Abuelo Gohan', objectiveType: 'explore', objectiveLabel: 'Viaja a Montaña Paozu', rewardZeni: 420, rewardPL: 70, rewardPotential: 3, rewardStones: 1, requiredPL: 220 },
+  { id: 'mq07', index: 7, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Patrulla Roja en la Cumbre', npcName: 'Abuelo Gohan', objectiveType: 'wave', objectiveLabel: 'Derrota 5 soldados o enemigos', rewardZeni: 520, rewardPL: 85, rewardPotential: 3, rewardStones: 1, requiredPL: 240 },
+  { id: 'mq08', index: 8, regionId: 'tierra', subZoneId: 'montana_paoz', title: 'El Asesino Tao Pai Pai', npcName: 'Abuelo Gohan', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe', rewardZeni: 800, rewardPL: 130, rewardPotential: 5, rewardStones: 2, requiredPL: 320 },
+  { id: 'mq09', index: 9, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Agua Sagrada de Karin', npcName: 'Maestro Karin', objectiveType: 'collect', objectiveLabel: 'Reúne esencia venciendo 4 enemigos', rewardZeni: 720, rewardPL: 115, rewardPotential: 4, rewardStones: 1, requiredPL: 450 },
+  { id: 'mq10', index: 10, regionId: 'tierra', subZoneId: 'torre_karin', title: 'Permiso a Namek: Raditz', npcName: 'Maestro Karin', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe y obtén el pase a Namek', rewardZeni: 1300, rewardPL: 200, rewardPotential: 6, rewardStones: 2, requiredPL: 620 },
 
-  { id: 'mq11', index: 11, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Aterrizaje en Namek', npcName: 'Anciano Moori', objectiveType: 'explore', objectiveLabel: 'Preséntate ante Moori en la Llanura', rewardZeni: 1600, rewardPL: 220, rewardPotential: 7, rewardStones: 2, requiredPL: 700 },
-  { id: 'mq12', index: 12, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Invasores de Freezer', npcName: 'Anciano Moori', objectiveType: 'wave', objectiveLabel: 'Frena la patrulla imperial', rewardZeni: 1900, rewardPL: 275, rewardPotential: 8, rewardStones: 2, requiredPL: 720 },
-  { id: 'mq13', index: 13, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Escudo del Patriarca', npcName: 'Nail', objectiveType: 'wave', objectiveLabel: 'Protege la Aldea del Patriarca', rewardZeni: 2200, rewardPL: 325, rewardPotential: 10, rewardStones: 3, requiredPL: 850 },
-  { id: 'mq14', index: 14, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Furia de Dodoria', npcName: 'Nail', objectiveType: 'boss', objectiveLabel: 'Derrota a Dodoria', rewardZeni: 3200, rewardPL: 440, rewardPotential: 12, rewardStones: 3, requiredPL: 900 },
-  { id: 'mq15', index: 15, regionId: 'namek', subZoneId: 'namek_isla', title: 'Esferas en las Islas', npcName: 'Dende', objectiveType: 'collect', objectiveLabel: 'Rastrea señales de Dragon Balls', rewardZeni: 2600, rewardPL: 380, rewardPotential: 11, rewardStones: 3, requiredPL: 1000 },
-  { id: 'mq16', index: 16, regionId: 'namek', subZoneId: 'namek_isla', title: 'Duelista Zarbon', npcName: 'Dende', objectiveType: 'boss', objectiveLabel: 'Vence a Zarbon en las Islas', rewardZeni: 4100, rewardPL: 550, rewardPotential: 14, rewardStones: 4, requiredPL: 1100 },
-  { id: 'mq17', index: 17, regionId: 'namek', subZoneId: 'namek_crater', title: 'Emperador del Mal', npcName: 'Guerrero Piccolo', objectiveType: 'boss', objectiveLabel: 'Derrota a Freezer (desbloquea Espacio)', rewardZeni: 6500, rewardPL: 860, rewardPotential: 20, rewardStones: 6, requiredPL: 1350 },
+  { id: 'mq11', index: 11, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Aterrizaje en Namek', npcName: 'Anciano Moori', objectiveType: 'explore', objectiveLabel: 'Viaja al Planeta Namek', rewardZeni: 950, rewardPL: 140, rewardPotential: 4, rewardStones: 1, requiredPL: 700 },
+  { id: 'mq12', index: 12, regionId: 'namek', subZoneId: 'namek_llanura', title: 'Invasores de Freezer', npcName: 'Anciano Moori', objectiveType: 'wave', objectiveLabel: 'Derrota 5 invasores', rewardZeni: 1150, rewardPL: 175, rewardPotential: 5, rewardStones: 1, requiredPL: 720 },
+  { id: 'mq13', index: 13, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Escudo del Patriarca', npcName: 'Nail', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos para proteger Namek', rewardZeni: 1300, rewardPL: 200, rewardPotential: 6, rewardStones: 2, requiredPL: 850 },
+  { id: 'mq14', index: 14, regionId: 'namek', subZoneId: 'namek_aldea', title: 'Furia de Dodoria', npcName: 'Nail', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe', rewardZeni: 1850, rewardPL: 260, rewardPotential: 7, rewardStones: 2, requiredPL: 900 },
+  { id: 'mq15', index: 15, regionId: 'namek', subZoneId: 'namek_isla', title: 'Esferas en las Islas', npcName: 'Dende', objectiveType: 'collect', objectiveLabel: 'Vence 4 enemigos rastreando Esferas', rewardZeni: 1500, rewardPL: 230, rewardPotential: 6, rewardStones: 2, requiredPL: 1000 },
+  { id: 'mq16', index: 16, regionId: 'namek', subZoneId: 'namek_isla', title: 'Duelista Zarbon', npcName: 'Dende', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe', rewardZeni: 2200, rewardPL: 320, rewardPotential: 8, rewardStones: 2, requiredPL: 1100 },
+  { id: 'mq17', index: 17, regionId: 'namek', subZoneId: 'namek_crater', title: 'Emperador del Mal', npcName: 'Guerrero Piccolo', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe (desbloquea Espacio)', rewardZeni: 3400, rewardPL: 480, rewardPotential: 10, rewardStones: 3, requiredPL: 1350 },
 
-  { id: 'mq18', index: 18, regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Secretos de Yardrat', npcName: 'Maestro Pybara', objectiveType: 'explore', objectiveLabel: 'Encuentra al Maestro Pybara', rewardZeni: 3800, rewardPL: 495, rewardPotential: 13, rewardStones: 3, requiredPL: 1350 },
-  { id: 'mq19', index: 19, regionId: 'espacio', subZoneId: 'yardrat_templo', title: 'Posturas de Combate', npcName: 'Sabio Hatok', objectiveType: 'boss', objectiveLabel: 'Vence a las Fuerzas Ginyu', rewardZeni: 7400, rewardPL: 980, rewardPotential: 21, rewardStones: 6, requiredPL: 1600 },
-  { id: 'mq20', index: 20, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Alerta en la Nave', npcName: 'Trunks del Futuro', objectiveType: 'wave', objectiveLabel: 'Neutraliza androides de prueba', rewardZeni: 5200, rewardPL: 720, rewardPotential: 16, rewardStones: 4, requiredPL: 1700 },
-  { id: 'mq21', index: 21, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Los Gemelos Androides', npcName: 'Trunks del Futuro', objectiveType: 'boss', objectiveLabel: 'Derrota a Androide 17 y 18', rewardZeni: 8800, rewardPL: 1180, rewardPotential: 24, rewardStones: 7, requiredPL: 1850 },
-  { id: 'mq22', index: 22, regionId: 'espacio', subZoneId: 'cinturon_asteroides', title: 'Perfección Desatada', npcName: 'Gohan del Futuro', objectiveType: 'boss', objectiveLabel: 'Vence a Cell Perfecto (pase Divino)', rewardZeni: 12500, rewardPL: 1680, rewardPotential: 30, rewardStones: 10, requiredPL: 2200 },
+  { id: 'mq18', index: 18, regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Secretos de Yardrat', npcName: 'Maestro Pybara', objectiveType: 'explore', objectiveLabel: 'Viaja al Valle Yardrat', rewardZeni: 2100, rewardPL: 300, rewardPotential: 7, rewardStones: 2, requiredPL: 1350 },
+  { id: 'mq19', index: 19, regionId: 'espacio', subZoneId: 'yardrat_templo', title: 'Posturas de Combate', npcName: 'Sabio Hatok', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe', rewardZeni: 3600, rewardPL: 520, rewardPotential: 10, rewardStones: 3, requiredPL: 1600 },
+  { id: 'mq20', index: 20, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Alerta en la Nave', npcName: 'Trunks del Futuro', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos', rewardZeni: 2800, rewardPL: 400, rewardPotential: 8, rewardStones: 2, requiredPL: 1700 },
+  { id: 'mq21', index: 21, regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Los Gemelos Androides', npcName: 'Trunks del Futuro', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe', rewardZeni: 4200, rewardPL: 620, rewardPotential: 12, rewardStones: 3, requiredPL: 1850 },
+  { id: 'mq22', index: 22, regionId: 'espacio', subZoneId: 'cinturon_asteroides', title: 'Perfección Desatada', npcName: 'Gohan del Futuro', objectiveType: 'boss', objectiveLabel: 'Derrota 1 Jefe (pase Divino)', rewardZeni: 5800, rewardPL: 850, rewardPotential: 15, rewardStones: 4, requiredPL: 2200 },
 
-  { id: 'mq23', index: 23, regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Gravedad Celestial x10', npcName: 'Kaiosama del Norte', objectiveType: 'wave', objectiveLabel: 'Supera el entrenamiento en Planeta de Kaiosama', rewardZeni: 9200, rewardPL: 1320, rewardPotential: 26, rewardStones: 6, requiredPL: 3500 },
-  { id: 'mq24', index: 24, regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Despertar del Límite I', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Rompe tu límite de 5,000 PL en Namek', rewardZeni: 12000, rewardPL: 1600, rewardPotential: 28, rewardStones: 6, requiredPL: 5000 },
-  { id: 'mq25', index: 25, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Cenizas del Futuro', npcName: 'Trunks del Futuro', objectiveType: 'explore', objectiveLabel: 'Llega a la Ciudad en Ruinas', rewardZeni: 15000, rewardPL: 2100, rewardPotential: 34, rewardStones: 8, requiredPL: 8000 },
-  { id: 'mq26', index: 26, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Plaga de Bio-Androides', npcName: 'Trunks del Futuro', objectiveType: 'wave', objectiveLabel: 'Elimina los Bio-Androides y tropas Majin', rewardZeni: 18500, rewardPL: 2650, rewardPotential: 40, rewardStones: 10, requiredPL: 10500 },
-  { id: 'mq27', index: 27, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Despertar del Límite II', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Supera los 15,000 PL con El Gran Patriarca', rewardZeni: 24000, rewardPL: 3200, rewardPotential: 45, rewardStones: 12, requiredPL: 15500 },
-  { id: 'mq28', index: 28, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Puertas del Reino Kaioshin', npcName: 'Shin (Kaioshin)', objectiveType: 'explore', objectiveLabel: 'Presenta respetos ante Shin', rewardZeni: 30000, rewardPL: 4200, rewardPotential: 52, rewardStones: 14, requiredPL: 22000 },
-  { id: 'mq29', index: 29, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Legión del Demonio Élite', npcName: 'Shin (Kaioshin)', objectiveType: 'wave', objectiveLabel: 'Repele a los Demonios Élite del santuario', rewardZeni: 38000, rewardPL: 5500, rewardPotential: 62, rewardStones: 16, requiredPL: 28000 },
-  { id: 'mq30', index: 30, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Ruptura Galáctica', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Sobrepasa los 40,000 PL en Namek', rewardZeni: 48000, rewardPL: 7000, rewardPotential: 72, rewardStones: 18, requiredPL: 42000 },
-  { id: 'mq31', index: 31, regionId: 'divino', subZoneId: 'trono_divino', title: 'Planeta de Bills', npcName: 'Whis', objectiveType: 'explore', objectiveLabel: 'Aterriza ante el ángel Whis', rewardZeni: 62000, rewardPL: 9200, rewardPotential: 85, rewardStones: 22, requiredPL: 60000 },
-  { id: 'mq32', index: 32, regionId: 'divino', subZoneId: 'trono_divino', title: 'Aprendices Celestiales', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Vence a los Aprendices Celestiales', rewardZeni: 78000, rewardPL: 12000, rewardPotential: 95, rewardStones: 26, requiredPL: 78000 },
-  { id: 'mq33', index: 33, regionId: 'divino', subZoneId: 'trono_divino', title: 'Titán de la Destrucción', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Soporta el embate del Titán en Bills', rewardZeni: 98000, rewardPL: 16500, rewardPotential: 115, rewardStones: 30, requiredPL: 105000 },
-  { id: 'mq34', index: 34, regionId: 'divino', subZoneId: 'trono_divino', title: 'Ruptura Suprema', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Alcanza el rango de Ruptura Suprema', rewardZeni: 130000, rewardPL: 22000, rewardPotential: 135, rewardStones: 36, requiredPL: 140000 },
-  { id: 'mq35', index: 35, regionId: 'divino', subZoneId: 'trono_divino', title: 'Aura de los Dioses', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Domina el templo cósmico de Bills', rewardZeni: 180000, rewardPL: 30000, rewardPotential: 165, rewardStones: 42, requiredPL: 210000 },
-  { id: 'mq36', index: 36, regionId: 'divino', subZoneId: 'trono_divino', title: 'Leyenda Multiversal', npcName: 'Whis', objectiveType: 'explore', objectiveLabel: 'Conságrate como guerrero legendario', rewardZeni: 260000, rewardPL: 45000, rewardPotential: 220, rewardStones: 55, requiredPL: 320000 },
+  { id: 'mq23', index: 23, regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Gravedad Celestial x10', npcName: 'Kaiosama del Norte', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos en combate', rewardZeni: 4600, rewardPL: 680, rewardPotential: 12, rewardStones: 3, requiredPL: 3500 },
+  { id: 'mq24', index: 24, regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Despertar del Límite I', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Vence 4 enemigos tras romper tu límite', rewardZeni: 5800, rewardPL: 820, rewardPotential: 14, rewardStones: 3, requiredPL: 5000 },
+  { id: 'mq25', index: 25, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Cenizas del Futuro', npcName: 'Trunks del Futuro', objectiveType: 'explore', objectiveLabel: 'Viaja a la Ciudad en Ruinas', rewardZeni: 7200, rewardPL: 1050, rewardPotential: 16, rewardStones: 3, requiredPL: 8000 },
+  { id: 'mq26', index: 26, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Plaga de Bio-Androides', npcName: 'Trunks del Futuro', objectiveType: 'wave', objectiveLabel: 'Derrota 5 Bio-Androides o enemigos', rewardZeni: 8800, rewardPL: 1300, rewardPotential: 18, rewardStones: 4, requiredPL: 10500 },
+  { id: 'mq27', index: 27, regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Despertar del Límite II', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Vence 4 enemigos con +15,500 PL', rewardZeni: 11000, rewardPL: 1550, rewardPotential: 20, rewardStones: 4, requiredPL: 15500 },
+  { id: 'mq28', index: 28, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Puertas del Reino Kaioshin', npcName: 'Shin (Kaioshin)', objectiveType: 'explore', objectiveLabel: 'Viaja al Reino Kaioshin', rewardZeni: 13500, rewardPL: 1950, rewardPotential: 24, rewardStones: 5, requiredPL: 22000 },
+  { id: 'mq29', index: 29, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Legión del Demonio Élite', npcName: 'Shin (Kaioshin)', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos élite', rewardZeni: 16500, rewardPL: 2500, rewardPotential: 28, rewardStones: 5, requiredPL: 28000 },
+  { id: 'mq30', index: 30, regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Ruptura Galáctica', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Vence 4 enemigos con +42,000 PL', rewardZeni: 20000, rewardPL: 3100, rewardPotential: 32, rewardStones: 6, requiredPL: 42000 },
+  { id: 'mq31', index: 31, regionId: 'divino', subZoneId: 'trono_divino', title: 'Planeta de Bills', npcName: 'Whis', objectiveType: 'explore', objectiveLabel: 'Viaja al Planeta de Bills', rewardZeni: 25000, rewardPL: 4000, rewardPotential: 36, rewardStones: 6, requiredPL: 60000 },
+  { id: 'mq32', index: 32, regionId: 'divino', subZoneId: 'trono_divino', title: 'Aprendices Celestiales', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos celestiales', rewardZeni: 31000, rewardPL: 5200, rewardPotential: 42, rewardStones: 7, requiredPL: 78000 },
+  { id: 'mq33', index: 33, regionId: 'divino', subZoneId: 'trono_divino', title: 'Titán de la Destrucción', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos en combate intenso', rewardZeni: 38000, rewardPL: 6800, rewardPotential: 48, rewardStones: 8, requiredPL: 105000 },
+  { id: 'mq34', index: 34, regionId: 'divino', subZoneId: 'trono_divino', title: 'Ruptura Suprema', npcName: 'El Gran Patriarca', objectiveType: 'collect', objectiveLabel: 'Vence 4 enemigos con +140,000 PL', rewardZeni: 46000, rewardPL: 8500, rewardPotential: 55, rewardStones: 9, requiredPL: 140000 },
+  { id: 'mq35', index: 35, regionId: 'divino', subZoneId: 'trono_divino', title: 'Aura de los Dioses', npcName: 'Whis', objectiveType: 'wave', objectiveLabel: 'Derrota 5 enemigos del templo cósmico', rewardZeni: 58000, rewardPL: 11000, rewardPotential: 65, rewardStones: 10, requiredPL: 210000 },
+  { id: 'mq36', index: 36, regionId: 'divino', subZoneId: 'trono_divino', title: 'Leyenda Multiversal', npcName: 'Whis', objectiveType: 'explore', objectiveLabel: 'Visita el Planeta de Bills para consagrarte', rewardZeni: 75000, rewardPL: 15000, rewardPotential: 80, rewardStones: 12, requiredPL: 320000 },
 ];
 
 export const REPEATABLE_BOUNTIES: RepeatableBountyDef[] = [
-  { id: 'bounty_tierra_1', regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Caza en el Bosque', targetLabel: 'Lobos Alfa y Bandidos', rewardZeni: 650, rewardPL: 75, rewardStones: 1, equipChestChancePct: 45, minPL: 0 },
-  { id: 'bounty_tierra_2', regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Redada Patrulla Roja', targetLabel: 'Ogros y Soldados RR', rewardZeni: 1100, rewardPL: 120, rewardStones: 2, equipChestChancePct: 55, minPL: 220 },
-  { id: 'bounty_namek_1', regionId: 'namek', subZoneId: 'namek_llanura', title: 'Contención Namek', targetLabel: 'Soldados de Freezer', rewardZeni: 2100, rewardPL: 245, rewardStones: 2, equipChestChancePct: 65, minPL: 700 },
-  { id: 'bounty_namek_2', regionId: 'namek', subZoneId: 'namek_crater', title: 'Caza Élite Imperial', targetLabel: 'Tropas del Cráter', rewardZeni: 3400, rewardPL: 390, rewardStones: 3, equipChestChancePct: 75, minPL: 1100 },
-  { id: 'bounty_espacio_1', regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Rondas de Yardrat', targetLabel: 'Drones Dimensionales', rewardZeni: 4800, rewardPL: 580, rewardStones: 4, equipChestChancePct: 80, minPL: 1350 },
-  { id: 'bounty_espacio_2', regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Desmantelar Androides', targetLabel: 'Unidades de Asalto', rewardZeni: 6400, rewardPL: 780, rewardStones: 5, equipChestChancePct: 85, minPL: 1700 },
-  { id: 'bounty_divino_1', regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Caza de Cell Jr.', targetLabel: 'Cell Jr. en Kaiosama', rewardZeni: 11500, rewardPL: 1250, rewardStones: 6, equipChestChancePct: 90, minPL: 3500 },
-  { id: 'bounty_divino_2', regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Patrulla del Futuro', targetLabel: 'Bio-Androides y Majin', rewardZeni: 22000, rewardPL: 2600, rewardStones: 8, equipChestChancePct: 95, minPL: 8000 },
-  { id: 'bounty_divino_3', regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Purga Kaioshin', targetLabel: 'Demonios Élite', rewardZeni: 42000, rewardPL: 5200, rewardStones: 11, equipChestChancePct: 100, minPL: 22000 },
-  { id: 'bounty_divino_4', regionId: 'divino', subZoneId: 'trono_divino', title: 'Caza de la Destrucción', targetLabel: 'Aprendices y Titán de Bills', rewardZeni: 85000, rewardPL: 11500, rewardStones: 15, equipChestChancePct: 100, minPL: 60000 },
+  { id: 'bounty_tierra_1', regionId: 'tierra', subZoneId: 'bosque_bambu', title: 'Caza en el Bosque', targetLabel: 'Derrota 6 enemigos', targetKills: 6, rewardZeni: 280, rewardPL: 40, rewardStones: 1, equipChestChancePct: 12, minPL: 0 },
+  { id: 'bounty_tierra_2', regionId: 'tierra', subZoneId: 'montana_paoz', title: 'Redada Patrulla Roja', targetLabel: 'Derrota 8 enemigos', targetKills: 8, rewardZeni: 450, rewardPL: 65, rewardStones: 1, equipChestChancePct: 15, minPL: 220 },
+  { id: 'bounty_namek_1', regionId: 'namek', subZoneId: 'namek_llanura', title: 'Contención Namek', targetLabel: 'Derrota 8 enemigos', targetKills: 8, rewardZeni: 750, rewardPL: 110, rewardStones: 1, equipChestChancePct: 18, minPL: 700 },
+  { id: 'bounty_namek_2', regionId: 'namek', subZoneId: 'namek_crater', title: 'Caza Élite Imperial', targetLabel: 'Derrota 10 enemigos', targetKills: 10, rewardZeni: 1100, rewardPL: 160, rewardStones: 1, equipChestChancePct: 20, minPL: 1100 },
+  { id: 'bounty_espacio_1', regionId: 'espacio', subZoneId: 'yardrat_valle', title: 'Rondas de Yardrat', targetLabel: 'Derrota 10 enemigos', targetKills: 10, rewardZeni: 1500, rewardPL: 220, rewardStones: 2, equipChestChancePct: 22, minPL: 1350 },
+  { id: 'bounty_espacio_2', regionId: 'espacio', subZoneId: 'nave_espacial', title: 'Desmantelar Androides', targetLabel: 'Derrota 10 enemigos', targetKills: 10, rewardZeni: 2000, rewardPL: 290, rewardStones: 2, equipChestChancePct: 25, minPL: 1700 },
+  { id: 'bounty_divino_1', regionId: 'divino', subZoneId: 'planeta_kaiosama', title: 'Caza de Cell Jr.', targetLabel: 'Derrota 12 enemigos', targetKills: 12, rewardZeni: 3200, rewardPL: 450, rewardStones: 2, equipChestChancePct: 28, minPL: 3500 },
+  { id: 'bounty_divino_2', regionId: 'divino', subZoneId: 'santuario_supremo', title: 'Patrulla del Futuro', targetLabel: 'Derrota 12 enemigos', targetKills: 12, rewardZeni: 5500, rewardPL: 780, rewardStones: 2, equipChestChancePct: 32, minPL: 8000 },
+  { id: 'bounty_divino_3', regionId: 'divino', subZoneId: 'arena_dimensional', title: 'Purga Kaioshin', targetLabel: 'Derrota 14 enemigos', targetKills: 14, rewardZeni: 9500, rewardPL: 1350, rewardStones: 3, equipChestChancePct: 36, minPL: 22000 },
+  { id: 'bounty_divino_4', regionId: 'divino', subZoneId: 'trono_divino', title: 'Caza de la Destrucción', targetLabel: 'Derrota 15 enemigos', targetKills: 15, rewardZeni: 16000, rewardPL: 2400, rewardStones: 3, equipChestChancePct: 40, minPL: 60000 },
 ];
