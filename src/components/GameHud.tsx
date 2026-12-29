@@ -1,14 +1,18 @@
 import {
   Backpack,
+  Clock,
   Feather,
   Flame,
+  Gem,
   Heart,
   Lock,
   Magnet,
+  Moon,
   Shield,
   ShoppingBag,
   Smartphone,
   Sparkles,
+  Sun,
   Swords,
   UserPlus,
   Users,
@@ -19,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MobileControls } from './MobileControls.tsx';
+import { DAILY_MOB_CRYSTAL_REWARD, getGameClockState } from '../shared/gameClock.ts';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
   AMULET_CATALOG,
@@ -153,12 +158,21 @@ export function GameHud({
       (player.activeBuffs?.furyUntil ?? 0) > nowEpoch ||
       player.fusion?.active,
   );
-  const hasLiveTimer = hasAnyAmulet || hasAnyNroBuff || Boolean(player.excursion?.active);
+  const actionCds = player.actionCooldowns;
+  const hasActionCd = Boolean(
+    (actionCds?.meleeUntil ?? 0) > nowEpoch ||
+      (actionCds?.kiBlastUntil ?? 0) > nowEpoch ||
+      (actionCds?.chargeUntil ?? 0) > nowEpoch ||
+      (actionCds?.flightUntil ?? 0) > nowEpoch,
+  );
+  const hasSkillCd = Object.values(player.cooldowns ?? {}).some((t) => (t ?? 0) > nowEpoch);
+  const hasLiveTimer = hasAnyAmulet || hasAnyNroBuff || Boolean(player.excursion?.active) || hasActionCd || hasSkillCd;
   useEffect(() => {
     if (!hasLiveTimer) return;
-    const t = window.setInterval(() => setNowEpoch(Date.now()), 1000);
+    const intervalMs = hasActionCd || hasSkillCd ? 100 : 1000;
+    const t = window.setInterval(() => setNowEpoch(Date.now()), intervalMs);
     return () => window.clearInterval(t);
-  }, [hasLiveTimer]);
+  }, [hasLiveTimer, hasActionCd, hasSkillCd]);
 
   const activeAmuletBadges = AMULET_IDS.map((id) => {
     const exp = player.activeAmulets?.[id] ?? 0;
@@ -456,6 +470,45 @@ export function GameHud({
             · {onlineCount} en línea
           </div>
         </div>
+
+        {/* Horario del Juego + Recompensa Diaria de 2 Cristales */}
+        {(() => {
+          const clk = getGameClockState(nowEpoch);
+          const dailyClaimed = Boolean(
+            player.dailyActivities?.dateKey === clk.dateKey &&
+              player.dailyActivities?.dailyMobCrystalClaimed,
+          );
+          const isNight = clk.period === 'noche' || clk.period === 'madrugada';
+          return (
+            <div
+              className="flex items-center gap-2 rounded-xl hud-surface px-2.5 py-1 text-[11px] shadow-lg"
+              title={`Horario del juego (${clk.dateKey}) · Reinicio diario en ${clk.resetCountdown}`}
+            >
+              {isNight ? (
+                <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+              ) : (
+                <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              )}
+              <span className="font-mono-num font-bold text-white">{clk.formattedTime}</span>
+              <span className="text-[10px] text-slate-400">{clk.periodLabel}</span>
+              <span className="h-3 w-px bg-white/15" />
+              <span
+                className={`flex items-center gap-0.5 font-mono-num text-[10px] font-bold ${
+                  dailyClaimed ? 'text-emerald-300' : 'text-cyan-300'
+                }`}
+                title={
+                  dailyClaimed
+                    ? `Ya reclamaste tus +${DAILY_MOB_CRYSTAL_REWARD} Cristales diarios · Reinicia en ${clk.resetCountdown}`
+                    : `Derrota 1 enemigo hoy para recibir +${DAILY_MOB_CRYSTAL_REWARD} Cristales Divinos`
+                }
+              >
+                <Gem className="h-3 w-3" />
+                {dailyClaimed ? '✓' : `+${DAILY_MOB_CRYSTAL_REWARD}`}
+              </span>
+              <Clock className="h-3 w-3 shrink-0 text-slate-400" />
+            </div>
+          );
+        })()}
 
         {/* 7 Esferas del Dragón Widget */}
         <button
@@ -801,51 +854,102 @@ export function GameHud({
       ) : (
       <div className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[96vw] -translate-x-1/2 items-center gap-1.5 rounded-2xl hud-surface p-2 shadow-2xl">
         {/* Core Actions */}
-        <button
-          type="button"
-          onClick={onMelee}
-          className="flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400"
-        >
-          <Swords className="h-4 w-4 text-orange-400" />
-          <span className="mt-0.5">J</span>
-        </button>
-        <button
-          type="button"
-          onClick={onKiBlast}
-          className="flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-sky-400"
-          title={`Ráfaga Ki (${COMBAT_CONSTANTS.KI_BLAST_COST} KI)`}
-        >
-          <Zap className="h-4 w-4 text-sky-400" />
-          <span className="mt-0.5">K</span>
-        </button>
-        <button
-          type="button"
-          onPointerDown={onChargeStart}
-          onPointerUp={onChargeEnd}
-          onPointerLeave={onChargeEnd}
-          className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border text-[10px] font-semibold transition-colors ${
-            player.isCharging
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-              : 'border-white/15 bg-slate-900/90 text-white hover:border-amber-400'
-          }`}
-          title="Mantén C para cargar Ki y HP"
-        >
-          <Flame className="h-4 w-4 text-amber-400" />
-          <span className="mt-0.5">C</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleFlight}
-          className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border text-[10px] font-semibold ${
-            player.isFlying
-              ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-              : 'border-white/15 bg-slate-900/90 text-white hover:border-sky-400'
-          }`}
-          title="Alternar Vuelo 3D (F)"
-        >
-          <Feather className="h-4 w-4 text-sky-300" />
-          <span className="mt-0.5">F</span>
-        </button>
+        {(() => {
+          const meleeRem = Math.max(0, ((player.actionCooldowns?.meleeUntil ?? 0) - now) / 1000);
+          const kiRem = Math.max(0, ((player.actionCooldowns?.kiBlastUntil ?? 0) - now) / 1000);
+          const chargeRem = Math.max(0, ((player.actionCooldowns?.chargeUntil ?? 0) - now) / 1000);
+          const flightRem = Math.max(0, ((player.actionCooldowns?.flightUntil ?? 0) - now) / 1000);
+          const cdPct = (rem: number, maxMs: number) => Math.min(100, (rem / (maxMs / 1000)) * 100);
+          return (
+            <>
+              <button
+                type="button"
+                onClick={onMelee}
+                disabled={meleeRem > 0}
+                className="relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400 disabled:border-white/10 disabled:opacity-75"
+                title="Golpe cuerpo a cuerpo (J)"
+              >
+                {meleeRem > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/65"
+                    style={{ height: `${cdPct(meleeRem, COMBAT_CONSTANTS.MELEE_COOLDOWN_MS)}%` }}
+                  />
+                )}
+                <Swords className="relative h-4 w-4 text-orange-400" />
+                <span className="relative mt-0.5 font-mono-num">
+                  {meleeRem > 0 ? `${meleeRem.toFixed(1)}` : 'J'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onKiBlast}
+                disabled={kiRem > 0}
+                className="relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-sky-400 disabled:border-sky-900 disabled:opacity-75"
+                title={`Ráfaga Ki (${COMBAT_CONSTANTS.KI_BLAST_COST} KI · ${(COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS / 1000).toFixed(1)}s CD)`}
+              >
+                {kiRem > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/70"
+                    style={{ height: `${cdPct(kiRem, COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS)}%` }}
+                  />
+                )}
+                <Zap className="relative h-4 w-4 text-sky-400" />
+                <span className="relative mt-0.5 font-mono-num">
+                  {kiRem > 0 ? `${kiRem.toFixed(1)}` : 'K'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={onChargeStart}
+                onPointerUp={onChargeEnd}
+                onPointerLeave={onChargeEnd}
+                className={`relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold transition-colors ${
+                  player.isCharging
+                    ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                    : chargeRem > 0
+                      ? 'border-white/10 bg-slate-900/80 text-slate-400'
+                      : 'border-white/15 bg-slate-900/90 text-white hover:border-amber-400'
+                }`}
+                title="Mantén C para cargar Ki y HP"
+              >
+                {chargeRem > 0 && !player.isCharging && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/65"
+                    style={{ height: `${cdPct(chargeRem, COMBAT_CONSTANTS.CHARGE_COOLDOWN_MS)}%` }}
+                  />
+                )}
+                <Flame className="relative h-4 w-4 text-amber-400" />
+                <span className="relative mt-0.5 font-mono-num">
+                  {chargeRem > 0 && !player.isCharging ? `${chargeRem.toFixed(1)}` : 'C'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleFlight}
+                disabled={flightRem > 0}
+                className={`relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold ${
+                  player.isFlying
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                    : flightRem > 0
+                      ? 'border-white/10 bg-slate-900/80 text-slate-400'
+                      : 'border-white/15 bg-slate-900/90 text-white hover:border-sky-400'
+                }`}
+                title="Alternar Vuelo 3D (F)"
+              >
+                {flightRem > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/65"
+                    style={{ height: `${cdPct(flightRem, COMBAT_CONSTANTS.FLIGHT_COOLDOWN_MS)}%` }}
+                  />
+                )}
+                <Feather className="relative h-4 w-4 text-sky-300" />
+                <span className="relative mt-0.5 font-mono-num">
+                  {flightRem > 0 ? `${flightRem.toFixed(1)}` : 'F'}
+                </span>
+              </button>
+            </>
+          );
+        })()}
 
         <div className="mx-1 h-8 w-px bg-white/15" />
 

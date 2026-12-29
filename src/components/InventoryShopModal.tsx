@@ -12,6 +12,7 @@ import {
   SHOP_ITEM_IDS,
   formatAmuletRemaining,
 } from '../shared/gameConfig.ts';
+import { DAILY_MOB_CRYSTAL_REWARD, getGameClockState } from '../shared/gameClock.ts';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
   NRO_SKILL_MAP,
@@ -686,7 +687,42 @@ export function InventoryShopModal({
                             {isEquipped ? 'Quitar' : 'Equipar'}
                           </button>
                         )}
-                        {def.kind === 'key' && (
+                        {def.id === 'pendientes_pothala' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch('/api/fusion/pothala', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ playerId: player.id, kind: 'pothala' }),
+                                });
+                                const data = (await res.json()) as {
+                                  ok: boolean;
+                                  reason?: string;
+                                  message?: string;
+                                  player?: PlayerState;
+                                };
+                                if (data.ok && data.player) {
+                                  onPlayerSync?.(data.player);
+                                  onToast?.(data.message ?? '¡Fusión Potara activada!', 'success');
+                                  onClose();
+                                } else {
+                                  onToast?.(
+                                    data.reason ?? 'No se pudo activar la Fusión Potara.',
+                                    'warn',
+                                  );
+                                }
+                              } catch {
+                                onToast?.('Error al usar Pendientes Pothala.', 'warn');
+                              }
+                            }}
+                            className="shrink-0 rounded-lg bg-amber-400 px-3.5 py-1.5 font-display text-xs font-bold text-slate-950 shadow hover:bg-amber-300"
+                          >
+                            Usar
+                          </button>
+                        )}
+                        {def.kind === 'key' && def.id !== 'pendientes_pothala' && (
                           <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-300">
                             <Sparkles className="h-3.5 w-3.5" />
                             Clave
@@ -819,16 +855,23 @@ export function InventoryShopModal({
                   </div>
                 </div>
 
-                {/* Tienda de Amuletos (Bùa) - NPC Bà Hạt Mít */}
+                {/* Tienda de Amuletos (Bùa) - Pago con Cristales Divinos */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                    Tienda de Amuletos (Bùa) · NPC Bà Hạt Mít
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                      Tienda de Amuletos (Bùa) · Cristales Divinos
+                    </div>
+                    <div className="flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-950/40 px-2 py-0.5 font-mono-num text-[11px] font-bold text-cyan-200">
+                      <Gem className="h-3.5 w-3.5 text-cyan-300" />
+                      {Math.max(0, Math.round(player.gems ?? 0)).toLocaleString('es-ES')} Cristales
+                    </div>
                   </div>
                   {AMULET_IDS.map((amuletId) => {
                     const def = AMULET_CATALOG[amuletId];
                     const exp = player.activeAmulets?.[amuletId] ?? 0;
                     const remainingMs = Math.max(0, exp - nowEpoch);
                     const isActive = remainingMs > 0;
+                    const ownedGems = Math.max(0, Math.round(player.gems ?? 0));
                     return (
                       <div
                         key={amuletId}
@@ -860,7 +903,7 @@ export function InventoryShopModal({
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={amuletBusy || player.zeni < def.price1h}
+                            disabled={amuletBusy || ownedGems < def.price1h}
                             onClick={async () => {
                               setAmuletBusy(true);
                               try {
@@ -869,13 +912,14 @@ export function InventoryShopModal({
                                 setAmuletBusy(false);
                               }
                             }}
-                            className="rounded-lg bg-amber-500 px-2.5 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500"
+                            className="flex items-center gap-1 rounded-lg bg-cyan-400 px-2.5 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
                           >
-                            1h · {def.price1h.toLocaleString('es-ES')} Z
+                            <Gem className="h-3 w-3" />
+                            1h · {def.price1h}
                           </button>
                           <button
                             type="button"
-                            disabled={amuletBusy || player.zeni < def.price8h}
+                            disabled={amuletBusy || ownedGems < def.price8h}
                             onClick={async () => {
                               setAmuletBusy(true);
                               try {
@@ -884,9 +928,10 @@ export function InventoryShopModal({
                                 setAmuletBusy(false);
                               }
                             }}
-                            className="rounded-lg bg-purple-500 px-2.5 py-1.5 font-display text-[11px] font-bold text-white hover:bg-purple-400 disabled:bg-slate-800 disabled:text-slate-500"
+                            className="flex items-center gap-1 rounded-lg bg-purple-500 px-2.5 py-1.5 font-display text-[11px] font-bold text-white hover:bg-purple-400 disabled:bg-slate-800 disabled:text-slate-500"
                           >
-                            8h · {def.price8h.toLocaleString('es-ES')} Z
+                            <Gem className="h-3 w-3" />
+                            8h · {def.price8h}
                           </button>
                         </div>
                       </div>
@@ -945,7 +990,24 @@ export function InventoryShopModal({
           {tab === 'gems' && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-cyan-400/40 bg-cyan-950/30 p-3 text-xs text-cyan-100">
-                Los <span className="font-bold text-cyan-300">Cristales Divinos</span> son una moneda rara: se consiguen derrotando <span className="font-semibold">Super Bosses (+5)</span>, <span className="font-semibold">Jefes de Zona (+2)</span>, <span className="font-semibold">Jefes de Excursión (+2+)</span>, <span className="font-semibold">Misiones de Jefe (+2)</span> y raramente de <span className="font-semibold">Élites (5%)</span> e <span className="font-semibold">Invasores (35%)</span>.
+                {(() => {
+                  const clk = getGameClockState(nowEpoch);
+                  const claimed = Boolean(
+                    player.dailyActivities?.dateKey === clk.dateKey &&
+                      player.dailyActivities?.dailyMobCrystalClaimed,
+                  );
+                  return (
+                    <>
+                      Los <span className="font-bold text-cyan-300">Cristales Divinos</span> son la moneda suprema del juego: obtienes{' '}
+                      <span className="font-bold text-amber-300">+{DAILY_MOB_CRYSTAL_REWARD} diarios</span> al derrotar 1 enemigo (reinicia a las{' '}
+                      <span className="font-mono-num">00:00</span> · en {clk.resetCountdown} —{' '}
+                      <span className={claimed ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>
+                        {claimed ? 'Reclamado hoy' : 'Disponible hoy'}
+                      </span>
+                      ), además de Super Bosses, Jefes de Zona, Excursiones y Misiones de Jefe. Úsalos para <span className="font-semibold">Amuletos (Bùa)</span> y <span className="font-semibold">Pendientes Pothala</span>.
+                    </>
+                  );
+                })()}
               </div>
               {GEM_SHOP_ITEMS.map((offer) => {
                 const owned = player.gems ?? 0;

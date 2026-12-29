@@ -135,7 +135,7 @@ export function ZoneMapModal({
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
-              <span>16 Sub-zonas</span>
+              <span>20 Áreas (5 por planeta)</span>
             </button>
             <button
               type="button"
@@ -193,6 +193,10 @@ export function ZoneMapModal({
                   })}
                 </div>
 
+                <div className="rounded-xl border border-sky-400/35 bg-sky-950/35 px-3.5 py-2 text-[11px] text-sky-200">
+                  Cada planeta cuenta con <strong>5 áreas de nombre único</strong> conectadas por portales. Para viajar a otro planeta, acércate primero a la <strong>Nave Espacial</strong>.
+                </div>
+
                 {!regionUnlocked && (
                   <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
                     Esta región se desbloquea al derrotar el jefe correspondiente en la historia principal.
@@ -230,6 +234,11 @@ export function ZoneMapModal({
                             <span className="text-slate-400">NPC: {sz.npcName}</span>
                             <span className="text-sky-300">Música: {sz.musicMood}</span>
                             <span className="text-slate-400">Enemigos: {sz.enemiesLabel}</span>
+                            {sz.neighbors.length > 0 && (
+                              <span className="text-amber-300/90">
+                                Portales: {sz.neighbors.map((nId) => SUB_ZONE_MAP[nId]?.name ?? nId).join(' · ')}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <button

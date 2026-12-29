@@ -7,11 +7,18 @@ import {
 } from '../shared/combatMath.ts';
 import {
   COMBAT_CONSTANTS,
+  KAMI_DECK_HEIGHT,
+  KAMI_DECK_WALK_RADIUS,
+  KARIN_DECK_HEIGHT,
+  KARIN_DECK_WALK_RADIUS,
+  KARIN_TOWER_NPC_POS,
+  KARIN_TOWER_POS,
   RACE_CONFIGS,
   URANAI_BABA_POS,
   ZONES,
   getGroundHeight,
 } from '../shared/gameConfig.ts';
+import { SUB_ZONE_MAP } from '../shared/worldExpansion.ts';
 import {
   calcSkillKiCost,
   getNroSkillBySlot,
@@ -21,6 +28,8 @@ import type {
   AmuletDurationKey,
   AmuletId,
   AppearanceConfig,
+  ChatChannel,
+  ChatMessage,
   CombatActionResponse,
   DamageEvent,
   DangerZoneEvent,
@@ -69,10 +78,23 @@ export interface FloatingText {
 }
 
 export interface NearbyPrompt {
-  kind: 'npc' | 'portal' | 'spaceship' | 'altar' | 'dragonball' | 'adventure_npc' | 'uranai_baba';
+  kind:
+    | 'npc'
+    | 'portal'
+    | 'spaceship'
+    | 'altar'
+    | 'dragonball'
+    | 'adventure_npc'
+    | 'uranai_baba'
+    | 'karin_tower'
+    | 'master_override'
+    | 'time_chamber_enter'
+    | 'time_chamber_exit';
   label: string;
   zoneId?: ZoneId;
+  subZoneId?: string;
   ballId?: string;
+  masterInfo?: { name: string; title: string; zoneName: string };
 }
 
 export interface HudCallbacks {
@@ -90,14 +112,43 @@ export interface HudCallbacks {
   onOpenWish: () => void;
   onOpenGranPatriarca?: () => void;
   onOpenClan?: () => void;
-  onOpenMaster?: () => void;
+  onOpenMaster?: (override?: { name: string; title: string; zoneName: string } | null) => void;
   onOpenAdventures?: () => void;
   onOpenUranaiBaba?: () => void;
+  onOpenKarinTower?: () => void;
+  onTowerDeckChange?: (deck: 'ground' | 'karin' | 'kami') => void;
+  onTimeChamberReward?: (ev: { pl: number; potential: number; zeni: number; rareDropText?: string }) => void;
   onSelectRemotePlayer?: (snap: RemotePlayerSnapshot, screenX: number, screenY: number) => void;
   onRadarBalls?: (dots: Array<{ dx: number; dz: number; star: number }>) => void;
   onZoneTransition: (zoneName: string | null) => void;
   onWorldEvent?: (event: import('../shared/types.ts').WorldEventState | null) => void;
   onCastLock?: (state: { name: string; color: string; pct: number; remainingSec: number } | null) => void;
+  onChatMessage?: (msg: ChatMessage) => void;
+  onChatHistory?: (msgs: ChatMessage[]) => void;
+}
+
+interface RemotePlayerEntry {
+  rig: FighterRig;
+  targetPos: THREE.Vector3;
+  targetRot: number;
+  snap: RemotePlayerSnapshot;
+  visualKey: string;
+  plate: THREE.Sprite | null;
+  plateKey: string;
+  shieldMesh: THREE.Mesh | null;
+  shenlongOrbitGroup: THREE.Group | null;
+  savedGiColor: number | null;
+  savedAccentColor: number | null;
+  isMoving: boolean;
+  moveHoldTimer: number;
+  actionTimer: number;
+  actionMax: number;
+  actionKind: 'melee' | 'ki_blast' | 'skill';
+  actionCategory: string;
+  actionColor: string;
+  actionComboStep: number;
+  speechSprite: THREE.Sprite | null;
+  speechUntil: number;
 }
 
 interface ActiveProjectile {
@@ -149,6 +200,11 @@ export class DragonBallEngine {
   private adventureNpcRig: NpcRigResult | null = null;
   private adventureNpcPos: Vec3 = { x: 8, y: 0, z: 7 };
   private uranaiBabaRig: NpcRigResult | null = null;
+  private karinTowerNpcRig: NpcRigResult | null = null;
+  private karinMasterRig: NpcRigResult | null = null;
+  private kamiMasterRig: NpcRigResult | null = null;
+  private kaioMasterRig: NpcRigResult | null = null;
+  private elevatedDeck: 'ground' | 'karin' | 'kami' = 'ground';
   private portalRigs: Array<{ portal: ZonePortal; group: THREE.Group; disc: THREE.Mesh }> = [];
   private mobRigs = new Map<string, { rig: MobRig; state: MobState }>();
   private lootMeshes = new Map<string, { group: THREE.Group; data: LootDrop }>();
@@ -156,7 +212,9 @@ export class DragonBallEngine {
   private dangerZoneMeshes: Array<{ mesh: THREE.Mesh; ring: THREE.Mesh; data: DangerZoneEvent; createdAt: number }> = [];
   private shenlongGroup: THREE.Group | null = null;
   private shenlongUntil = 0;
-  private remotePlayers = new Map<string, { rig: FighterRig; targetPos: THREE.Vector3; targetRot: number; snap: RemotePlayerSnapshot }>();
+  private remotePlayers = new Map<string, RemotePlayerEntry>();
+  private localSpeechSprite: THREE.Sprite | null = null;
+  private localSpeechUntil = 0;
 
   // Player & Discípulo (Fase 11 & 12)
   private playerState: PlayerState | null = null;
@@ -188,6 +246,14 @@ export class DragonBallEngine {
   private attackAnimTimer = 0;
   private attackAnimMax = 0.28;
   private attackComboVis = 0;
+  private kiBlastAnimTimer = 0;
+  private kiBlastAnimMax = 0.38;
+  private kiBlastHand = 0;
+  private chargePulseTimer = 0;
+  private localMeleeReadyAt = 0;
+  private localKiBlastReadyAt = 0;
+  private localChargeReadyAt = 0;
+  private localFlightReadyAt = 0;
   private mobAnimStates = new Map<
     string,
     { timer: number; maxTimer: number; kind: 'melee' | 'ki_blast' | 'skill'; targetPos: THREE.Vector3 }
@@ -237,6 +303,7 @@ export class DragonBallEngine {
   private virtualAscend = false;
   private virtualDescend = false;
   private ws: WebSocket | null = null;
+  private wsReconnectTimer: number | null = null;
   private lastMoveSend = 0;
   private lastChargeSend = 0;
   private lastPickupAttempt = new Map<string, number>();
@@ -431,8 +498,9 @@ export class DragonBallEngine {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const el = e.target as HTMLElement | null;
+    const tag = el?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
 
     const code = e.code;
     const wasHeld = this.held.has(code);
@@ -762,17 +830,23 @@ export class DragonBallEngine {
   }
 
   private connectWebSocket(): void {
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+    if (this.wsReconnectTimer !== null) {
+      window.clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
     }
-    if (!this.playerState) return;
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onclose = null;
+      old.close();
+    }
+    if (!this.playerState || this.destroyed) return;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
     this.ws = ws;
 
     ws.onopen = () => {
-      if (!this.playerState) return;
+      if (!this.playerState || this.ws !== ws) return;
       ws.send(
         JSON.stringify({
           type: 'join',
@@ -792,8 +866,96 @@ export class DragonBallEngine {
     };
 
     ws.onclose = () => {
-      this.ws = null;
+      if (this.ws === ws) {
+        this.ws = null;
+      }
+      if (!this.destroyed && this.mode === 'playing' && this.playerState) {
+        this.wsReconnectTimer = window.setTimeout(() => {
+          this.wsReconnectTimer = null;
+          this.connectWebSocket();
+        }, 1600);
+      }
     };
+  }
+
+  private sendMoveNow(): void {
+    if (!this.ws || this.ws.readyState !== 1 || !this.playerState) return;
+    this.lastMoveSend = performance.now();
+    this.ws.send(
+      JSON.stringify({
+        type: 'move',
+        playerId: this.playerState.id,
+        position: this.playerState.position,
+        rotationY: this.playerState.rotationY,
+        isFlying: this.playerState.isFlying,
+        isCharging: this.isChargingLocal,
+      }),
+    );
+  }
+
+  sendChat(channel: ChatChannel, text: string): boolean {
+    if (!this.playerState) return false;
+    const clean = text.trim().slice(0, 160);
+    if (!clean) return false;
+    if (!this.ws || this.ws.readyState !== 1) {
+      this.cb.onToast('Chat reconectando...', 'warn');
+      return false;
+    }
+    this.ws.send(
+      JSON.stringify({
+        type: 'chat',
+        playerId: this.playerState.id,
+        channel,
+        text: clean,
+      }),
+    );
+    return true;
+  }
+
+  private createSpeechBubbleSprite(text: string): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d')!;
+    canvas.width = 512;
+    canvas.height = 128;
+    const clipped = text.length > 42 ? `${text.slice(0, 39)}...` : text;
+    ctx.font = 'bold 28px "Exo 2", sans-serif';
+    const measured = Math.min(460, Math.max(120, ctx.measureText(clipped).width + 44));
+    const bx = (canvas.width - measured) / 2;
+    const by = 18;
+    const bh = 68;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, measured, bh, 20);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 2 - 11, by + bh - 1);
+    ctx.lineTo(canvas.width / 2, by + bh + 16);
+    ctx.lineTo(canvas.width / 2 + 11, by + bh - 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(clipped, canvas.width / 2, by + bh / 2 + 1, measured - 26);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(4.6, 1.15, 1);
+    sp.position.set(0, 3.65, 0);
+    sp.renderOrder = 15;
+    return sp;
+  }
+
+  private disposeSprite(sp: THREE.Sprite | null): void {
+    if (!sp) return;
+    if (sp.material.map) sp.material.map.dispose();
+    sp.material.dispose();
   }
 
   private handleWsMessage(msg: WsServerMessage): void {
@@ -802,7 +964,7 @@ export class DragonBallEngine {
       this.syncMobs(msg.mobs);
       this.syncLoot(msg.loot);
       if (msg.dragonBalls) this.syncDragonBalls(msg.dragonBalls);
-      if (msg.players.length > 0) this.syncRemotePlayers(msg.players);
+      this.syncRemotePlayers(msg.players);
     } else if (msg.type === 'mob_updated' && msg.mob.zoneId === this.currentZoneId) {
       this.upsertMob(msg.mob);
     } else if (msg.type === 'loot_updated') {
@@ -820,12 +982,8 @@ export class DragonBallEngine {
       this.upsertRemotePlayer(msg.player);
       this.cb.onOnlineCount(1 + this.remotePlayers.size);
     } else if (msg.type === 'player_left') {
-      const rem = this.remotePlayers.get(msg.playerId);
-      if (rem) {
-        this.scene.remove(rem.rig.group);
-        this.remotePlayers.delete(msg.playerId);
-        this.cb.onOnlineCount(1 + this.remotePlayers.size);
-      }
+      this.removeRemotePlayer(msg.playerId);
+      this.cb.onOnlineCount(1 + this.remotePlayers.size);
     } else if (msg.type === 'player_damaged' && msg.playerId === this.playerState.id) {
       this.playerState.stats.hp = msg.hp;
       this.playerState.stats.maxHp = msg.maxHp;
@@ -892,6 +1050,20 @@ export class DragonBallEngine {
       if (msg.toast) {
         this.cb.onToast(msg.toast, 'info');
       }
+    } else if (msg.type === 'time_chamber_reward') {
+      this.playerState = msg.player;
+      this.persistLocal(msg.player);
+      this.cb.onPlayerUpdate(msg.player);
+      this.cb.onTimeChamberReward?.({
+        pl: msg.pl,
+        potential: msg.potential,
+        zeni: msg.zeni,
+        rareDropText: msg.rareDropText,
+      });
+      if (msg.rareDropText) {
+        soundEngine.playLoot();
+        this.cb.onToast(msg.rareDropText, 'success');
+      }
     } else if (msg.type === 'combat_vfx') {
       if (this.playerState && msg.sourceId === `${this.playerState.id}_disciple`) {
         if (msg.vfx === 'disciple_melee') {
@@ -953,6 +1125,66 @@ export class DragonBallEngine {
             }
           }
         }
+      } else if (this.remotePlayers.has(msg.sourceId)) {
+        const rem = this.remotePlayers.get(msg.sourceId)!;
+        const cat = msg.castCategory ?? '';
+        const kind: 'melee' | 'ki_blast' | 'skill' =
+          msg.vfx === 'melee' || cat === 'melee'
+            ? 'melee'
+            : msg.vfx === 'ki_blast' || cat === 'ki_blast'
+              ? 'ki_blast'
+              : 'skill';
+        const durSec = clamp(
+          (msg.castTimeMs ?? (kind === 'melee' ? 280 : kind === 'ki_blast' ? 360 : 580)) / 1000,
+          0.26,
+          1.4,
+        );
+        rem.actionKind = kind;
+        rem.actionCategory =
+          cat ||
+          (msg.vfx === 'beam' || msg.vfx === 'spiral_beam' || msg.vfx === 'super_beam'
+            ? 'beam'
+            : msg.vfx === 'genkidama'
+              ? 'ultimate_aoe'
+              : msg.vfx === 'heal' || msg.vfx === 'regen' || msg.vfx === 'shield'
+                ? 'heal'
+                : msg.vfx === 'melee'
+                  ? 'melee'
+                  : msg.vfx === 'ki_blast'
+                    ? 'ki_blast'
+                    : 'burst');
+        rem.actionColor = msg.color || RACE_CONFIGS[rem.rig.race].auraColor;
+        rem.actionMax = durSec;
+        rem.actionTimer = durSec;
+        if (typeof msg.comboStep === 'number') {
+          rem.actionComboStep = msg.comboStep % 4;
+        } else {
+          rem.actionComboStep = (rem.actionComboStep + 1) % 4;
+        }
+        if (msg.target && rem.rig.group.visible) {
+          const dx = msg.target.x - rem.rig.group.position.x;
+          const dz = msg.target.z - rem.rig.group.position.z;
+          if (Math.hypot(dx, dz) > 0.15) {
+            rem.targetRot = Math.atan2(dx, dz);
+            rem.rig.group.rotation.y = rem.targetRot;
+          }
+          if (kind === 'melee') {
+            if (rem.actionComboStep >= 2) {
+              this.vfx.spawnAfterimage(rem.rig.group, rem.actionColor, 0.22);
+            }
+            this.vfx.spawnSlashArc(rem.rig.group.position, rem.rig.group.rotation.y, rem.actionColor, {
+              heightOffset: rem.actionComboStep === 2 ? 1.55 : rem.actionComboStep === 3 ? 1.75 : 1.25,
+              tiltX: rem.actionComboStep === 3 ? -0.9 : 0,
+              tiltZ: rem.actionComboStep === 1 ? 0.55 : rem.actionComboStep === 0 ? -0.45 : 0.2,
+              startScale: 0.7,
+              endScale: rem.actionComboStep >= 2 ? 2.2 : 1.8,
+              duration: 0.24,
+            });
+          } else if (kind === 'skill' && (msg.vfx === 'transform' || msg.vfx === 'kaioken' || msg.vfx === 'solar_flare' || msg.vfx === 'genkidama' || msg.vfx === 'self_destruct')) {
+            this.vfx.spawnAfterimage(rem.rig.group, rem.actionColor, 0.28);
+            this.vfx.spawnShockwaveRing(rem.rig.group.position, rem.actionColor, { startScale: 0.5, endScale: 4.2, duration: 0.38 });
+          }
+        }
       } else if (this.mobRigs.has(msg.sourceId)) {
         const kind: 'melee' | 'ki_blast' | 'skill' =
           msg.vfx === 'mob_skill'
@@ -971,6 +1203,33 @@ export class DragonBallEngine {
       this.playVfxEvent(msg.vfx, msg.origin, msg.target, msg.color, 0);
     } else if (msg.type === 'world_event_updated') {
       this.cb.onWorldEvent?.(msg.event);
+    } else if (msg.type === 'chat_history') {
+      this.cb.onChatHistory?.(msg.messages);
+    } else if (msg.type === 'chat_message') {
+      this.cb.onChatMessage?.(msg.message);
+      if (msg.message.channel === 'zone' || msg.message.channel === 'global') {
+        const nowMs = Date.now();
+        if (this.playerState && msg.message.senderId === this.playerState.id) {
+          if (this.localSpeechSprite) {
+            this.playerRig.group.remove(this.localSpeechSprite);
+            this.disposeSprite(this.localSpeechSprite);
+          }
+          this.localSpeechSprite = this.createSpeechBubbleSprite(msg.message.text);
+          this.localSpeechUntil = nowMs + 4500;
+          this.playerRig.group.add(this.localSpeechSprite);
+        } else {
+          const rem = this.remotePlayers.get(msg.message.senderId);
+          if (rem) {
+            if (rem.speechSprite) {
+              rem.rig.group.remove(rem.speechSprite);
+              this.disposeSprite(rem.speechSprite);
+            }
+            rem.speechSprite = this.createSpeechBubbleSprite(msg.message.text);
+            rem.speechUntil = nowMs + 4500;
+            rem.rig.group.add(rem.speechSprite);
+          }
+        }
+      }
     }
   }
 
@@ -996,6 +1255,26 @@ export class DragonBallEngine {
       this.scene.remove(this.uranaiBabaRig.group);
       this.uranaiBabaRig = null;
     }
+    if (this.karinTowerNpcRig) {
+      this.scene.remove(this.karinTowerNpcRig.group);
+      this.karinTowerNpcRig = null;
+    }
+    if (this.karinMasterRig) {
+      this.scene.remove(this.karinMasterRig.group);
+      this.karinMasterRig = null;
+    }
+    if (this.kamiMasterRig) {
+      this.scene.remove(this.kamiMasterRig.group);
+      this.kamiMasterRig = null;
+    }
+    if (this.kaioMasterRig) {
+      this.scene.remove(this.kaioMasterRig.group);
+      this.kaioMasterRig = null;
+    }
+    if (this.elevatedDeck !== 'ground') {
+      this.elevatedDeck = 'ground';
+      this.cb.onTowerDeckChange?.('ground');
+    }
     for (const p of this.portalRigs) this.scene.remove(p.group);
     this.portalRigs = [];
     for (const m of this.mobRigs.values()) this.scene.remove(m.rig.group);
@@ -1010,8 +1289,9 @@ export class DragonBallEngine {
       this.scene.remove(dz.ring);
     }
     this.dangerZoneMeshes = [];
-    for (const r of this.remotePlayers.values()) this.scene.remove(r.rig.group);
-    this.remotePlayers.clear();
+    for (const id of [...this.remotePlayers.keys()]) {
+      this.removeRemotePlayer(id);
+    }
     this.clearSkillLock();
     this.fovKick = 0;
     this.vfx.clear();
@@ -1026,8 +1306,13 @@ export class DragonBallEngine {
     this.hemiLight.color.set(zone.hemiSky);
     this.hemiLight.groundColor.set(zone.hemiGround);
 
-    // Build terrain, cliffs, trees, landmarks
-    this.currentWorld = buildZoneWorld(zone, this.renderer.capabilities.getMaxAnisotropy());
+    // Build terrain, cliffs, trees, and area-specific iconic landmarks
+    const activeSubZoneId = this.playerState?.currentSubZoneId ?? 'aldea_aru';
+    this.currentWorld = buildZoneWorld(
+      zone,
+      this.renderer.capabilities.getMaxAnisotropy(),
+      activeSubZoneId,
+    );
     this.scene.add(this.currentWorld.group);
 
     // NPC Master
@@ -1070,8 +1355,68 @@ export class DragonBallEngine {
       this.scene.add(this.uranaiBabaRig.group);
     }
 
+    // Upa · Guardián de la Torre de Karin (Exclusivo de Cumbre de Karin)
+    if (activeSubZoneId === 'torre_karin') {
+      const ktY = getGroundHeight(KARIN_TOWER_NPC_POS.x, KARIN_TOWER_NPC_POS.z, zoneId);
+      this.karinTowerNpcRig = buildNpcRig({
+        id: 'upa_karin',
+        name: 'Upa',
+        title: 'Guardián de la Torre Karin',
+        position: { x: KARIN_TOWER_NPC_POS.x, y: ktY, z: KARIN_TOWER_NPC_POS.z },
+        robeColor: '#0284c7',
+        accentColor: '#facc15',
+        greeting: '¡Desde aquí puedes subir al Santuario de Karin, al Palacio de Kamisama o cruzar hacia Kaiosama!',
+      });
+      this.karinTowerNpcRig.group.position.set(KARIN_TOWER_NPC_POS.x, ktY, KARIN_TOWER_NPC_POS.z);
+      this.scene.add(this.karinTowerNpcRig.group);
+
+      // Maestros de Libros y Técnicas encima de la Torre de Karin y Palacio de Kamisama
+      const tBaseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, zoneId);
+      const karinDeckY = tBaseY + KARIN_DECK_HEIGHT;
+      const kamiDeckY = tBaseY + KAMI_DECK_HEIGHT + 0.36;
+
+      this.karinMasterRig = buildNpcRig({
+        id: 'maestro_karin_tower',
+        name: 'Maestro Karin',
+        title: 'Sabio de la Torre · Libros',
+        position: { x: KARIN_TOWER_POS.x, y: karinDeckY, z: KARIN_TOWER_POS.z - 5.2 },
+        robeColor: '#f8fafc',
+        accentColor: '#38bdf8',
+        greeting: '¡Trae tus libros de habilidad o forja técnicas secretas en lo alto de la Torre de Karin!',
+      });
+      this.karinMasterRig.group.position.set(KARIN_TOWER_POS.x, karinDeckY, KARIN_TOWER_POS.z - 5.2);
+      this.scene.add(this.karinMasterRig.group);
+
+      this.kamiMasterRig = buildNpcRig({
+        id: 'kamisama_tower',
+        name: 'Kamisama',
+        title: 'Guardián de la Tierra · Libros',
+        position: { x: KARIN_TOWER_POS.x - 8.2, y: kamiDeckY, z: KARIN_TOWER_POS.z - 3.6 },
+        robeColor: '#f8fafc',
+        accentColor: '#facc15',
+        greeting: 'Domina tus habilidades aquí o cruza la puerta de la Habitación del Tiempo detrás de mí.',
+      });
+      this.kamiMasterRig.group.position.set(KARIN_TOWER_POS.x - 8.2, kamiDeckY, KARIN_TOWER_POS.z - 3.6);
+      this.scene.add(this.kamiMasterRig.group);
+
+      this.kaioMasterRig = buildNpcRig({
+        id: 'kaiosama_tower',
+        name: 'Kaiosama del Norte',
+        title: 'Maestro Celestial · Libros',
+        position: { x: KARIN_TOWER_POS.x + 8.2, y: kamiDeckY, z: KARIN_TOWER_POS.z - 3.6 },
+        robeColor: '#0284c7',
+        accentColor: '#fde047',
+        greeting: '¡Aprende nuevas técnicas y compra libros de combate en el Palacio de Kamisama!',
+      });
+      this.kaioMasterRig.group.position.set(KARIN_TOWER_POS.x + 8.2, kamiDeckY, KARIN_TOWER_POS.z - 3.6);
+      this.scene.add(this.kaioMasterRig.group);
+    }
+
     // Portals
     this.rebuildPortals();
+    if (this.playerState?.currentSubZoneId) {
+      this.applySubZoneAtmosphere(this.playerState.currentSubZoneId);
+    }
 
     // Fase 10: Dynamic zone music crossfade
     if (this.mode === 'playing') {
@@ -1079,12 +1424,85 @@ export class DragonBallEngine {
     }
   }
 
+  private applySubZoneAtmosphere(subZoneId: string): void {
+    const sz = SUB_ZONE_MAP[subZoneId];
+    if (!sz || !(this.scene.fog instanceof THREE.FogExp2)) return;
+    const baseHex = ZONES[this.currentZoneId]?.fogColor ?? sz.fogHex;
+    const blended = new THREE.Color(baseHex).lerp(new THREE.Color(sz.fogHex), 0.34);
+    this.scene.fog.color.copy(blended);
+  }
+
   private rebuildPortals(): void {
     for (const p of this.portalRigs) this.scene.remove(p.group);
     this.portalRigs = [];
     const zone = ZONES[this.currentZoneId];
+    if (
+      this.currentZoneId === 'excursion_dimensional' ||
+      this.currentZoneId === 'cuartel_patrulla_roja'
+    ) {
+      return;
+    }
+    if (this.currentZoneId === 'habitacion_tiempo') {
+      const exitPortal: ZonePortal = {
+        id: 'ht_exit',
+        targetZoneId: 'montana_paozu',
+        portalKind: 'zone',
+        label: 'Salir al Palacio de Kamisama',
+        position: { x: 0, y: 0, z: 14 },
+        color: '#38bdf8',
+        requiredPL: 0,
+      };
+      const built = buildPortalRig(exitPortal, true);
+      built.group.position.set(exitPortal.position.x, 0, exitPortal.position.z);
+      this.scene.add(built.group);
+      this.portalRigs.push({ portal: exitPortal, ...built });
+      return;
+    }
+
+    const currentSubId = this.playerState?.currentSubZoneId ?? 'aldea_aru';
+    const currentSub = SUB_ZONE_MAP[currentSubId];
+    if (!currentSub) return;
+
     const pl = this.playerState?.powerLevel ?? 100;
-    for (const portal of zone.portals) {
+    const dynamicPortals: ZonePortal[] = [];
+    const forwardNeighbors = currentSub.neighbors
+      .map((id) => SUB_ZONE_MAP[id])
+      .filter((nb) => nb && nb.regionId === currentSub.regionId && nb.tier > currentSub.tier);
+    const backNeighbors = currentSub.neighbors
+      .map((id) => SUB_ZONE_MAP[id])
+      .filter((nb) => nb && nb.regionId === currentSub.regionId && nb.tier < currentSub.tier);
+
+    forwardNeighbors.forEach((nb, idx) => {
+      if (!nb) return;
+      const xOffset = forwardNeighbors.length > 1 ? (idx - (forwardNeighbors.length - 1) / 2) * 14 : 0;
+      dynamicPortals.push({
+        id: `area_${currentSub.id}_to_${nb.id}`,
+        targetZoneId: nb.zoneId,
+        targetSubZoneId: nb.id,
+        portalKind: 'area',
+        label: nb.name,
+        position: { x: xOffset, y: 0, z: -56 },
+        color: nb.ambientHex || '#f59e0b',
+        requiredPL: nb.minPL,
+      });
+    });
+
+    backNeighbors.forEach((nb, idx) => {
+      if (!nb) return;
+      const xOffset = backNeighbors.length > 1 ? (idx - (backNeighbors.length - 1) / 2) * 14 : 0;
+      dynamicPortals.push({
+        id: `area_${currentSub.id}_to_${nb.id}`,
+        targetZoneId: nb.zoneId,
+        targetSubZoneId: nb.id,
+        portalKind: 'area',
+        label: nb.name,
+        position: { x: xOffset, y: 0, z: 60 },
+        color: '#22c55e',
+        requiredPL: nb.minPL,
+      });
+    });
+
+    for (const portal of dynamicPortals) {
       const unlocked = pl >= portal.requiredPL;
       const built = buildPortalRig(portal, unlocked);
       const py = getGroundHeight(portal.position.x, portal.position.z, zone.id);
@@ -1100,6 +1518,15 @@ export class DragonBallEngine {
 
   private upsertMob(mob: MobState): void {
     let entry = this.mobRigs.get(mob.instanceId);
+    const needsRebuild =
+      entry &&
+      (Boolean(entry.state.isSuperVariant) !== Boolean(mob.isSuperVariant) ||
+        Math.abs(entry.state.scale - mob.scale) > 0.05);
+    if (needsRebuild && entry) {
+      this.scene.remove(entry.rig.group);
+      this.mobRigs.delete(mob.instanceId);
+      entry = undefined;
+    }
     if (!entry) {
       const rig = buildMobRig(mob);
       rig.group.position.set(mob.position.x, mob.position.y, mob.position.z);
@@ -1267,30 +1694,153 @@ export class DragonBallEngine {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
   }
 
+  private removeRemotePlayer(playerId: string): void {
+    const rem = this.remotePlayers.get(playerId);
+    if (!rem) return;
+    this.disposeSprite(rem.plate);
+    this.disposeSprite(rem.speechSprite);
+    this.scene.remove(rem.rig.group);
+    this.remotePlayers.delete(playerId);
+  }
+
+  private computeRemoteVisualKey(snap: RemotePlayerSnapshot): string {
+    return JSON.stringify([
+      snap.race,
+      snap.appearance?.skinIndex ?? 0,
+      snap.appearance?.hairColorIndex ?? 0,
+      snap.appearance?.outfitIndex ?? 0,
+      snap.equipped ?? {},
+      snap.equipmentMeta ?? {},
+    ]);
+  }
+
+  private updateRemoteNameplate(entry: RemotePlayerEntry): void {
+    const snap = entry.snap;
+    const displayName = snap.fusionActive && snap.fusionName ? snap.fusionName : snap.name;
+    const tag = snap.clanTag ? `[${snap.clanTag}] ` : '';
+    const line = `${tag}${displayName}`;
+    const sub = snap.supremeTitle
+      ? 'Campeón Supremo'
+      : snap.fusionActive
+        ? snap.fusionKind === 'dance'
+          ? 'Fusión Metamoru'
+          : 'Fusión Pothala'
+        : RACE_CONFIGS[snap.race].name;
+    const color = snap.supremeTitle
+      ? '#facc15'
+      : snap.fusionActive
+        ? '#38bdf8'
+        : snap.clanTag
+          ? '#a7f3d0'
+          : '#e2e8f0';
+    const key = `${line}|${sub}|${color}`;
+    if (entry.plateKey === key && entry.plate) return;
+    if (entry.plate) {
+      entry.rig.group.remove(entry.plate);
+      this.disposeSprite(entry.plate);
+    }
+    const sp = createNameplateSprite(line, sub, color);
+    sp.position.set(0, 2.85, 0);
+    sp.scale.set(3.2, 0.78, 1);
+    entry.rig.group.add(sp);
+    entry.plate = sp;
+    entry.plateKey = key;
+  }
+
   private syncRemotePlayers(players: RemotePlayerSnapshot[]): void {
-    for (const p of players) this.upsertRemotePlayer(p);
+    const incomingIds = new Set<string>();
+    for (const p of players) {
+      if (this.playerState && p.id === this.playerState.id) continue;
+      if (p.zoneId !== this.currentZoneId) continue;
+      incomingIds.add(p.id);
+      this.upsertRemotePlayer(p);
+    }
+    for (const id of [...this.remotePlayers.keys()]) {
+      if (!incomingIds.has(id)) {
+        this.removeRemotePlayer(id);
+      }
+    }
+    this.cb.onOnlineCount(1 + this.remotePlayers.size);
   }
 
   private upsertRemotePlayer(snap: RemotePlayerSnapshot): void {
-    if (snap.zoneId !== this.currentZoneId) return;
     if (this.playerState && snap.id === this.playerState.id) return;
+    if (snap.zoneId !== this.currentZoneId) {
+      this.removeRemotePlayer(snap.id);
+      return;
+    }
+    const visualKey = this.computeRemoteVisualKey(snap);
     let entry = this.remotePlayers.get(snap.id);
     if (!entry) {
       const rig = buildFighterRig(snap.race, snap.appearance);
+      applyAppearanceToRig(rig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
       rig.group.position.set(snap.position.x, snap.position.y, snap.position.z);
+      rig.group.rotation.y = snap.rotationY;
       this.scene.add(rig.group);
       entry = {
         rig,
         targetPos: new THREE.Vector3(snap.position.x, snap.position.y, snap.position.z),
         targetRot: snap.rotationY,
         snap,
+        visualKey,
+        plate: null,
+        plateKey: '',
+        shieldMesh: null,
+        shenlongOrbitGroup: null,
+        savedGiColor: null,
+        savedAccentColor: null,
+        isMoving: false,
+        moveHoldTimer: 0,
+        actionTimer: 0,
+        actionMax: 0.3,
+        actionKind: 'melee',
+        actionCategory: '',
+        actionColor: RACE_CONFIGS[snap.race].auraColor,
+        actionComboStep: 0,
+        speechSprite: null,
+        speechUntil: 0,
       };
+      this.updateRemoteNameplate(entry);
       this.remotePlayers.set(snap.id, entry);
-    } else {
-      entry.targetPos.set(snap.position.x, snap.position.y, snap.position.z);
-      entry.targetRot = snap.rotationY;
-      entry.snap = snap;
+      return;
     }
+
+    const oldRace = entry.snap.race;
+    entry.targetPos.set(snap.position.x, snap.position.y, snap.position.z);
+    entry.targetRot = snap.rotationY;
+    entry.snap = snap;
+
+    if (oldRace !== snap.race) {
+      const pos = entry.rig.group.position.clone();
+      const rot = entry.rig.group.rotation.y;
+      const oldSpeech = entry.speechSprite;
+      if (oldSpeech) entry.rig.group.remove(oldSpeech);
+      this.disposeSprite(entry.plate);
+      this.scene.remove(entry.rig.group);
+
+      const newRig = buildFighterRig(snap.race, snap.appearance);
+      applyAppearanceToRig(newRig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
+      newRig.group.position.copy(pos);
+      newRig.group.rotation.y = rot;
+      this.scene.add(newRig.group);
+      entry.rig = newRig;
+      entry.plate = null;
+      entry.plateKey = '';
+      entry.shieldMesh = null;
+      entry.shenlongOrbitGroup = null;
+      entry.savedGiColor = null;
+      entry.savedAccentColor = null;
+      if (oldSpeech && Date.now() < entry.speechUntil) {
+        newRig.group.add(oldSpeech);
+      }
+      entry.visualKey = visualKey;
+    } else if (entry.visualKey !== visualKey) {
+      entry.savedGiColor = null;
+      entry.savedAccentColor = null;
+      applyAppearanceToRig(entry.rig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
+      entry.visualKey = visualKey;
+    }
+    this.updateRemoteNameplate(entry);
   }
 
   setVirtualMove(x: number, y: number): void {
@@ -1335,10 +1885,17 @@ export class DragonBallEngine {
 
   toggleFlight(): void {
     if (!this.playerState || this.playerState.isDead || this.skillLockTimer > 0) return;
+    const now = Date.now();
+    if (now < this.localFlightReadyAt) return;
     if (!this.playerState.isFlying && this.playerState.stats.ki < 8) {
       this.cb.onToast('Ki insuficiente para volar.', 'warn');
       return;
     }
+    this.localFlightReadyAt = now + COMBAT_CONSTANTS.FLIGHT_COOLDOWN_MS;
+    this.playerState.actionCooldowns = {
+      ...this.playerState.actionCooldowns,
+      flightUntil: this.localFlightReadyAt,
+    };
     this.playerState.isFlying = !this.playerState.isFlying;
     if (this.playerState.isFlying) {
       this.setCharging(false);
@@ -1349,22 +1906,54 @@ export class DragonBallEngine {
       this.cb.onToast('Vuelo desactivado.', 'info');
     }
     this.cb.onPlayerUpdate({ ...this.playerState });
+    this.sendMoveNow();
   }
 
   setCharging(active: boolean): void {
     if (!this.playerState) return;
-    if (active && (this.playerState.isDead || this.skillLockTimer > 0)) return;
-    if (active && this.playerState.isFlying) {
-      this.playerState.isFlying = false;
+    if (!active && !this.isChargingLocal) return;
+    const now = Date.now();
+    if (active) {
+      if (this.playerState.isDead || this.skillLockTimer > 0) return;
+      if (this.isChargingLocal) return;
+      if (now < this.localChargeReadyAt) return;
+      if (this.playerState.isFlying) {
+        this.playerState.isFlying = false;
+      }
+      this.chargePulseTimer = 0.05;
+    } else {
+      this.localChargeReadyAt = now + COMBAT_CONSTANTS.CHARGE_COOLDOWN_MS;
+      this.playerState.actionCooldowns = {
+        ...this.playerState.actionCooldowns,
+        chargeUntil: this.localChargeReadyAt,
+      };
     }
     this.isChargingLocal = active;
     this.playerState.isCharging = active;
     soundEngine.setChargeHum(active);
+    this.cb.onPlayerUpdate({ ...this.playerState });
+    this.sendMoveNow();
     void fetch('/api/charge/tick', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ playerId: this.playerState.id, isCharging: active }),
-    });
+    })
+      .then((r) => r.json())
+      .then((data: { ok?: boolean; player?: PlayerState }) => {
+        if (!this.playerState) return;
+        if (data.ok === false && active) {
+          this.isChargingLocal = false;
+          this.playerState.isCharging = false;
+          soundEngine.setChargeHum(false);
+          if (data.player?.actionCooldowns?.chargeUntil) {
+            this.localChargeReadyAt = Math.max(this.localChargeReadyAt, data.player.actionCooldowns.chargeUntil);
+          }
+          this.cb.onPlayerUpdate({ ...this.playerState });
+        }
+      })
+      .catch(() => {
+        // ignore transient errors
+      });
   }
 
   private cycleTarget(): void {
@@ -1507,11 +2096,64 @@ export class DragonBallEngine {
       }
     }
 
-    // Check Portals
-    for (const portal of zone.portals) {
+    // Inside Habitación del Tiempo: exit portal back to Cumbre de Karin
+    if (this.currentZoneId === 'habitacion_tiempo') {
+      if (Math.hypot(pPos.x, pPos.z - 14) < 6.8) {
+        void this.exitTimeChamber();
+        return;
+      }
+      this.triggerDash();
+      return;
+    }
+
+    // Check Upa / Maestro Karin / Kamisama / Kaiosama / Puerta Habitación del Tiempo
+    if (this.playerState.currentSubZoneId === 'torre_karin') {
+      if (this.elevatedDeck === 'karin') {
+        if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 5.2)) < 5.8) {
+          this.cb.onOpenMaster?.({
+            name: 'Maestro Karin',
+            title: 'Sabio de la Torre Sagrada',
+            zoneName: 'Santuario de Karin',
+          });
+          return;
+        }
+      } else if (this.elevatedDeck === 'kami') {
+        if (Math.hypot(pPos.x - (KARIN_TOWER_POS.x - 8.2), pPos.z - (KARIN_TOWER_POS.z - 3.6)) < 5.5) {
+          this.cb.onOpenMaster?.({
+            name: 'Kamisama',
+            title: 'Guardián de la Tierra',
+            zoneName: 'Palacio de Kamisama',
+          });
+          return;
+        }
+        if (Math.hypot(pPos.x - (KARIN_TOWER_POS.x + 8.2), pPos.z - (KARIN_TOWER_POS.z - 3.6)) < 5.5) {
+          this.cb.onOpenMaster?.({
+            name: 'Kaiosama del Norte',
+            title: 'Maestro Celestial',
+            zoneName: 'Palacio de Kamisama',
+          });
+          return;
+        }
+        if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 12.8)) < 6.0) {
+          void this.enterTimeChamber();
+          return;
+        }
+      } else if (Math.hypot(pPos.x - KARIN_TOWER_NPC_POS.x, pPos.z - KARIN_TOWER_NPC_POS.z) < 6.8) {
+        this.cb.onOpenKarinTower?.();
+        return;
+      }
+    }
+
+    // Check dynamic intra-planet area portals
+    for (const p of this.portalRigs) {
+      const portal = p.portal;
       const d = Math.hypot(pPos.x - portal.position.x, pPos.z - portal.position.z);
       if (d < 6.8) {
-        void this.travelZone(portal.targetZoneId);
+        if (portal.targetSubZoneId) {
+          void this.travelSubZone(portal.targetSubZoneId);
+        } else {
+          void this.travelZone(portal.targetZoneId);
+        }
         return;
       }
     }
@@ -1521,7 +2163,19 @@ export class DragonBallEngine {
 
   async triggerMelee(): Promise<void> {
     if (!this.playerState || this.playerState.isDead || this.playerState.stats.hp <= 0 || this.skillLockTimer > 0) return;
+    if (this.currentZoneId === 'habitacion_tiempo') {
+      this.cb.onToast('Habitación del Tiempo: zona AFK pacífica sin combate.', 'info');
+      return;
+    }
+    const now = Date.now();
+    if (now < this.localMeleeReadyAt) return;
     this.setCharging(false);
+    this.localMeleeReadyAt = now + COMBAT_CONSTANTS.MELEE_COOLDOWN_MS;
+    this.playerState.actionCooldowns = {
+      ...this.playerState.actionCooldowns,
+      meleeUntil: this.localMeleeReadyAt,
+    };
+    this.cb.onPlayerUpdate({ ...this.playerState });
     const target = this.getOrAutoTarget(COMBAT_CONSTANTS.MELEE_RANGE + 5);
     this.attackComboVis = (this.attackComboVis + 1) % 4;
     const step = this.attackComboVis;
@@ -1561,13 +2215,54 @@ export class DragonBallEngine {
 
   async triggerKiBlast(): Promise<void> {
     if (!this.playerState || this.playerState.isDead || this.playerState.stats.hp <= 0 || this.skillLockTimer > 0) return;
+    if (this.currentZoneId === 'habitacion_tiempo') {
+      this.cb.onToast('Habitación del Tiempo: zona AFK pacífica sin combate.', 'info');
+      return;
+    }
+    const now = Date.now();
+    if (now < this.localKiBlastReadyAt) return;
+    if (this.playerState.stats.ki < COMBAT_CONSTANTS.KI_BLAST_COST) {
+      this.cb.onToast('Ki insuficiente. Mantén C para recargar.', 'warn');
+      return;
+    }
     this.setCharging(false);
+    this.localKiBlastReadyAt = now + COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS;
+    this.playerState.actionCooldowns = {
+      ...this.playerState.actionCooldowns,
+      kiBlastUntil: this.localKiBlastReadyAt,
+    };
+    this.cb.onPlayerUpdate({ ...this.playerState });
+
     const target = this.getOrAutoTarget(COMBAT_CONSTANTS.KI_BLAST_RANGE);
     if (target) {
       const dx = target.position.x - this.playerRig.group.position.x;
       const dz = target.position.z - this.playerRig.group.position.z;
       this.playerRig.group.rotation.y = Math.atan2(dx, dz);
     }
+
+    // Dragon Ball palm-thrust Ki blast animation + muzzle flash
+    this.kiBlastHand = (this.kiBlastHand + 1) % 2;
+    this.kiBlastAnimMax = 0.38;
+    this.kiBlastAnimTimer = this.kiBlastAnimMax;
+    const yaw = this.playerRig.group.rotation.y;
+    const blastColor = RACE_CONFIGS[this.playerState.race].kiBlastColor;
+    const handSide = this.kiBlastHand === 0 ? 0.34 : -0.34;
+    const handPos = {
+      x: this.playerRig.group.position.x + Math.sin(yaw) * 1.15 + Math.cos(yaw) * handSide,
+      y: this.playerRig.group.position.y + 1.38,
+      z: this.playerRig.group.position.z + Math.cos(yaw) * 1.15 - Math.sin(yaw) * handSide,
+    };
+    this.vfx.spawnShockwaveRing(handPos, blastColor, {
+      startScale: 0.16,
+      endScale: 1.25,
+      duration: 0.22,
+      vertical: true,
+      yaw,
+      heightOffset: 0,
+    });
+    this.vfx.spawnImpactSparks(handPos, blastColor, 6, 8, 0);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.12);
+
     await this.sendCombatAction({
       action: 'ki_blast',
       targetMobId: target?.instanceId,
@@ -1580,6 +2275,7 @@ export class DragonBallEngine {
     this.skillLockCategory = '';
     this.skillLockName = '';
     this.skillLockColor = '#38bdf8';
+    this.kiBlastAnimTimer = 0;
     this.pendingSkillCast = null;
     this.vfx.clearChargeEffect();
     this.cb.onCastLock?.(null);
@@ -2262,13 +2958,154 @@ export class DragonBallEngine {
     }
   }
 
-  async travelSubZone(subZoneId: string): Promise<boolean> {
+  async enterTimeChamber(): Promise<boolean> {
+    if (!this.playerState) return false;
+    try {
+      const res = await fetch('/api/time-chamber/enter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+        players?: RemotePlayerSnapshot[];
+      };
+      if (!data.ok || !data.player) {
+        this.cb.onToast(data.reason ?? 'No se pudo entrar a la Habitación del Tiempo.', 'warn');
+        return false;
+      }
+      soundEngine.playDash();
+      this.cb.onZoneTransition('Habitación del Tiempo');
+      window.setTimeout(() => {
+        if (!data.player || this.destroyed) return;
+        this.playerState = data.player;
+        this.elevatedDeck = 'ground';
+        this.cb.onTowerDeckChange?.('ground');
+        this.playerRig.group.position.set(
+          data.player.position.x,
+          data.player.position.y,
+          data.player.position.z,
+        );
+        this.loadZoneVisuals('habitacion_tiempo');
+        this.syncMobs([]);
+        this.syncLoot([]);
+        this.syncDragonBalls([]);
+        if (data.players) this.syncRemotePlayers(data.players);
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        if (data.message) this.cb.onToast(data.message, 'success');
+      }, 280);
+      window.setTimeout(() => this.cb.onZoneTransition(null), 900);
+      return true;
+    } catch {
+      this.cb.onToast('Error al entrar a la Habitación del Tiempo.', 'warn');
+      return false;
+    }
+  }
+
+  async exitTimeChamber(): Promise<boolean> {
+    if (!this.playerState) return false;
+    try {
+      const res = await fetch('/api/time-chamber/exit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+        mobs?: MobState[];
+        loot?: LootDrop[];
+        dragonBalls?: WorldDragonBall[];
+        players?: RemotePlayerSnapshot[];
+      };
+      if (!data.ok || !data.player) {
+        this.cb.onToast(data.reason ?? 'No se pudo salir.', 'warn');
+        return false;
+      }
+      soundEngine.playDash();
+      this.cb.onZoneTransition('Cumbre de Karin');
+      window.setTimeout(() => {
+        if (!data.player || this.destroyed) return;
+        this.playerState = data.player;
+        this.playerRig.group.position.set(
+          data.player.position.x,
+          data.player.position.y,
+          data.player.position.z,
+        );
+        this.loadZoneVisuals(data.player.zoneId);
+        if (data.mobs) this.syncMobs(data.mobs);
+        if (data.loot) this.syncLoot(data.loot);
+        if (data.dragonBalls) this.syncDragonBalls(data.dragonBalls);
+        if (data.players) this.syncRemotePlayers(data.players);
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        if (data.message) this.cb.onToast(data.message, 'info');
+      }, 280);
+      window.setTimeout(() => this.cb.onZoneTransition(null), 900);
+      return true;
+    } catch {
+      this.cb.onToast('Error al salir de la Habitación del Tiempo.', 'warn');
+      return false;
+    }
+  }
+
+  ascendTowerDeck(deck: 'ground' | 'karin' | 'kami'): void {
+    if (!this.playerState || this.playerState.currentSubZoneId !== 'torre_karin') return;
+    const baseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, this.currentZoneId);
+    this.elevatedDeck = deck;
+    this.cb.onTowerDeckChange?.(deck);
+    this.velY = 0;
+    this.playerState.isFlying = false;
+    if (deck === 'karin') {
+      const nextPos = { x: KARIN_TOWER_POS.x, y: baseY + KARIN_DECK_HEIGHT + 0.1, z: KARIN_TOWER_POS.z + 10.5 };
+      this.playerRig.group.position.set(nextPos.x, nextPos.y, nextPos.z);
+      this.playerState.position = { ...nextPos };
+      soundEngine.playDash();
+      this.cb.onToast('¡Ascendiste al Santuario de Karin!', 'success');
+    } else if (deck === 'kami') {
+      const nextPos = { x: KARIN_TOWER_POS.x, y: baseY + KAMI_DECK_HEIGHT + 0.1, z: KARIN_TOWER_POS.z + 13.5 };
+      this.playerRig.group.position.set(nextPos.x, nextPos.y, nextPos.z);
+      this.playerState.position = { ...nextPos };
+      soundEngine.playDash();
+      this.cb.onToast('¡Llegaste al Palacio de Kamisama!', 'success');
+    } else {
+      const gy = getGroundHeight(KARIN_TOWER_NPC_POS.x, KARIN_TOWER_NPC_POS.z + 4, this.currentZoneId);
+      const nextPos = { x: KARIN_TOWER_NPC_POS.x, y: gy, z: KARIN_TOWER_NPC_POS.z + 4 };
+      this.playerRig.group.position.set(nextPos.x, nextPos.y, nextPos.z);
+      this.playerState.position = { ...nextPos };
+      soundEngine.playDash();
+      this.cb.onToast('Descendiste a Cumbre de Karin.', 'info');
+    }
+    const playerId = this.playerState.id;
+    void fetch('/api/tower/deck', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId, deck }),
+    })
+      .then((res) => res.json() as Promise<{ ok: boolean; player?: PlayerState; reason?: string }>)
+      .then((data) => {
+        if (!data.ok || !data.player || this.destroyed || !this.playerState) return;
+        if (this.elevatedDeck !== deck) return;
+        this.playerState = { ...this.playerState, position: data.player.position, isFlying: false };
+      })
+      .catch(() => {
+        // Silently ignore transient network issues; next deck change resyncs.
+      });
+  }
+
+  async travelSubZone(subZoneId: string, viaKarinTower = false): Promise<boolean> {
     if (!this.playerState) return false;
     try {
       const res = await fetch('/api/world/subzone/travel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: this.playerState.id, subZoneId }),
+        body: JSON.stringify({ playerId: this.playerState.id, subZoneId, viaKarinTower }),
       });
       const data = (await res.json()) as {
         ok: boolean;
@@ -2284,17 +3121,8 @@ export class DragonBallEngine {
         this.cb.onToast(data.reason ?? 'Sub-zona bloqueada.', 'warn');
         return false;
       }
-      const changed3DZone = data.player.zoneId !== this.playerState.zoneId;
       const destLabel = data.subZoneName ?? ZONES[data.player.zoneId].name;
       soundEngine.playDash();
-
-      if (!changed3DZone) {
-        this.playerState = data.player;
-        this.persistLocal(data.player);
-        this.cb.onPlayerUpdate(data.player);
-        this.cb.onToast(`Entraste a ${destLabel}.`, 'success');
-        return true;
-      }
 
       this.cb.onZoneTransition(destLabel);
       window.setTimeout(() => {
@@ -2313,10 +3141,10 @@ export class DragonBallEngine {
         this.persistLocal(data.player);
         this.cb.onPlayerUpdate(data.player);
         this.cb.onToast(`Entraste a ${destLabel}.`, 'success');
-      }, 320);
+      }, 280);
       window.setTimeout(() => {
         this.cb.onZoneTransition(null);
-      }, 980);
+      }, 880);
       return true;
     } catch {
       this.cb.onToast('Error al viajar a la sub-zona.', 'warn');
@@ -2483,6 +3311,16 @@ export class DragonBallEngine {
       const data = (await res.json()) as CombatActionResponse;
       if (data.player) {
         const oldPL = this.playerState.powerLevel;
+        const srvCd = data.player.actionCooldowns ?? {};
+        if (srvCd.meleeUntil) this.localMeleeReadyAt = Math.max(this.localMeleeReadyAt, srvCd.meleeUntil);
+        if (srvCd.kiBlastUntil) this.localKiBlastReadyAt = Math.max(this.localKiBlastReadyAt, srvCd.kiBlastUntil);
+        if (srvCd.chargeUntil) this.localChargeReadyAt = Math.max(this.localChargeReadyAt, srvCd.chargeUntil);
+        data.player.actionCooldowns = {
+          meleeUntil: this.localMeleeReadyAt || undefined,
+          kiBlastUntil: this.localKiBlastReadyAt || undefined,
+          chargeUntil: this.localChargeReadyAt || undefined,
+          flightUntil: this.localFlightReadyAt || undefined,
+        };
         this.playerState = data.player;
         this.persistLocal(data.player);
         this.cb.onPlayerUpdate(data.player);
@@ -3091,16 +3929,30 @@ export class DragonBallEngine {
       );
     }
 
-    // Clamp to natural outdoor cliff radius
-    const distFromCenter = Math.hypot(pPos.x, pPos.z);
-    if (distFromCenter > zone.radius - 3) {
-      const s = (zone.radius - 3) / distFromCenter;
-      pPos.x *= s;
-      pPos.z *= s;
+    // Clamp to elevated Karin/Kami sky deck OR natural outdoor cliff radius
+    let groundY = getGroundHeight(pPos.x, pPos.z, zone.id);
+    if (this.elevatedDeck !== 'ground' && this.playerState?.currentSubZoneId === 'torre_karin') {
+      const deckRadius = this.elevatedDeck === 'kami' ? KAMI_DECK_WALK_RADIUS : KARIN_DECK_WALK_RADIUS;
+      const dx = pPos.x - KARIN_TOWER_POS.x;
+      const dz = pPos.z - KARIN_TOWER_POS.z;
+      const dDeck = Math.hypot(dx, dz);
+      if (dDeck > deckRadius) {
+        const sc = deckRadius / dDeck;
+        pPos.x = KARIN_TOWER_POS.x + dx * sc;
+        pPos.z = KARIN_TOWER_POS.z + dz * sc;
+      }
+      const towerBaseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, zone.id);
+      groundY = towerBaseY + (this.elevatedDeck === 'kami' ? KAMI_DECK_HEIGHT : KARIN_DECK_HEIGHT);
+    } else {
+      const distFromCenter = Math.hypot(pPos.x, pPos.z);
+      if (distFromCenter > zone.radius - 3) {
+        const s = (zone.radius - 3) / distFromCenter;
+        pPos.x *= s;
+        pPos.z *= s;
+      }
     }
 
     // Vertical physics (Ground / Double Jump / Free 3D Flight)
-    const groundY = getGroundHeight(pPos.x, pPos.z, zone.id);
     if (player.isFlying) {
       const ascend = this.skillLockTimer <= 0 && (this.held.has('Space') || this.virtualAscend) ? 1 : 0;
       const descend =
@@ -3128,7 +3980,7 @@ export class DragonBallEngine {
       }
     }
 
-    // Smooth local Ki charge & transformation drain visual sync
+    // Smooth local Ki charge & transformation drain visual sync + Goku power-up shockwave rings
     if (this.isChargingLocal) {
       const cfg = RACE_CONFIGS[player.race];
       player.stats.ki = Math.min(
@@ -3139,6 +3991,19 @@ export class DragonBallEngine {
         player.stats.maxHp,
         player.stats.hp + player.stats.maxHp * COMBAT_CONSTANTS.CHARGE_HP_PERCENT_PER_SEC * dt,
       );
+      this.chargePulseTimer -= dt;
+      if (this.chargePulseTimer <= 0) {
+        this.chargePulseTimer = 0.42;
+        const pCol = player.transformed ? cfg.transformation.auraColor : cfg.auraColor;
+        this.vfx.spawnShockwaveRing(pPos, pCol, {
+          startScale: 0.55,
+          endScale: 3.4,
+          duration: 0.36,
+          heightOffset: 0.14,
+        });
+        this.vfx.spawnImpactSparks(pPos, pCol, 5, 7, 0.3);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
+      }
     } else if (!player.isFlying && !player.transformed) {
       player.stats.ki = Math.min(player.stats.maxKi, player.stats.ki + player.stats.maxKi * 0.025 * dt);
     }
@@ -3343,11 +4208,55 @@ export class DragonBallEngine {
       entry.rig.hpFill.position.x = -(1 - ratio) * 0.84;
     }
 
-    // 4. Remote players interpolation
+    // 4. Remote players interpolation, sub-zone isolation, real-time gear/buffs/actions & speech bubbles
+    const localSubZone = player.currentSubZoneId ?? 'aldea_aru';
     for (const rem of this.remotePlayers.values()) {
-      rem.rig.group.position.lerp(rem.targetPos, 1 - Math.exp(-10 * dt));
-      rem.rig.group.rotation.y = lerpAngle(rem.rig.group.rotation.y, rem.targetRot, 1 - Math.exp(-10 * dt));
-      this.animateFighterRig(rem.rig, rem.snap.isCharging, rem.snap.transformed, rem.snap.isFlying, false, true, dt);
+      const sameSubZone = !rem.snap.currentSubZoneId || rem.snap.currentSubZoneId === localSubZone;
+      const shouldShow = sameSubZone && !rem.snap.isDead;
+      rem.rig.group.visible = shouldShow;
+      if (rem.speechSprite && Date.now() >= rem.speechUntil) {
+        rem.rig.group.remove(rem.speechSprite);
+        this.disposeSprite(rem.speechSprite);
+        rem.speechSprite = null;
+      }
+      if (!shouldShow) continue;
+
+      const distToTarget = rem.rig.group.position.distanceTo(rem.targetPos);
+      if (distToTarget > 18) {
+        // Snap immediately on teleports / tower deck changes
+        rem.rig.group.position.copy(rem.targetPos);
+        rem.moveHoldTimer = 0;
+        rem.isMoving = false;
+      } else {
+        const horizDist = Math.hypot(
+          rem.targetPos.x - rem.rig.group.position.x,
+          rem.targetPos.z - rem.rig.group.position.z,
+        );
+        if (horizDist > 0.06) {
+          rem.moveHoldTimer = 0.14;
+        } else {
+          rem.moveHoldTimer = Math.max(0, rem.moveHoldTimer - dt);
+        }
+        rem.isMoving = rem.moveHoldTimer > 0;
+        rem.rig.group.position.lerp(rem.targetPos, 1 - Math.exp(-12 * dt));
+      }
+      rem.rig.group.rotation.y = lerpAngle(rem.rig.group.rotation.y, rem.targetRot, 1 - Math.exp(-14 * dt));
+      this.animateFighterRig(
+        rem.rig,
+        rem.snap.isCharging,
+        rem.snap.transformed,
+        rem.snap.isFlying,
+        false,
+        rem.isMoving,
+        dt,
+        rem,
+      );
+    }
+
+    if (this.localSpeechSprite && Date.now() >= this.localSpeechUntil) {
+      this.playerRig.group.remove(this.localSpeechSprite);
+      this.disposeSprite(this.localSpeechSprite);
+      this.localSpeechSprite = null;
     }
 
     // 4b. Fase 12: Local Discípulo (Đệ Tử) 3D avatar follow/chase smoothing & combat animations
@@ -3450,6 +4359,19 @@ export class DragonBallEngine {
     animateNpcRig(this.npcRig, 2.1, 0);
     animateNpcRig(this.adventureNpcRig, -2.2, 1.4);
     animateNpcRig(this.uranaiBabaRig, 2.6, 2.7);
+    animateNpcRig(this.karinTowerNpcRig, 1.9, 0.9);
+    animateNpcRig(this.karinMasterRig, 2.0, 1.6);
+    animateNpcRig(this.kamiMasterRig, 1.6, 2.2);
+    animateNpcRig(this.kaioMasterRig, 2.4, 3.1);
+    if (this.currentWorld?.animatedProps) {
+      for (const ap of this.currentWorld.animatedProps) {
+        if (ap.spinY) ap.obj.rotation.y += dt * ap.spinY;
+        if (ap.spinZ) ap.obj.rotation.z += dt * ap.spinZ;
+        if (ap.bobAmp && ap.bobSpeed) {
+          ap.obj.position.y = ap.baseY + Math.sin(this.elapsed * ap.bobSpeed + ap.phase) * ap.bobAmp;
+        }
+      }
+    }
     for (const p of this.portalRigs) {
       p.disc.rotation.z += dt * 1.2;
     }
@@ -3639,17 +4561,75 @@ export class DragonBallEngine {
         label: 'Uranai Baba · Crafteo y Mejora (E)',
       };
     }
-    if (!prompt) {
-      for (const portal of zone.portals) {
+    if (!prompt && this.currentZoneId === 'habitacion_tiempo') {
+      if (Math.hypot(pPos.x, pPos.z - 14) < 6.4) {
+        prompt = {
+          kind: 'time_chamber_exit',
+          label: 'Salir al Palacio de Kamisama (E)',
+        };
+      }
+    }
+    if (!prompt && player.currentSubZoneId === 'torre_karin') {
+      if (this.elevatedDeck === 'karin') {
+        if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 5.2)) < 5.6) {
+          prompt = {
+            kind: 'master_override',
+            label: 'Maestro Karin · Libros y Técnicas (E)',
+            masterInfo: {
+              name: 'Maestro Karin',
+              title: 'Sabio de la Torre Sagrada',
+              zoneName: 'Santuario de Karin',
+            },
+          };
+        }
+      } else if (this.elevatedDeck === 'kami') {
+        if (Math.hypot(pPos.x - (KARIN_TOWER_POS.x - 8.2), pPos.z - (KARIN_TOWER_POS.z - 3.6)) < 5.4) {
+          prompt = {
+            kind: 'master_override',
+            label: 'Kamisama · Libros y Técnicas (E)',
+            masterInfo: {
+              name: 'Kamisama',
+              title: 'Guardián de la Tierra',
+              zoneName: 'Palacio de Kamisama',
+            },
+          };
+        } else if (Math.hypot(pPos.x - (KARIN_TOWER_POS.x + 8.2), pPos.z - (KARIN_TOWER_POS.z - 3.6)) < 5.4) {
+          prompt = {
+            kind: 'master_override',
+            label: 'Kaiosama · Libros y Técnicas (E)',
+            masterInfo: {
+              name: 'Kaiosama del Norte',
+              title: 'Maestro Celestial',
+              zoneName: 'Palacio de Kamisama',
+            },
+          };
+        } else if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 12.8)) < 5.8) {
+          prompt = {
+            kind: 'time_chamber_enter',
+            label: 'Entrar a la Habitación del Tiempo (AFK) (E)',
+          };
+        }
+      } else if (Math.hypot(pPos.x - KARIN_TOWER_NPC_POS.x, pPos.z - KARIN_TOWER_NPC_POS.z) < 6.4) {
+        prompt = {
+          kind: 'karin_tower',
+          label: 'Upa · Subir Torre Karin / Palacio (E)',
+        };
+      }
+    }
+    if (!prompt && this.currentZoneId !== 'habitacion_tiempo') {
+      for (const p of this.portalRigs) {
+        const portal = p.portal;
         if (Math.hypot(pPos.x - portal.position.x, pPos.z - portal.position.z) < 6.4) {
           const zeniTxt = portal.travelCostZeni ? ` · ${portal.travelCostZeni} Zeni` : '';
+          const verb = portal.portalKind === 'area' ? 'Entrar a' : 'Viajar a';
           prompt = {
             kind: 'portal',
             label:
               player.powerLevel >= portal.requiredPL
-                ? `Viajar a ${portal.label}${zeniTxt} (E)`
+                ? `${verb} ${portal.label}${zeniTxt} (E)`
                 : `${portal.label} · Requiere PL ${portal.requiredPL}`,
             zoneId: portal.targetZoneId,
+            subZoneId: portal.targetSubZoneId,
           };
           break;
         }
@@ -3703,18 +4683,8 @@ export class DragonBallEngine {
       }
       this.cb.onRadarBalls(dots);
     }
-    if (this.ws && this.ws.readyState === 1 && nowMs - this.lastMoveSend > 95) {
-      this.lastMoveSend = nowMs;
-      this.ws.send(
-        JSON.stringify({
-          type: 'move',
-          playerId: player.id,
-          position: player.position,
-          rotationY: player.rotationY,
-          isFlying: player.isFlying,
-          isCharging: this.isChargingLocal,
-        }),
-      );
+    if (this.ws && this.ws.readyState === 1 && nowMs - this.lastMoveSend > 75) {
+      this.sendMoveNow();
     }
     if (this.isChargingLocal && nowMs - this.lastChargeSend > 600) {
       this.lastChargeSend = nowMs;
@@ -3766,36 +4736,57 @@ export class DragonBallEngine {
     showcase: boolean,
     moving: boolean,
     dt: number,
+    remoteEntry?: RemotePlayerEntry,
   ): void {
     const cfg = RACE_CONFIGS[rig.race];
     const nowEpoch = Date.now();
     const isLocal = rig === this.playerRig;
     const isDisciple = rig === this.discipleRig;
     const pState = isLocal ? this.playerState : null;
-    const hasDivine = Boolean(pState?.hasShenlongPower);
-    const hasFusion = Boolean(pState?.fusion?.active);
-    const fusionKind = pState?.fusion?.kind;
+    const rSnap = remoteEntry?.snap ?? null;
+    const hasDivine = isLocal ? Boolean(pState?.hasShenlongPower) : Boolean(rSnap?.hasShenlongPower);
+    const hasFusion = isLocal ? Boolean(pState?.fusion?.active) : Boolean(rSnap?.fusionActive);
+    const fusionKind = isLocal ? pState?.fusion?.kind : rSnap?.fusionKind;
     const isDanceFusion = hasFusion && fusionKind === 'dance';
     const isPotaraFusion = hasFusion && fusionKind === 'pothala';
-    const hasKaioken = Boolean(pState?.activeBuffs?.kaiokenUntil && pState.activeBuffs.kaiokenUntil > nowEpoch);
-    const hasShield = Boolean(pState?.activeBuffs?.shieldUntil && pState.activeBuffs.shieldUntil > nowEpoch);
-    const hasShenlongAura = Boolean(pState?.shenlongAuraEquipped);
+    const hasKaioken = isLocal
+      ? Boolean(pState?.activeBuffs?.kaiokenUntil && pState.activeBuffs.kaiokenUntil > nowEpoch)
+      : Boolean(rSnap?.kaiokenActive);
+    const hasShield = isLocal
+      ? Boolean(pState?.activeBuffs?.shieldUntil && pState.activeBuffs.shieldUntil > nowEpoch)
+      : Boolean(rSnap?.shieldActive);
+    const hasShenlongAura = isLocal
+      ? Boolean(pState?.shenlongAuraEquipped)
+      : Boolean(rSnap?.shenlongAuraEquipped);
     const maxEnhance = isLocal && pState?.equipmentMeta
       ? Math.max(0, ...Object.values(pState.equipmentMeta).map((m) => m?.enhanceLevel ?? 0))
-      : 0;
+      : (rSnap?.maxEnhanceLevel ?? 0);
 
-    // Metamoru vest color swap during Dance Fusion (only snapshot while entering fusion)
-    if (isLocal) {
+    // Metamoru vest color swap during Dance Fusion (local AND remote)
+    if (isLocal || remoteEntry) {
+      const savedGi = isLocal ? this.savedGiColor : remoteEntry!.savedGiColor;
+      const savedAccent = isLocal ? this.savedAccentColor : remoteEntry!.savedAccentColor;
       if (isDanceFusion) {
-        if (this.savedGiColor === null) this.savedGiColor = rig.giMat.color.getHex();
-        if (this.savedAccentColor === null) this.savedAccentColor = rig.accentMat.color.getHex();
+        if (savedGi === null) {
+          if (isLocal) this.savedGiColor = rig.giMat.color.getHex();
+          else remoteEntry!.savedGiColor = rig.giMat.color.getHex();
+        }
+        if (savedAccent === null) {
+          if (isLocal) this.savedAccentColor = rig.accentMat.color.getHex();
+          else remoteEntry!.savedAccentColor = rig.accentMat.color.getHex();
+        }
         rig.giMat.color.set('#18181b');
         rig.accentMat.color.set('#facc15');
-      } else if (this.savedGiColor !== null && this.savedAccentColor !== null) {
-        rig.giMat.color.setHex(this.savedGiColor);
-        rig.accentMat.color.setHex(this.savedAccentColor);
-        this.savedGiColor = null;
-        this.savedAccentColor = null;
+      } else if (savedGi !== null && savedAccent !== null) {
+        rig.giMat.color.setHex(savedGi);
+        rig.accentMat.color.setHex(savedAccent);
+        if (isLocal) {
+          this.savedGiColor = null;
+          this.savedAccentColor = null;
+        } else {
+          remoteEntry!.savedGiColor = null;
+          remoteEntry!.savedAccentColor = null;
+        }
       }
     }
 
@@ -3829,15 +4820,56 @@ export class DragonBallEngine {
     // Aura flare
     const discipleFlare = isDisciple && this.discipleAuraTimer > 0;
     const localCasting = isLocal && this.skillLockTimer > 0;
-    const showAura = charging || transformed || showcase || hasFusion || hasKaioken || hasShenlongAura || maxEnhance >= 4 || discipleFlare || localCasting;
+    const remoteCasting = Boolean(remoteEntry && remoteEntry.actionTimer > 0 && remoteEntry.actionKind === 'skill');
+    const showAura =
+      charging ||
+      transformed ||
+      showcase ||
+      hasFusion ||
+      hasKaioken ||
+      hasShenlongAura ||
+      maxEnhance >= 4 ||
+      discipleFlare ||
+      localCasting ||
+      remoteCasting;
     rig.auraGroup.visible = showAura;
     if (showAura) {
-      const auraCol = localCasting ? this.skillLockColor : targetAuraColor;
+      const auraCol = localCasting
+        ? this.skillLockColor
+        : remoteCasting
+          ? remoteEntry!.actionColor
+          : targetAuraColor;
       rig.auraMatInner.color.set(auraCol);
       rig.auraMatOuter.color.set(isPotaraFusion ? '#fef08a' : isDanceFusion ? '#fbbf24' : auraCol);
       rig.auraRingMat.color.set(auraCol);
+      // Translucent aura tuning so the character inside always stays clearly visible
+      if (charging) {
+        rig.auraMatInner.opacity = 0.21;
+        rig.auraMatOuter.opacity = 0.10;
+        rig.auraRingMat.opacity = 0.36;
+      } else if (localCasting || remoteCasting) {
+        rig.auraMatInner.opacity = 0.19;
+        rig.auraMatOuter.opacity = 0.09;
+        rig.auraRingMat.opacity = 0.32;
+      } else {
+        rig.auraMatInner.opacity = 0.13;
+        rig.auraMatOuter.opacity = 0.06;
+        rig.auraRingMat.opacity = 0.24;
+      }
       const pulse = 1 + Math.sin(this.elapsed * 20) * 0.14;
-      const powerScale = hasFusion ? 1.42 : hasKaioken ? 1.3 : localCasting ? 1.36 : charging ? 1.25 : discipleFlare ? 1.18 : transformed ? 1.12 : 0.88;
+      const powerScale = hasFusion
+        ? 1.38
+        : hasKaioken
+          ? 1.28
+          : localCasting || remoteCasting
+            ? 1.32
+            : charging
+              ? 1.24
+              : discipleFlare
+                ? 1.16
+                : transformed
+                  ? 1.1
+                  : 0.88;
       rig.auraInner.scale.set(pulse * powerScale, pulse * powerScale, pulse * powerScale);
       rig.auraOuter.scale.set(pulse * powerScale * 1.05, pulse * powerScale, pulse * powerScale * 1.05);
       rig.auraInner.rotation.y += dt * 5.2;
@@ -3847,6 +4879,7 @@ export class DragonBallEngine {
         (transformed && cfg.transformation.lightning) ||
         charging ||
         localCasting ||
+        remoteCasting ||
         hasFusion ||
         hasKaioken ||
         maxEnhance >= 8 ||
@@ -3854,33 +4887,36 @@ export class DragonBallEngine {
       rig.lightningGroup.rotation.y += dt * 10;
     }
 
-    // Ki Shield dome for local player
-    if (isLocal) {
+    // Ki Shield dome & Shenlong orbiting golden spheres (local AND remote!)
+    if (isLocal || remoteEntry) {
+      let curShield = isLocal ? this.shieldMesh : remoteEntry!.shieldMesh;
       if (hasShield) {
-        if (!this.shieldMesh) {
-          this.shieldMesh = new THREE.Mesh(
+        if (!curShield) {
+          curShield = new THREE.Mesh(
             new THREE.SphereGeometry(1.75, 20, 14),
             new THREE.MeshBasicMaterial({
               color: '#38bdf8',
               transparent: true,
-              opacity: 0.28,
+              opacity: 0.16,
               wireframe: false,
               depthWrite: false,
               side: THREE.DoubleSide,
             }),
           );
-          this.shieldMesh.position.y = 1.2;
-          rig.group.add(this.shieldMesh);
+          curShield.position.y = 1.2;
+          rig.group.add(curShield);
+          if (isLocal) this.shieldMesh = curShield;
+          else remoteEntry!.shieldMesh = curShield;
         }
-        this.shieldMesh.visible = true;
-        this.shieldMesh.rotation.y += dt * 1.4;
-      } else if (this.shieldMesh) {
-        this.shieldMesh.visible = false;
+        curShield.visible = true;
+        curShield.rotation.y += dt * 1.4;
+      } else if (curShield) {
+        curShield.visible = false;
       }
 
-      // Shenlong orbiting golden spheres/dragons aura
+      let curOrbit = isLocal ? this.shenlongOrbitGroup : remoteEntry!.shenlongOrbitGroup;
       if (hasShenlongAura) {
-        if (!this.shenlongOrbitGroup) {
+        if (!curOrbit) {
           const og = new THREE.Group();
           og.position.y = 1.3;
           const orbGeo = new THREE.SphereGeometry(0.18, 10, 8);
@@ -3892,18 +4928,118 @@ export class DragonBallEngine {
             og.add(orb);
           }
           rig.group.add(og);
-          this.shenlongOrbitGroup = og;
+          curOrbit = og;
+          if (isLocal) this.shenlongOrbitGroup = og;
+          else remoteEntry!.shenlongOrbitGroup = og;
         }
-        this.shenlongOrbitGroup.visible = true;
-        this.shenlongOrbitGroup.rotation.y += dt * 2.8;
-        this.shenlongOrbitGroup.position.y = 1.3 + Math.sin(this.elapsed * 3.5) * 0.22;
-      } else if (this.shenlongOrbitGroup) {
-        this.shenlongOrbitGroup.visible = false;
+        curOrbit.visible = true;
+        curOrbit.rotation.y += dt * 2.8;
+        curOrbit.position.y = 1.3 + Math.sin(this.elapsed * 3.5) * 0.22;
+      } else if (curOrbit) {
+        curOrbit.visible = false;
       }
     }
 
-    // Body pose — multi-stage Dragon Ball martial arts choreography
-    if (isLocal && this.skillLockTimer > 0) {
+    // Body pose — multi-stage Dragon Ball martial arts choreography (local AND remote!)
+    if (remoteEntry && remoteEntry.actionTimer > 0) {
+      remoteEntry.actionTimer = Math.max(0, remoteEntry.actionTimer - dt);
+      const progress = clamp(1 - remoteEntry.actionTimer / Math.max(0.01, remoteEntry.actionMax), 0, 1);
+      const vibe = Math.sin(this.elapsed * 34) * (0.025 + progress * 0.03);
+      if (remoteEntry.actionKind === 'melee') {
+        const swing = Math.sin(progress * Math.PI);
+        const step = remoteEntry.actionComboStep;
+        if (step === 0) {
+          rig.leftArm.rotation.set(-swing * 2.15, 0, -0.1);
+          rig.rightArm.rotation.set(0.45 * swing, 0, 0.32);
+          rig.leftLeg.rotation.x = -0.34 * swing;
+          rig.rightLeg.rotation.x = 0.24 * swing;
+          rig.body.rotation.set(0.18 * swing, -0.48 * swing, 0);
+          rig.body.position.y = 0.92 + swing * 0.08;
+          rig.body.scale.set(1.06, 0.96, 1.08);
+        } else if (step === 1) {
+          rig.rightArm.rotation.set(-swing * 2.25, 0, 0.12);
+          rig.leftArm.rotation.set(0.5 * swing, 0, -0.38);
+          rig.leftLeg.rotation.x = 0.26 * swing;
+          rig.rightLeg.rotation.x = -0.38 * swing;
+          rig.body.rotation.set(0.24 * swing, 0.68 * swing, 0);
+          rig.body.position.y = 0.92 + swing * 0.1;
+          rig.body.scale.set(1.08, 0.95, 1.1);
+        } else if (step === 2) {
+          rig.rightLeg.rotation.set(-swing * 1.85, 0, 0.2);
+          rig.leftLeg.rotation.set(0.32 * swing, 0, -0.12);
+          rig.rightArm.rotation.set(0.4, 0, 0.6);
+          rig.leftArm.rotation.set(-0.4, 0, -0.6);
+          rig.body.rotation.set(-0.28 * swing, progress * Math.PI * 2, 0.2 * swing);
+          rig.body.position.y = 1.0 + swing * 0.44;
+          rig.body.scale.set(1.08, 0.98, 1.08);
+        } else {
+          rig.rightArm.rotation.set(-swing * 2.85, 0, 0.18);
+          rig.leftArm.rotation.set(0.6 * swing, 0, -0.38);
+          rig.leftLeg.rotation.set(-0.35 * swing, 0, 0);
+          rig.rightLeg.rotation.set(0.42 * swing, 0, 0);
+          rig.body.rotation.set(-0.22 * swing, swing * 0.85, 0);
+          rig.body.position.y = 0.95 + swing * 0.62;
+          rig.body.scale.set(1.12, 0.95, 1.12);
+        }
+      } else if (remoteEntry.actionKind === 'ki_blast') {
+        const thrust = progress < 0.24 ? progress / 0.24 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
+        const isRight = remoteEntry.actionComboStep % 2 === 0;
+        const recoil = progress > 0.24 && progress < 0.45 ? Math.sin(((progress - 0.24) / 0.21) * Math.PI) * 0.14 : 0;
+        if (isRight) {
+          rig.rightArm.rotation.set(-1.62 * thrust + recoil * 0.5, -0.1 * thrust, 0.08);
+          rig.leftArm.rotation.set(0.52 * thrust, 0, -0.45 * thrust);
+        } else {
+          rig.leftArm.rotation.set(-1.62 * thrust + recoil * 0.5, 0.1 * thrust, -0.08);
+          rig.rightArm.rotation.set(0.52 * thrust, 0, 0.45 * thrust);
+        }
+        rig.leftLeg.rotation.set(isRight ? -0.34 * thrust : 0.28 * thrust, 0, -0.08);
+        rig.rightLeg.rotation.set(isRight ? 0.28 * thrust : -0.34 * thrust, 0, 0.08);
+        rig.body.rotation.set(0.22 * thrust - recoil, (isRight ? 0.42 : -0.42) * thrust, 0);
+        rig.body.position.y = 0.90 - recoil * 0.08;
+        rig.body.scale.set(1.04 + recoil * 0.25, 0.97, 1.07 + thrust * 0.04);
+      } else {
+        const cat = remoteEntry.actionCategory;
+        if (cat === 'ultimate_aoe') {
+          const release = progress > 0.72 ? clamp((progress - 0.72) / 0.14, 0, 1) : 0;
+          const lift = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.5) * (1 - release * 0.6);
+          rig.leftArm.rotation.set(-2.95 + release * 1.5, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
+          rig.rightArm.rotation.set(-2.95 + release * 1.5, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
+          rig.leftLeg.rotation.set(-0.22 - lift * 0.14, 0, 0);
+          rig.rightLeg.rotation.set(0.22 + lift * 0.1, 0, 0);
+          rig.body.rotation.set(-0.22 * lift + release * 0.35, 0, 0);
+          rig.body.position.y = 0.96 + lift * 0.52 + vibe;
+          rig.body.scale.set(1.06 + lift * 0.06, 1.02, 1.06 + lift * 0.06);
+        } else if (cat === 'beam' || cat === 'pierce_beam' || cat === 'secret_line' || cat === 'aoe_orb') {
+          const thrust = progress > 0.5 ? clamp((progress - 0.5) / 0.2, 0, 1) : 0;
+          const coil = 1 - thrust;
+          rig.leftArm.rotation.set(-1.55 * thrust - 0.7 * coil, 0.22 * thrust + 0.55 * coil, -0.06 * thrust + 0.25 * coil);
+          rig.rightArm.rotation.set(-1.55 * thrust - 0.55 * coil, -0.22 * thrust - 0.25 * coil, 0.06 * thrust + 0.3 * coil);
+          rig.leftLeg.rotation.set(-0.45 * thrust - 0.3 * coil, 0, 0);
+          rig.rightLeg.rotation.set(0.45 * thrust + 0.3 * coil, 0, 0);
+          rig.body.rotation.set(0.32 * thrust - 0.1 * coil, -0.62 * coil, 0);
+          rig.body.position.y = 0.84 + vibe;
+          rig.body.scale.set(1.08 + thrust * 0.06, 0.94, 1.12);
+        } else if (cat === 'heal' || cat === 'regen_channel' || cat === 'shield' || cat === 'party_buff') {
+          const lift = Math.sin(progress * Math.PI);
+          rig.leftArm.rotation.set(-1.35 - lift * 0.4, 0, -0.68 - lift * 0.18);
+          rig.rightArm.rotation.set(-1.35 - lift * 0.4, 0, 0.68 + lift * 0.18);
+          rig.leftLeg.rotation.set(0.14, 0, 0);
+          rig.rightLeg.rotation.set(-0.14, 0, 0);
+          rig.body.rotation.set(-0.1, Math.sin(progress * Math.PI * 2) * 0.08, 0);
+          rig.body.position.y = 1.02 + lift * 0.38 + vibe;
+          rig.body.scale.setScalar(1.03 + lift * 0.04);
+        } else {
+          const burst = Math.sin(progress * Math.PI);
+          rig.leftArm.rotation.set(-0.85 - burst * 0.6, 0, -1.05 - burst * 0.25);
+          rig.rightArm.rotation.set(-0.85 - burst * 0.6, 0, 1.05 + burst * 0.25);
+          rig.leftLeg.rotation.set(-0.38, 0, 0);
+          rig.rightLeg.rotation.set(0.38, 0, 0);
+          rig.body.rotation.set(-0.18 - burst * 0.1, 0, 0);
+          rig.body.position.y = 0.9 + burst * 0.28 + vibe;
+          rig.body.scale.set(1.12, 0.94, 1.12);
+        }
+      }
+    } else if (isLocal && this.skillLockTimer > 0) {
       const progress = clamp(1 - this.skillLockTimer / Math.max(0.01, this.skillLockMax), 0, 1);
       const vibe = Math.sin(this.elapsed * 34) * (0.025 + progress * 0.03);
       const cat = this.skillLockCategory;
@@ -4002,6 +5138,27 @@ export class DragonBallEngine {
         rig.body.position.y = 0.95 + rise * 0.62;
         rig.body.scale.set(1.12, 0.95, 1.12);
       }
+    } else if (isLocal && this.kiBlastAnimTimer > 0) {
+      // Crisp Dragon Ball Ki Blast (K) pose: snap coil -> explosive palm thrust + recoil
+      this.kiBlastAnimTimer = Math.max(0, this.kiBlastAnimTimer - dt);
+      const progress = clamp(1 - this.kiBlastAnimTimer / Math.max(0.01, this.kiBlastAnimMax), 0, 1);
+      const thrust = progress < 0.24 ? progress / 0.24 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
+      const isRight = this.kiBlastHand === 0;
+      const recoil = progress > 0.24 && progress < 0.45 ? Math.sin(((progress - 0.24) / 0.21) * Math.PI) * 0.14 : 0;
+      const fireArmRotX = -1.62 * thrust + recoil * 0.5;
+      const backArmRotX = 0.52 * thrust;
+      if (isRight) {
+        rig.rightArm.rotation.set(fireArmRotX, -0.1 * thrust, 0.08);
+        rig.leftArm.rotation.set(backArmRotX, 0, -0.45 * thrust);
+      } else {
+        rig.leftArm.rotation.set(fireArmRotX, 0.1 * thrust, -0.08);
+        rig.rightArm.rotation.set(backArmRotX, 0, 0.45 * thrust);
+      }
+      rig.leftLeg.rotation.set(isRight ? -0.34 * thrust : 0.28 * thrust, 0, -0.08);
+      rig.rightLeg.rotation.set(isRight ? 0.28 * thrust : -0.34 * thrust, 0, 0.08);
+      rig.body.rotation.set(0.22 * thrust - recoil, (isRight ? 0.42 : -0.42) * thrust, 0);
+      rig.body.position.y = 0.90 - recoil * 0.08;
+      rig.body.scale.set(1.04 + recoil * 0.25, 0.97, 1.07 + thrust * 0.04);
     } else if (isDisciple && this.discipleAttackTimer > 0) {
       this.discipleAttackTimer = Math.max(0, this.discipleAttackTimer - dt);
       const progress = clamp(1 - this.discipleAttackTimer / Math.max(0.01, this.discipleAttackMax), 0, 1);
@@ -4081,13 +5238,17 @@ export class DragonBallEngine {
         rig.body.scale.set(1.05, 0.97, 1.05);
       }
     } else if (charging) {
-      rig.body.position.y = 0.88 + Math.sin(this.elapsed * 22) * 0.03;
-      rig.leftArm.rotation.set(-0.5, 0, -0.42);
-      rig.rightArm.rotation.set(-0.5, 0, 0.42);
-      rig.leftLeg.rotation.set(0.18, 0, 0);
-      rig.rightLeg.rotation.set(-0.18, 0, 0);
-      rig.body.rotation.set(0.1, 0, 0);
-      rig.body.scale.setScalar(1);
+      // Iconic Goku Ki-charging power-up stance: low braced wide legs, bent clenched arms trembling at hips, roaring torso pulse
+      const flare = 0.5 + 0.5 * Math.sin(this.elapsed * 9.5);
+      const tremble = Math.sin(this.elapsed * 46) * 0.045;
+      const shakeZ = Math.sin(this.elapsed * 52) * 0.03;
+      rig.body.position.y = 0.78 + flare * 0.07 + Math.abs(tremble) * 0.45;
+      rig.leftArm.rotation.set(-0.78 + tremble, 0.30, -0.52 - flare * 0.24);
+      rig.rightArm.rotation.set(-0.78 - tremble, -0.30, 0.52 + flare * 0.24);
+      rig.leftLeg.rotation.set(-0.34, 0, -0.24);
+      rig.rightLeg.rotation.set(0.32, 0, 0.24);
+      rig.body.rotation.set(0.14 - flare * 0.32, tremble * 0.45, shakeZ);
+      rig.body.scale.set(1.06 + flare * 0.05, 0.94 + flare * 0.04, 1.08 + flare * 0.04);
     } else if (flying) {
       rig.body.position.y = 0.96 + Math.sin(this.elapsed * 4.2) * 0.12;
       rig.body.rotation.set(moving ? 0.58 : 0.12, 0, 0);
@@ -4124,7 +5285,16 @@ export class DragonBallEngine {
     this.unbindEvents();
     soundEngine.setChargeHum(false);
     soundEngine.stopZoneMusic();
+    if (this.wsReconnectTimer !== null) {
+      window.clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    this.disposeSprite(this.localSpeechSprite);
+    for (const id of [...this.remotePlayers.keys()]) {
+      this.removeRemotePlayer(id);
+    }
     if (this.ws) {
+      this.ws.onclose = null;
       this.ws.close();
       this.ws = null;
     }

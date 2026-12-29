@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
+  DAILY_MOB_CRYSTAL_REWARD,
+  getGameClockState,
+} from '../src/shared/gameClock.ts';
+import {
   calculateHitPowerGain,
   calculateMitigatedDamage,
   calculateResourceTick,
@@ -62,6 +66,12 @@ import {
   EXCURSION_CONSTANTS,
   GEM_SHOP_ITEMS,
   ITEM_CATALOG,
+  KAMI_DECK_HEIGHT,
+  KAMI_DECK_WALK_RADIUS,
+  KARIN_DECK_HEIGHT,
+  KARIN_DECK_WALK_RADIUS,
+  KARIN_TOWER_NPC_POS,
+  KARIN_TOWER_POS,
   MOB_TEMPLATES,
   PLAYER_GOALS,
   POWER_LIMIT_TIERS,
@@ -79,6 +89,7 @@ import {
   WORLD_EVENT_CONSTANTS,
   ZONES,
   ZONE_ORDER,
+  ZONE_PROGRESSION_SCALE,
   getDiscipleSkillsForRace,
   getDiscipleXpToNext,
   getExcursionOddsForPhase,
@@ -100,12 +111,15 @@ import {
   REPEATABLE_BOUNTIES,
   SUB_ZONE_MAP,
   getStoryQuestRequirement,
+  type RegionId,
 } from '../src/shared/worldExpansion.ts';
 import type {
   ActiveAmuletsMap,
   AmuletDurationKey,
   AmuletId,
   AppearanceConfig,
+  ChatChannel,
+  ChatMessage,
   ClanState,
   CombatActionRequest,
   CombatActionResponse,
@@ -115,6 +129,7 @@ import type {
   DiscipleMode,
   DiscipleSlot,
   DiscipleState,
+  EquipmentRollData,
   ExcursionRunState,
   ItemId,
   LootDrop,
@@ -152,6 +167,10 @@ export class AuthoritativeGameServer {
   private bossDamageLedger = new Map<string, Map<string, number>>();
   private activeDangerZones: DangerZoneEvent[] = [];
   private sockets = new Set<ClientSocket>();
+  private playerLastSeen = new Map<string, number>();
+  private globalChatLog: ChatMessage[] = [];
+  private zoneChatLogs = new Map<ZoneId, ChatMessage[]>();
+  private lastChatAt = new Map<string, number>();
   private tickTimer: NodeJS.Timeout | null = null;
   private lastTickAt = Date.now();
   private mobBroadcastCounter = 0;
@@ -195,6 +214,28 @@ export class AuthoritativeGameServer {
   private nextClanWarTickAt = 0;
   private supremeClanId: string | null = null;
   private supremeClanUntil = 0;
+  private nextTimeChamberTickAt = new Map<string, number>();
+  private playerTowerDeck = new Map<string, 'ground' | 'karin' | 'kami'>();
+
+  private isOnTowerDeck(player: PlayerState): boolean {
+    if (player.currentSubZoneId !== 'torre_karin' || player.zoneId !== 'montana_paozu') {
+      return false;
+    }
+    const deck = this.playerTowerDeck.get(player.id) ?? 'ground';
+    if (deck !== 'ground') return true;
+    const baseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+    return player.position.y >= baseY + 32;
+  }
+
+  private getTowerDeckY(player: PlayerState): number | null {
+    if (player.currentSubZoneId !== 'torre_karin' || player.zoneId !== 'montana_paozu') {
+      return null;
+    }
+    const deck = this.playerTowerDeck.get(player.id) ?? 'ground';
+    if (deck === 'ground') return null;
+    const baseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+    return baseY + (deck === 'kami' ? KAMI_DECK_HEIGHT : KARIN_DECK_HEIGHT);
+  }
 
   private isPrivateRunZone(zoneId: ZoneId): boolean {
     return zoneId === 'excursion_dimensional' || zoneId === 'cuartel_patrulla_roja';
@@ -354,12 +395,53 @@ export class AuthoritativeGameServer {
     };
   }
 
+  private getPlanetRegionForZone(zoneId: ZoneId): RegionId {
+    if (zoneId === 'pueblo_aru' || zoneId === 'montana_paozu') return 'tierra';
+    if (zoneId === 'planeta_namek') return 'namek';
+    if (zoneId === 'planeta_yardrat' || zoneId === 'yermo_guerreros') return 'espacio';
+    if (
+      zoneId === 'planeta_kaio' ||
+      zoneId === 'mundo_androide' ||
+      zoneId === 'reino_supremo' ||
+      zoneId === 'planeta_bills'
+    ) {
+      return 'divino';
+    }
+    return 'tierra';
+  }
+
+  private isNearSpaceship(player: PlayerState): boolean {
+    const zone = ZONES[player.zoneId];
+    if (!zone?.spaceshipPos) return false;
+    return distance3D(player.position, zone.spaceshipPos) <= 10.5;
+  }
+
+  private getScaledMobStats(zoneId: ZoneId, tpl: (typeof MOB_TEMPLATES)[string]): {
+    maxHp: number;
+    attack: number;
+    defense: number;
+    scale: number;
+  } {
+    const prog = ZONE_PROGRESSION_SCALE[zoneId] ?? { statMult: 1, sizeMult: 1 };
+    const sizeMult =
+      tpl.archetype === 'boss' || tpl.isSuperBoss
+        ? Math.min(1.22, 1 + (prog.sizeMult - 1) * 0.35)
+        : prog.sizeMult;
+    return {
+      maxHp: Math.round(tpl.maxHp * prog.statMult),
+      attack: Math.round(tpl.attack * prog.statMult),
+      defense: Math.round(tpl.defense * prog.statMult),
+      scale: Number((tpl.scale * sizeMult).toFixed(2)),
+    };
+  }
+
   private initZones(): void {
     for (const zoneId of ZONE_ORDER) {
       const zone = ZONES[zoneId];
       const mobs: MobState[] = zone.mobSpawns.map((spawn, idx) => {
         const tpl = MOB_TEMPLATES[spawn.templateId];
         const groundY = getGroundHeight(spawn.position.x, spawn.position.z, zoneId);
+        const scaled = this.getScaledMobStats(zoneId, tpl);
         return {
           instanceId: `${zoneId}_${spawn.templateId}_${idx}`,
           templateId: tpl.id,
@@ -370,10 +452,10 @@ export class AuthoritativeGameServer {
           spawnPos: { x: spawn.position.x, y: groundY, z: spawn.position.z },
           patrolTarget: { x: spawn.position.x, y: groundY, z: spawn.position.z },
           rotationY: 0,
-          hp: tpl.maxHp,
-          maxHp: tpl.maxHp,
-          attack: tpl.attack,
-          defense: tpl.defense,
+          hp: scaled.maxHp,
+          maxHp: scaled.maxHp,
+          attack: scaled.attack,
+          defense: scaled.defense,
           alive: true,
           respawnAt: 0,
           targetPlayerId: null,
@@ -381,10 +463,12 @@ export class AuthoritativeGameServer {
           windupUntil: 0,
           stunnedUntil: 0,
           nextAttackAt: 0,
-          scale: tpl.scale,
+          scale: scaled.scale,
+          baseScale: scaled.scale,
           primaryColor: tpl.primaryColor,
           accentColor: tpl.accentColor,
           hitFlashUntil: 0,
+          isSuperVariant: false,
         };
       });
       this.mobsByZone.set(zoneId, mobs);
@@ -467,9 +551,54 @@ export class AuthoritativeGameServer {
     return client;
   }
 
+  private hasActiveSocket(playerId: string): boolean {
+    for (const s of this.sockets) {
+      if (s.playerId === playerId && s.ws.readyState === 1) return true;
+    }
+    return false;
+  }
+
+  private broadcastPlayerUpdate(player: PlayerState, excludeId?: string): void {
+    this.playerLastSeen.set(player.id, Date.now());
+    this.broadcastToZone(
+      player.zoneId,
+      { type: 'player_updated', player: this.toSnapshot(player) },
+      excludeId,
+    );
+  }
+
+  private emitPlayerCombatVfx(
+    player: PlayerState,
+    vfx: string,
+    origin: Vec3,
+    target: Vec3,
+    color: string,
+    extra?: {
+      secondaryColor?: string;
+      castCategory?: string;
+      castTimeMs?: number;
+      comboStep?: number;
+    },
+  ): void {
+    this.broadcastToZone(
+      player.zoneId,
+      {
+        type: 'combat_vfx',
+        sourceId: player.id,
+        vfx,
+        origin,
+        target,
+        color,
+        ...extra,
+      },
+      player.id,
+    );
+  }
+
   unregisterSocket(client: ClientSocket): void {
     this.sockets.delete(client);
-    if (client.playerId) {
+    if (client.playerId && !this.hasActiveSocket(client.playerId)) {
+      this.playerLastSeen.delete(client.playerId);
       this.broadcastToZone(
         client.zoneId,
         { type: 'player_left', playerId: client.playerId },
@@ -481,8 +610,9 @@ export class AuthoritativeGameServer {
   handleWsJoin(client: ClientSocket, playerId: string, zoneId: ZoneId): void {
     const player = this.players.get(playerId);
     if (!player) return;
+    this.playerLastSeen.set(playerId, Date.now());
     const oldZone = client.zoneId;
-    if (oldZone !== zoneId) {
+    if (oldZone !== player.zoneId && !this.hasActiveSocket(playerId)) {
       this.broadcastToZone(
         oldZone,
         { type: 'player_left', playerId },
@@ -501,15 +631,122 @@ export class AuthoritativeGameServer {
       players: this.isPrivateRunZone(player.zoneId) ? [] : this.getZoneRemotePlayers(player.zoneId, playerId),
     });
 
-    this.broadcastToZone(
-      player.zoneId,
-      { type: 'player_updated', player: this.toSnapshot(player) },
-      playerId,
-    );
+    if (!this.isPrivateRunZone(player.zoneId)) {
+      this.broadcastPlayerUpdate(player, playerId);
+    }
     this.sendToClient(client, {
       type: 'world_event_updated',
       event: this.getActiveWorldEvent(),
     });
+    const history: ChatMessage[] = [
+      ...this.globalChatLog.slice(-25),
+      ...(this.zoneChatLogs.get(player.zoneId) ?? []).slice(-20),
+    ];
+    if (player.clanId) {
+      const clan = this.clans.get(player.clanId);
+      if (clan) {
+        for (const cm of clan.chatLog.slice(-20)) {
+          if (cm.kind === 'system') continue;
+          const memberMatch = clan.members.find((m) => m.name === cm.sender);
+          history.push({
+            id: cm.id,
+            channel: 'clan',
+            senderId: memberMatch?.id ?? cm.sender,
+            senderName: cm.sender,
+            senderRace: memberMatch?.race ?? 'terricola',
+            clanTag: clan.tag,
+            zoneId: player.zoneId,
+            clanId: clan.id,
+            text: cm.text,
+            timestamp: cm.at,
+          });
+        }
+      }
+    }
+    history.sort((a, b) => a.timestamp - b.timestamp);
+    this.sendToClient(client, {
+      type: 'chat_history',
+      messages: history.slice(-50),
+    });
+  }
+
+  handleWsChat(
+    client: ClientSocket,
+    playerId: string,
+    channel: ChatChannel,
+    rawText: string,
+  ): void {
+    const player = this.players.get(playerId);
+    if (!player || client.playerId !== playerId) return;
+    const now = Date.now();
+    this.playerLastSeen.set(playerId, now);
+    const prev = this.lastChatAt.get(playerId) ?? 0;
+    if (now - prev < 650) return;
+
+    const clean = String(rawText ?? '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+    if (!clean) return;
+
+    const safeChannel: ChatChannel =
+      channel === 'zone' || channel === 'clan' ? channel : 'global';
+
+    if (safeChannel === 'clan' && !player.clanId) {
+      return;
+    }
+    this.lastChatAt.set(playerId, now);
+
+    const subZone = player.currentSubZoneId ? SUB_ZONE_MAP[player.currentSubZoneId] : undefined;
+    const msg: ChatMessage = {
+      id: `chat_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      channel: safeChannel,
+      senderId: player.id,
+      senderName: player.fusion.active && player.fusion.fusionName ? player.fusion.fusionName : player.name,
+      senderRace: player.race,
+      clanTag: player.clanTag ?? null,
+      zoneId: player.zoneId,
+      subZoneName: subZone?.name ?? ZONES[player.zoneId]?.name,
+      clanId: safeChannel === 'clan' ? player.clanId : null,
+      text: clean,
+      timestamp: now,
+      supremeTitle: Boolean(player.clanId && player.clanId === this.supremeClanId && now < this.supremeClanUntil),
+    };
+
+    if (safeChannel === 'global') {
+      this.globalChatLog.push(msg);
+      if (this.globalChatLog.length > 60) {
+        this.globalChatLog.splice(0, this.globalChatLog.length - 60);
+      }
+      this.broadcastGlobal({ type: 'chat_message', message: msg });
+    } else if (safeChannel === 'zone') {
+      const log = this.zoneChatLogs.get(player.zoneId) ?? [];
+      log.push(msg);
+      if (log.length > 40) log.splice(0, log.length - 40);
+      this.zoneChatLogs.set(player.zoneId, log);
+      this.broadcastToZone(player.zoneId, { type: 'chat_message', message: msg });
+    } else if (safeChannel === 'clan' && player.clanId) {
+      const clan = this.clans.get(player.clanId);
+      if (clan) {
+        clan.chatLog.push({
+          id: msg.id,
+          sender: msg.senderName,
+          text: clean,
+          at: now,
+          kind: 'chat',
+        });
+        if (clan.chatLog.length > 60) {
+          clan.chatLog.splice(0, clan.chatLog.length - 60);
+        }
+        const memberSet = new Set(clan.members.map((m) => m.id));
+        for (const s of this.sockets) {
+          if (s.playerId && memberSet.has(s.playerId)) {
+            this.sendToClient(s, { type: 'chat_message', message: msg });
+          }
+        }
+      }
+    }
   }
 
   handleWsMove(
@@ -524,33 +761,59 @@ export class AuthoritativeGameServer {
     if (!player || player.isDead) return;
 
     const zone = ZONES[player.zoneId];
+    const deckY = this.getTowerDeckY(player);
     // Anti-cheat: clamp max speed/distance delta & map bounds
     const maxStep = 14 * (player.transformed ? player.transformation.speedMultiplier : 1);
     const dist = distance3D(player.position, pos);
     if (dist <= maxStep) {
-      const groundY = getGroundHeight(pos.x, pos.z, player.zoneId);
-      const r = Math.hypot(pos.x, pos.z);
-      let nx = pos.x;
-      let nz = pos.z;
-      if (r > zone.radius - 3) {
-        const s = (zone.radius - 3) / r;
-        nx *= s;
-        nz *= s;
+      if (deckY !== null) {
+        const deck = this.playerTowerDeck.get(player.id) ?? 'karin';
+        const deckRadius = deck === 'kami' ? KAMI_DECK_WALK_RADIUS : KARIN_DECK_WALK_RADIUS;
+        let dx = pos.x - KARIN_TOWER_POS.x;
+        let dz = pos.z - KARIN_TOWER_POS.z;
+        const dr = Math.hypot(dx, dz);
+        if (dr > deckRadius) {
+          const s = deckRadius / dr;
+          dx *= s;
+          dz *= s;
+        }
+        const nx = KARIN_TOWER_POS.x + dx;
+        const nz = KARIN_TOWER_POS.z + dz;
+        const allowFly = isFlying && player.stats.ki > 1;
+        const ny = allowFly ? clamp(pos.y, deckY, deckY + 20) : clamp(pos.y, deckY, deckY + 10);
+        player.position = { x: nx, y: ny, z: nz };
+        player.isFlying = allowFly;
+      } else {
+        const groundY = getGroundHeight(pos.x, pos.z, player.zoneId);
+        const r = Math.hypot(pos.x, pos.z);
+        let nx = pos.x;
+        let nz = pos.z;
+        if (r > zone.radius - 3) {
+          const s = (zone.radius - 3) / r;
+          nx *= s;
+          nz *= s;
+        }
+        const allowFly = isFlying && player.stats.ki > 1;
+        const ny = allowFly ? clamp(pos.y, groundY, groundY + 34) : clamp(pos.y, groundY, groundY + 14);
+        player.position = { x: nx, y: ny, z: nz };
+        player.isFlying = allowFly;
       }
-      const allowFly = isFlying && player.stats.ki > 1;
-      const ny = allowFly ? clamp(pos.y, groundY, groundY + 34) : clamp(pos.y, groundY, groundY + 14);
-      player.position = { x: nx, y: ny, z: nz };
-      player.isFlying = allowFly;
     }
 
     player.rotationY = Number.isFinite(rotationY) ? rotationY : player.rotationY;
     player.isCharging = Boolean(isCharging) && !player.isFlying;
+    this.playerLastSeen.set(playerId, Date.now());
+    if (client.zoneId !== player.zoneId) {
+      client.zoneId = player.zoneId;
+    }
 
-    this.broadcastToZone(
-      player.zoneId,
-      { type: 'player_updated', player: this.toSnapshot(player) },
-      playerId,
-    );
+    if (!this.isPrivateRunZone(player.zoneId)) {
+      this.broadcastToZone(
+        player.zoneId,
+        { type: 'player_updated', player: this.toSnapshot(player) },
+        playerId,
+      );
+    }
   }
 
   createOrLoadCharacter(input: {
@@ -866,33 +1129,51 @@ export class AuthoritativeGameServer {
 
   private getZoneRemotePlayers(zoneId: ZoneId, excludeId: string): RemotePlayerSnapshot[] {
     const list: RemotePlayerSnapshot[] = [];
+    const now = Date.now();
     for (const p of this.players.values()) {
-      if (p.zoneId === zoneId && p.id !== excludeId) {
-        list.push(this.toSnapshot(p));
-      }
+      if (p.zoneId !== zoneId || p.id === excludeId) continue;
+      const lastSeen = this.playerLastSeen.get(p.id) ?? 0;
+      if (!this.hasActiveSocket(p.id) && now - lastSeen > 12_000) continue;
+      list.push(this.toSnapshot(p));
     }
     return list;
   }
 
   private toSnapshot(p: PlayerState): RemotePlayerSnapshot {
+    const now = Date.now();
+    const buffs = p.activeBuffs;
+    const equipMetaCopy: Partial<Record<ItemId, EquipmentRollData>> = {};
+    if (p.equipmentMeta) {
+      for (const id of Object.values(p.equipped) as Array<ItemId | undefined>) {
+        if (id && p.equipmentMeta[id]) {
+          equipMetaCopy[id] = { ...p.equipmentMeta[id]! };
+        }
+      }
+    }
     return {
       id: p.id,
       name: p.name,
       race: p.race,
       powerLevel: p.powerLevel,
       zoneId: p.zoneId,
+      currentSubZoneId: p.currentSubZoneId ?? 'aldea_aru',
+      towerDeck: this.playerTowerDeck.get(p.id) ?? 'ground',
       position: { ...p.position },
       rotationY: p.rotationY,
       isFlying: p.isFlying,
       isCharging: p.isCharging,
       transformed: p.transformed,
+      isDead: Boolean(p.isDead),
       hasShenlongPower: p.hasShenlongPower,
       appearance: { ...p.appearance },
       clanTag: p.clanTag,
       fusionActive: p.fusion.active,
       fusionKind: p.fusion.kind,
+      fusionName: p.fusion.active ? p.fusion.fusionName : undefined,
       clanLevel: p.clanId ? this.clans.get(p.clanId)?.level : undefined,
-      supremeTitle: Boolean(p.clanId && p.clanId === this.supremeClanId && Date.now() < this.supremeClanUntil),
+      supremeTitle: Boolean(p.clanId && p.clanId === this.supremeClanId && now < this.supremeClanUntil),
+      equipped: { ...p.equipped },
+      equipmentMeta: equipMetaCopy,
       equippedArmorId: p.equipped.armor,
       equippedArmorRarity: p.equipped.armor ? p.equipmentMeta?.[p.equipped.armor]?.rarity : undefined,
       maxEnhanceLevel: (() => {
@@ -904,6 +1185,10 @@ export class AuthoritativeGameServer {
         return best;
       })(),
       shenlongAuraEquipped: Boolean(p.shenlongAuraEquipped),
+      kaiokenActive: Boolean(buffs?.kaiokenUntil && buffs.kaiokenUntil > now),
+      shieldActive: Boolean(buffs?.shieldUntil && buffs.shieldUntil > now),
+      furyActive: Boolean(buffs?.furyUntil && buffs.furyUntil > now),
+      regenActive: Boolean(buffs?.regenUntil && buffs.regenUntil > now),
       disciple: {
         name: p.disciple.name,
         race: p.disciple.race,
@@ -1224,6 +1509,13 @@ export class AuthoritativeGameServer {
     let totalPotential = 0;
 
     // 1. MELEE 4-HIT COMBO
+    if (
+      player.zoneId === 'habitacion_tiempo' &&
+      (req.action === 'melee' || req.action === 'ki_blast' || req.action === 'skill')
+    ) {
+      return baseFail('Habitación del Tiempo: zona pacífica AFK sin combate.');
+    }
+
     if (req.action === 'melee') {
       if (now - player.lastMeleeAt < COMBAT_CONSTANTS.MELEE_COOLDOWN_MS) {
         return baseFail('Ataque en enfriamiento.');
@@ -1234,6 +1526,8 @@ export class AuthoritativeGameServer {
       const step = player.meleeComboStep % 4;
       player.meleeComboStep = (step + 1) % 4;
       player.lastMeleeAt = now;
+      if (!player.actionCooldowns) player.actionCooldowns = {};
+      player.actionCooldowns.meleeUntil = now + COMBAT_CONSTANTS.MELEE_COOLDOWN_MS;
       player.isCharging = false;
 
       const mult = COMBAT_CONSTANTS.MELEE_COMBO_MULTIPLIERS[step];
@@ -1266,6 +1560,14 @@ export class AuthoritativeGameServer {
           hitMob.position.z += (dz / len) * 2.2;
         }
         this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: hitMob });
+        this.emitPlayerCombatVfx(
+          player,
+          'melee',
+          { ...player.position, y: player.position.y + 1.2 },
+          { ...hitMob.position, y: hitMob.position.y + 1.2 },
+          RACE_CONFIGS[player.race].auraColor,
+          { castCategory: 'melee', comboStep: step, castTimeMs: 280 },
+        );
 
         return {
           ok: true,
@@ -1286,6 +1588,19 @@ export class AuthoritativeGameServer {
         };
       }
 
+      this.emitPlayerCombatVfx(
+        player,
+        'melee',
+        { ...player.position, y: player.position.y + 1.2 },
+        {
+          x: player.position.x + Math.sin(player.rotationY) * 2.8,
+          y: player.position.y + 1.2,
+          z: player.position.z + Math.cos(player.rotationY) * 2.8,
+        },
+        RACE_CONFIGS[player.race].auraColor,
+        { castCategory: 'melee', comboStep: step, castTimeMs: 280 },
+      );
+
       return {
         ok: true,
         player: this.clonePlayer(player),
@@ -1302,15 +1617,21 @@ export class AuthoritativeGameServer {
 
     // 2. RANGED KI BLAST
     if (req.action === 'ki_blast') {
+      if (!player.actionCooldowns) player.actionCooldowns = {};
+      const kiReadyAt = player.actionCooldowns.kiBlastUntil ?? 0;
+      if (now < kiReadyAt) {
+        const rem = ((kiReadyAt - now) / 1000).toFixed(1);
+        return baseFail(`Ráfaga Ki en enfriamiento (${rem}s).`);
+      }
+      if (now - player.lastMeleeAt < 220) {
+        return baseFail('Espera un instante.');
+      }
       if (player.stats.ki < COMBAT_CONSTANTS.KI_BLAST_COST) {
         return baseFail('Ki insuficiente. Mantén C para recargar.');
       }
-      if (now - player.lastMeleeAt < 180) {
-        return baseFail('Espera un instante.');
-      }
       player.stats.ki = Math.max(0, player.stats.ki - COMBAT_CONSTANTS.KI_BLAST_COST);
       player.isCharging = false;
-      player.lastMeleeAt = now;
+      player.actionCooldowns.kiBlastUntil = now + COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS;
 
       let hitMob = targetMob;
       if (!hitMob) {
@@ -1345,17 +1666,13 @@ export class AuthoritativeGameServer {
         affectedMobs.push({ ...hitMob });
         this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: hitMob });
 
-        this.broadcastToZone(
-          player.zoneId,
-          {
-            type: 'combat_vfx',
-            sourceId: player.id,
-            vfx: 'ki_blast',
-            origin: { ...player.position, y: player.position.y + 1.4 },
-            target: { ...hitMob.position, y: hitMob.position.y + 1.2 },
-            color: blastColor,
-          },
-          player.id,
+        this.emitPlayerCombatVfx(
+          player,
+          'ki_blast',
+          { ...player.position, y: player.position.y + 1.4 },
+          { ...hitMob.position, y: hitMob.position.y + 1.2 },
+          blastColor,
+          { castCategory: 'ki_blast', castTimeMs: 360 },
         );
 
         return {
@@ -1376,6 +1693,19 @@ export class AuthoritativeGameServer {
       }
 
       const dir = req.aimDir ?? { x: Math.sin(player.rotationY), y: 0, z: Math.cos(player.rotationY) };
+      const missTarget = {
+        x: player.position.x + dir.x * 20,
+        y: player.position.y + 1.4,
+        z: player.position.z + dir.z * 20,
+      };
+      this.emitPlayerCombatVfx(
+        player,
+        'ki_blast',
+        { ...player.position, y: player.position.y + 1.4 },
+        missTarget,
+        blastColor,
+        { castCategory: 'ki_blast', castTimeMs: 360 },
+      );
       return {
         ok: true,
         player: this.clonePlayer(player),
@@ -1385,11 +1715,7 @@ export class AuthoritativeGameServer {
         potentialGained: 0,
         vfx: 'ki_blast',
         vfxOrigin: { ...player.position, y: player.position.y + 1.4 },
-        vfxTarget: {
-          x: player.position.x + dir.x * 20,
-          y: player.position.y + 1.4,
-          z: player.position.z + dir.z * 20,
-        },
+        vfxTarget: missTarget,
         vfxColor: blastColor,
       };
     }
@@ -1421,10 +1747,14 @@ export class AuthoritativeGameServer {
         player.activeBuffs.transformDamageMult = undefined;
         recalculateStats(player);
         player.cooldowns[slot] = now + 800;
-        this.broadcastToZone(
-          player.zoneId,
-          { type: 'player_updated', player: this.toSnapshot(player) },
-          player.id,
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          'transform',
+          { ...player.position },
+          { ...player.position },
+          '#94a3b8',
+          { castCategory: 'transform', castTimeMs: 420 },
         );
         return {
           ok: true,
@@ -1515,6 +1845,14 @@ export class AuthoritativeGameServer {
             hitMob.position.z += (dz / len) * 2.0;
           }
           this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: hitMob });
+          this.emitPlayerCombatVfx(
+            player,
+            'melee',
+            { ...player.position, y: player.position.y + 1.3 },
+            { ...hitMob.position, y: hitMob.position.y + 1.2 },
+            skill.color,
+            { secondaryColor: skill.secondaryColor, castCategory: 'melee', castTimeMs, comboStep: step },
+          );
           return {
             ok: true,
             player: this.clonePlayer(player),
@@ -1535,6 +1873,18 @@ export class AuthoritativeGameServer {
             skillId: skill.id,
           };
         }
+        this.emitPlayerCombatVfx(
+          player,
+          'melee',
+          { ...player.position, y: player.position.y + 1.3 },
+          {
+            x: player.position.x + Math.sin(player.rotationY) * 2.8,
+            y: player.position.y + 1.2,
+            z: player.position.z + Math.cos(player.rotationY) * 2.8,
+          },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'melee', castTimeMs, comboStep: step },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1556,6 +1906,15 @@ export class AuthoritativeGameServer {
       if (skill.category === 'buff') {
         player.activeBuffs.kaiokenUntil = now + durSec * 1000;
         player.activeBuffs.kaiokenBonusPct = multPct;
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          skill.vfxKind,
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'buff', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1590,6 +1949,15 @@ export class AuthoritativeGameServer {
       if (skill.category === 'shield') {
         player.activeBuffs.shieldUntil = now + durSec * 1000;
         player.activeBuffs.shieldHp = Math.round(player.stats.maxHp * mult);
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          'shield',
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'shield', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1627,10 +1995,14 @@ export class AuthoritativeGameServer {
         player.activeBuffs.transformDamageMult = mult;
         recalculateStats(player);
         player.stats.hp = Math.min(player.stats.maxHp, player.stats.hp * 2);
-        this.broadcastToZone(
-          player.zoneId,
-          { type: 'player_updated', player: this.toSnapshot(player) },
-          player.id,
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          'transform',
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'transform', castTimeMs },
         );
         return {
           ok: true,
@@ -1700,6 +2072,14 @@ export class AuthoritativeGameServer {
             }
           }
         }
+        this.emitPlayerCombatVfx(
+          player,
+          'heal',
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'heal', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1724,6 +2104,15 @@ export class AuthoritativeGameServer {
         player.stats.ki = Math.min(player.stats.maxKi, player.stats.ki + healKi);
         player.activeBuffs.regenUntil = now + durSec * 1000;
         player.activeBuffs.guaranteedCritsLeft = 3;
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          'regen',
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'regen_channel', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1776,6 +2165,15 @@ export class AuthoritativeGameServer {
             }
           }
         }
+        this.broadcastPlayerUpdate(player, player.id);
+        this.emitPlayerCombatVfx(
+          player,
+          'rage_whistle',
+          { ...player.position },
+          { ...player.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'party_buff', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1824,6 +2222,14 @@ export class AuthoritativeGameServer {
           endsAt: now + durSec * 1000,
           lastAttackAt: now,
         };
+        this.emitPlayerCombatVfx(
+          player,
+          'egg_summon',
+          { ...player.summonedPet.position },
+          { ...player.summonedPet.position },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'summon', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1871,6 +2277,14 @@ export class AuthoritativeGameServer {
           affectedMobs.push({ ...m });
           this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: m });
         }
+        this.emitPlayerCombatVfx(
+          player,
+          'self_destruct',
+          { ...player.position, y: player.position.y + 1.4 },
+          { ...player.position, y: player.position.y + 1.4 },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'self_destruct', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1935,6 +2349,14 @@ export class AuthoritativeGameServer {
           affectedMobs.push({ ...m });
           this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: m });
         }
+        this.emitPlayerCombatVfx(
+          player,
+          skill.vfxKind,
+          { ...player.position, y: player.position.y + 1.8 },
+          { ...center, y: center.y + 1.2 },
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: skill.category, castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -1988,6 +2410,14 @@ export class AuthoritativeGameServer {
               y: player.position.y + 1.4,
               z: player.position.z + dir.z * skill.range * 0.7,
             };
+        this.emitPlayerCombatVfx(
+          player,
+          skill.vfxKind,
+          { ...player.position, y: player.position.y + 1.5 },
+          end,
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: 'barrage', castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -2038,6 +2468,14 @@ export class AuthoritativeGameServer {
               y: player.position.y + 1.4,
               z: player.position.z + dir.z * skill.range * 0.7,
             };
+        this.emitPlayerCombatVfx(
+          player,
+          skill.vfxKind,
+          { ...player.position, y: player.position.y + 1.5 },
+          end,
+          skill.color,
+          { secondaryColor: skill.secondaryColor, castCategory: skill.category, castTimeMs },
+        );
         return {
           ok: true,
           player: this.clonePlayer(player),
@@ -2110,17 +2548,13 @@ export class AuthoritativeGameServer {
         this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: hitMob });
       }
 
-      this.broadcastToZone(
-        player.zoneId,
-        {
-          type: 'combat_vfx',
-          sourceId: player.id,
-          vfx: skill.vfxKind,
-          origin: { ...player.position, y: player.position.y + 1.5 },
-          target: hitMob ? { ...hitMob.position, y: hitMob.position.y + 1.3 } : endPos,
-          color: skill.color,
-        },
-        player.id,
+      this.emitPlayerCombatVfx(
+        player,
+        skill.vfxKind,
+        { ...player.position, y: player.position.y + 1.5 },
+        hitMob && skill.category !== 'secret_line' ? { ...hitMob.position, y: hitMob.position.y + 1.3 } : endPos,
+        skill.color,
+        { secondaryColor: skill.secondaryColor, castCategory: skill.category, castTimeMs },
       );
 
       return {
@@ -2244,19 +2678,29 @@ export class AuthoritativeGameServer {
         mob.excursionOwnerId && player.excursion?.mode === 'red_ribbon'
           ? RED_RIBBON_CONSTANTS.PL_MULT
           : 1;
+      const superVarMult = mob.isSuperVariant ? 2 : 1;
       const killPlReward = this.addPlayerPower(
         player,
-        Math.max(1, Math.round(tpl.powerReward * triTueMult * eventPlMult * runModeMult)),
+        Math.max(1, Math.round(tpl.powerReward * triTueMult * eventPlMult * runModeMult * superVarMult)),
       );
       this.grantPlayerXp(
         player,
-        Math.max(10, Math.round(tpl.powerReward * 0.28 * triTueMult * eventPlMult * bossEventMult * runModeMult)),
+        Math.max(
+          10,
+          Math.round(tpl.powerReward * 0.28 * triTueMult * eventPlMult * bossEventMult * runModeMult * superVarMult),
+        ),
         now,
       );
-      potGain = tpl.potentialReward * triTueMult;
+      potGain = tpl.potentialReward * triTueMult * superVarMult;
       player.potentialPoints += potGain;
 
       const totalPlAdded = plGain + killPlReward;
+      if (mob.isSuperVariant) {
+        this.pushSelfSync(
+          player,
+          `¡Derrotaste al raro ${mob.name}! Recompensas x2 y materiales extra.`,
+        );
+      }
 
       // Remove defeated invasion event mob and update remaining counter
       if (mob.isEventMob && this.activeWorldEvent?.id === 'invasion_enemiga') {
@@ -2448,7 +2892,8 @@ export class AuthoritativeGameServer {
       const zeniAmt = Math.round(
         (tpl.zeniMin + Math.floor(Math.random() * (tpl.zeniMax - tpl.zeniMin + 1))) *
           (exc ? phaseMult * 1.45 : 1) *
-          eventZeniMult,
+          eventZeniMult *
+          superVarMult,
       );
       if (exc) {
         exc.totalZeniEarned += zeniAmt;
@@ -2705,6 +3150,15 @@ export class AuthoritativeGameServer {
         }
         if (Math.random() < 0.05) {
           matDropList.push({ id: 'aleacion_galactica', amount: 1, rarityTier: 'epic' });
+        }
+      }
+      if (mob.isSuperVariant) {
+        matDropList.push(
+          { id: 'esencia_ki', amount: 2, rarityTier: 'rare' },
+          { id: 'aleacion_galactica', amount: 1, rarityTier: 'epic' },
+        );
+        if (Math.random() < 0.35) {
+          matDropList.push({ id: 'fragmento_estelar', amount: 1, rarityTier: 'legendary' });
         }
       }
       for (const mDrop of matDropList) {
@@ -3295,6 +3749,7 @@ export class AuthoritativeGameServer {
     if (success) {
       meta.stars += 1;
       recalculateStats(player);
+      this.broadcastPlayerUpdate(player, player.id);
       const rarityLabel = RARITY_CONFIG[meta.rarity].label;
       return {
         ok: true,
@@ -3523,9 +3978,20 @@ export class AuthoritativeGameServer {
       };
     }
 
+    const oldZone = player.zoneId;
+    const crossingPlanet =
+      !this.isPrivateRunZone(oldZone) &&
+      !this.isPrivateRunZone(targetZoneId) &&
+      this.getPlanetRegionForZone(oldZone) !== this.getPlanetRegionForZone(targetZoneId);
+    if (crossingPlanet && !this.isNearSpaceship(player)) {
+      return {
+        ok: false,
+        reason: 'Debes acercarte a la Nave Espacial para viajar a otro planeta.',
+      };
+    }
+
     if (cost > 0) player.zeni -= cost;
 
-    const oldZone = player.zoneId;
     this.broadcastToZone(oldZone, { type: 'player_left', playerId }, playerId);
 
     player.zoneId = targetZoneId;
@@ -3541,11 +4007,13 @@ export class AuthoritativeGameServer {
       planeta_bills: 'trono_divino',
       excursion_dimensional: 'aldea_aru',
       cuartel_patrulla_roja: 'aldea_aru',
+      habitacion_tiempo: 'torre_karin',
     };
     if (this.isPrivateRunZone(oldZone) && !this.isPrivateRunZone(targetZoneId)) {
       this.clearPlayerExcursionEntities(playerId);
       player.excursion = null;
     }
+    this.playerTowerDeck.delete(playerId);
     player.currentSubZoneId = defaultSubZoneByZone[targetZoneId];
     const szDest = SUB_ZONE_MAP[player.currentSubZoneId];
     if (szDest) {
@@ -3586,10 +4054,23 @@ export class AuthoritativeGameServer {
   chargeTick(
     playerId: string,
     isCharging: boolean,
-  ): { ok: boolean; player?: PlayerState } {
+  ): { ok: boolean; reason?: string; player?: PlayerState } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false };
-    player.isCharging = Boolean(isCharging) && !player.isFlying;
+    const now = Date.now();
+    if (!player.actionCooldowns) player.actionCooldowns = {};
+    const wantCharge = Boolean(isCharging) && !player.isFlying && !player.isDead;
+    if (wantCharge && !player.isCharging) {
+      const readyAt = player.actionCooldowns.chargeUntil ?? 0;
+      if (now < readyAt) {
+        const rem = ((readyAt - now) / 1000).toFixed(1);
+        return { ok: false, reason: `Recarga de Ki en enfriamiento (${rem}s).`, player: this.clonePlayer(player) };
+      }
+    }
+    if (!wantCharge && player.isCharging) {
+      player.actionCooldowns.chargeUntil = now + COMBAT_CONSTANTS.CHARGE_COOLDOWN_MS;
+    }
+    player.isCharging = wantCharge;
     if (player.isCharging) {
       // Bonus trickle training PL on charge (classic NRO feeling!)
       if (Math.random() < 0.25 && player.stats.ki < player.stats.maxKi) {
@@ -3609,6 +4090,7 @@ export class AuthoritativeGameServer {
     player.castLockUntil = 0;
     player.transformed = false;
     player.transformation.active = false;
+    this.playerTowerDeck.delete(player.id);
     if (this.isPrivateRunZone(player.zoneId) || player.excursion) {
       this.clearPlayerExcursionEntities(player.id);
       player.excursion = null;
@@ -3699,6 +4181,7 @@ export class AuthoritativeGameServer {
     if (oldZone !== homeZone) {
       this.broadcastToZone(oldZone, { type: 'player_left', playerId }, playerId);
     }
+    this.playerTowerDeck.delete(player.id);
     player.zoneId = homeZone;
     player.currentSubZoneId = 'aldea_aru';
     player.position = { x: spawn.x, y: groundY, z: spawn.z };
@@ -3774,35 +4257,44 @@ export class AuthoritativeGameServer {
       // Tick NRO active buffs expiry & Regen tick
       if (player.activeBuffs) {
         let needsRecalc = false;
+        let visualExpired = false;
         if (player.activeBuffs.transformEndsAt && now >= player.activeBuffs.transformEndsAt) {
           player.activeBuffs.transformEndsAt = 0;
           player.activeBuffs.transformDamageMult = undefined;
           player.transformed = false;
           player.transformation.active = false;
           needsRecalc = true;
+          visualExpired = true;
         }
         if (player.activeBuffs.furyUntil && now >= player.activeBuffs.furyUntil) {
           player.activeBuffs.furyUntil = 0;
           player.activeBuffs.furyBonusPct = 0;
           needsRecalc = true;
+          visualExpired = true;
         }
         if (player.activeBuffs.shieldUntil && now >= player.activeBuffs.shieldUntil) {
           player.activeBuffs.shieldUntil = 0;
           player.activeBuffs.shieldHp = 0;
+          visualExpired = true;
         }
         if (player.activeBuffs.kaiokenUntil && now >= player.activeBuffs.kaiokenUntil) {
           player.activeBuffs.kaiokenUntil = 0;
           player.activeBuffs.kaiokenBonusPct = 0;
+          visualExpired = true;
         }
         if (player.activeBuffs.regenUntil && now < player.activeBuffs.regenUntil) {
           player.stats.hp = Math.min(player.stats.maxHp, player.stats.hp + player.stats.maxHp * 0.1 * dt);
           player.stats.ki = Math.min(player.stats.maxKi, player.stats.ki + player.stats.maxKi * 0.12 * dt);
         } else if (player.activeBuffs.regenUntil && now >= player.activeBuffs.regenUntil) {
           player.activeBuffs.regenUntil = 0;
+          visualExpired = true;
         }
         if (needsRecalc) {
           recalculateStats(player);
           this.pushSelfSync(player);
+        }
+        if (visualExpired && !this.isPrivateRunZone(player.zoneId)) {
+          this.broadcastPlayerUpdate(player, player.id);
         }
       }
 
@@ -3876,7 +4368,11 @@ export class AuthoritativeGameServer {
       this.activeDangerZones.splice(i, 1);
       for (const p of this.players.values()) {
         if (p.zoneId !== dz.zoneId || p.isDead || p.stats.hp <= 0) continue;
-        if (distance3D(p.position, dz.position) <= dz.radius) {
+        if (this.isOnTowerDeck(p)) continue;
+        if (
+          Math.abs(p.position.y - dz.position.y) <= 12 &&
+          distance3D(p.position, dz.position) <= dz.radius
+        ) {
           const clan = p.clanId ? this.clans.get(p.clanId) : undefined;
           const defMult = clan ? 1 + clan.defBonusPct / 100 : 1;
           const baseMitigated = calculateMitigatedDamage(
@@ -3920,6 +4416,64 @@ export class AuthoritativeGameServer {
         ) {
           this.damageDisciple(p, dz.damage, dz.id, now, 'ONDA DEL JEFE');
         }
+      }
+    }
+
+    // 1c. Habitación del Tiempo AFK training tick (sin combate: PL, Potencial, Zeni y drop raro)
+    for (const p of this.players.values()) {
+      if (p.zoneId !== 'habitacion_tiempo' || p.isDead || p.stats.hp <= 0) continue;
+      const nextAt = this.nextTimeChamberTickAt.get(p.id) ?? 0;
+      if (now < nextAt) continue;
+      this.nextTimeChamberTickAt.set(p.id, now + 6000);
+
+      const effectiveStage = clamp(
+        Math.floor(Math.log10(Math.max(100, p.powerLevel)) * 2.2) + (p.powerLimitTier ?? 0),
+        1,
+        20,
+      );
+      const rawPlGain = Math.max(15, Math.round(p.powerLevel * 0.004 + 20));
+      const gainedPl = this.addPlayerPower(p, rawPlGain);
+      const gainedPt = Math.random() < 0.35 ? 2 : 1;
+      const gainedZeni = Math.max(40, Math.round(45 + effectiveStage * 12));
+      p.potentialPoints += gainedPt;
+      p.zeni += gainedZeni;
+      p.stats.hp = p.stats.maxHp;
+      p.stats.ki = p.stats.maxKi;
+
+      let specialMsg: string | undefined;
+      if (Math.random() < 0.018) {
+        const tier = clamp(effectiveStage + 1, 2, 20);
+        const rolled = LOOT_TABLE_CONFIG.rollEquipment(tier, {
+          comun: 0,
+          raro: 68,
+          epico: 26,
+          legendario: 5,
+          activado: 1,
+        });
+        this.addInventoryItem(p, rolled.itemId, 1, false);
+        this.applyRolledEquipmentMeta(p, rolled.itemId, rolled.meta);
+        const itemName = ITEM_CATALOG[rolled.itemId]?.name ?? rolled.itemId;
+        specialMsg = `¡Hallazgo raro en la Habitación del Tiempo! Obtuviste ${itemName} [${rolled.meta.rarity.toUpperCase()}].`;
+      } else if (Math.random() < 0.045) {
+        this.addInventoryItem(p, 'esencia_ki', 1, false);
+        specialMsg = 'La meditación condensó +1 Esencia de Ki.';
+      }
+
+      const selfMsg = {
+        type: 'time_chamber_reward' as const,
+        pl: gainedPl,
+        potential: gainedPt,
+        zeni: gainedZeni,
+        rareDropText: specialMsg,
+        player: this.clonePlayer(p),
+      };
+      for (const c of this.sockets) {
+        if (c.playerId === p.id && c.ws.readyState === c.ws.OPEN) {
+          c.ws.send(JSON.stringify(selfMsg));
+        }
+      }
+      if (specialMsg) {
+        this.pushSelfSync(p, specialMsg);
       }
     }
 
@@ -4035,8 +4589,40 @@ export class AuthoritativeGameServer {
         const tpl = MOB_TEMPLATES[mob.templateId];
         if (!mob.alive) {
           if (now >= mob.respawnAt) {
+            const canRollSuper =
+              !isExcursionZone &&
+              !mob.isEventMob &&
+              !mob.isSuperBoss &&
+              tpl.archetype !== 'boss';
+            const scaled = this.getScaledMobStats(zoneId, tpl);
+            const rolledSuper =
+              canRollSuper && Math.random() < COMBAT_CONSTANTS.SUPER_MOB_RESPAWN_CHANCE;
             mob.alive = true;
-            mob.hp = mob.maxHp;
+            mob.baseScale = scaled.scale;
+            if (rolledSuper) {
+              mob.isSuperVariant = true;
+              mob.name = `★ Súper ${tpl.name}`;
+              mob.maxHp = Math.round(scaled.maxHp * 2);
+              mob.hp = mob.maxHp;
+              mob.attack = Math.round(scaled.attack * 2);
+              mob.defense = Math.round(scaled.defense * 2);
+              mob.scale = Number((scaled.scale * 1.36).toFixed(2));
+              const areaName =
+                SUB_ZONE_MAP[zonePlayers[0]?.currentSubZoneId ?? '']?.name ?? ZONES[zoneId].name;
+              this.broadcastToZone(zoneId, {
+                type: 'global_announcement',
+                message: `¡Ha aparecido un ${mob.name} en ${areaName} (Poder x2)!`,
+                tone: 'boss',
+              });
+            } else {
+              mob.isSuperVariant = false;
+              mob.name = tpl.name;
+              mob.maxHp = scaled.maxHp;
+              mob.hp = mob.maxHp;
+              mob.attack = scaled.attack;
+              mob.defense = scaled.defense;
+              mob.scale = scaled.scale;
+            }
             mob.position = { ...mob.spawnPos };
             mob.patrolTarget = { ...mob.spawnPos };
             mob.aiState = 'patrol';
@@ -4073,16 +4659,32 @@ export class AuthoritativeGameServer {
           }
         }
 
-        // Find target player within aggro radius (excursion mobs only target their owner)
-        const eligiblePlayers = isExcursionZone
-          ? zonePlayers.filter((p) => p.id === mob.excursionOwnerId)
-          : zonePlayers;
-        if (eligiblePlayers.length === 0) continue;
+        // Find target player within aggro radius (excursion mobs only target their owner;
+        // players perched on Torre de Karin / Palacio de Kamisama decks are safe sanctuary targets)
+        const eligiblePlayers = (
+          isExcursionZone
+            ? zonePlayers.filter((p) => p.id === mob.excursionOwnerId)
+            : zonePlayers
+        ).filter((p) => !this.isOnTowerDeck(p));
+        if (eligiblePlayers.length === 0) {
+          mob.targetPlayerId = null;
+          mob.aiState = 'patrol';
+          continue;
+        }
 
         let target = eligiblePlayers.find((p) => p.id === mob.targetPlayerId);
-        if (!target || distance3D(mob.position, target.position) > tpl.aggroRadius * 1.45) {
+        if (
+          !target ||
+          distance3D(mob.position, target.position) > tpl.aggroRadius * 1.45 ||
+          (!isExcursionZone && Math.abs(mob.position.y - target.position.y) > 14)
+        ) {
           target = eligiblePlayers
-            .filter((p) => isExcursionZone || distance3D(mob.position, p.position) <= tpl.aggroRadius)
+            .filter(
+              (p) =>
+                isExcursionZone ||
+                (Math.abs(mob.position.y - p.position.y) <= 14 &&
+                  distance3D(mob.position, p.position) <= tpl.aggroRadius),
+            )
             .sort(
               (a, b) =>
                 distance3D(mob.position, a.position) -
@@ -4146,7 +4748,8 @@ export class AuthoritativeGameServer {
               target: { ...targetPos, y: targetPos.y + 1.3 },
               color: mob.isSuperBoss ? '#facc15' : mob.archetype === 'boss' ? '#f43f5e' : '#fb923c',
             });
-            if (distToPlayer <= tpl.attackRange + 2.8) {
+            const withinVerticalReach = Math.abs(mob.position.y - targetPos.y) <= 12;
+            if (distToPlayer <= tpl.attackRange + 2.8 && withinVerticalReach && !this.isOnTowerDeck(target)) {
               const raw = Math.round(mob.attack * (0.9 + Math.random() * 0.2));
               if (attackingDisciple) {
                 this.damageDisciple(target, raw, mob.instanceId, now);
@@ -4230,7 +4833,7 @@ export class AuthoritativeGameServer {
           }
         }
 
-        if (distToPlayer <= tpl.attackRange) {
+        if (distToPlayer <= tpl.attackRange && Math.abs(mob.position.y - targetPos.y) <= 12) {
           if (now >= mob.nextAttackAt) {
             mob.aiState = 'windup';
             mob.windupUntil = now + 520; // Visible red telegraph windup
@@ -4540,6 +5143,18 @@ export class AuthoritativeGameServer {
             (m.targetPlayerId === player.id || distance3D(player.position, m.position) <= 13),
         )
         .sort((a, b) => distance3D(player.position, a.position) - distance3D(player.position, b.position))[0];
+    }
+
+    const deckY = this.getTowerDeckY(player);
+    if (deckY !== null) {
+      const followAnchor: Vec3 = {
+        x: player.position.x + Math.cos(player.rotationY + 1.2) * 2.4,
+        y: deckY,
+        z: player.position.z - Math.sin(player.rotationY + 1.2) * 2.4,
+      };
+      d.position = { ...followAnchor };
+      d.rotationY = player.rotationY;
+      return;
     }
 
     const followAnchor: Vec3 = {
@@ -5992,7 +6607,7 @@ export class AuthoritativeGameServer {
 
   // --- Actividades Diarias: Cuartel Patrulla Roja 3D, Cofres Ocultos y Habitación del Tiempo ---
   private todayKey(): string {
-    return new Date().toISOString().slice(0, 10);
+    return getGameClockState().dateKey;
   }
 
   private ensureDailyActivities(saved?: Partial<DailyActivitiesState>): DailyActivitiesState {
@@ -6017,6 +6632,7 @@ export class AuthoritativeGameServer {
         claimedDailyGoals: Array.isArray(saved.claimedDailyGoals)
           ? [...new Set(saved.claimedDailyGoals.filter((id): id is string => typeof id === 'string'))]
           : [],
+        dailyMobCrystalClaimed: Boolean(saved.dailyMobCrystalClaimed),
       };
     }
     return {
@@ -6027,6 +6643,7 @@ export class AuthoritativeGameServer {
       openedChests: {},
       dailyProgress: { kills: 0, bossKills: 0, activities: 0, quests: 0 },
       claimedDailyGoals: [],
+      dailyMobCrystalClaimed: false,
     };
   }
 
@@ -6038,6 +6655,7 @@ export class AuthoritativeGameServer {
         ? { ...daily.dailyProgress }
         : { kills: 0, bossKills: 0, activities: 0, quests: 0 },
       claimedDailyGoals: [...(daily.claimedDailyGoals ?? [])],
+      dailyMobCrystalClaimed: Boolean(daily.dailyMobCrystalClaimed),
     };
   }
 
@@ -6051,7 +6669,22 @@ export class AuthoritativeGameServer {
       da.dailyProgress = { kills: 0, bossKills: 0, activities: 0, quests: 0 };
     }
     da.dailyProgress[metric] = Math.max(0, (da.dailyProgress[metric] ?? 0) + amount);
+
+    // Recompensa diaria del horario del juego: +2 Cristales Divinos al matar el primer enemigo del día
+    let grantedDailyCrystals = false;
+    if (metric === 'kills' && amount > 0 && !da.dailyMobCrystalClaimed) {
+      da.dailyMobCrystalClaimed = true;
+      player.gems = Math.max(0, Math.round(player.gems ?? 0)) + DAILY_MOB_CRYSTAL_REWARD;
+      grantedDailyCrystals = true;
+    }
+
     player.dailyActivities = da;
+    if (grantedDailyCrystals) {
+      this.pushSelfSync(
+        player,
+        `¡Recompensa diaria reclamada! +${DAILY_MOB_CRYSTAL_REWARD} Cristales Divinos por derrotar un enemigo hoy. Se reinicia a las 00:00 (Horario del juego).`,
+      );
+    }
   }
 
   private getGoalProgressValue(player: PlayerState, metric: string): number {
@@ -6186,6 +6819,160 @@ export class AuthoritativeGameServer {
     };
   }
 
+  setTowerDeck(
+    playerId: string,
+    deck: 'ground' | 'karin' | 'kami',
+  ): { ok: boolean; reason?: string; deck?: 'ground' | 'karin' | 'kami'; player?: PlayerState } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isDead) return { ok: false, reason: 'No puedes subir a la torre mientras estás derrotado.' };
+    if (deck !== 'ground' && (player.zoneId !== 'montana_paozu' || player.currentSubZoneId !== 'torre_karin')) {
+      return { ok: false, reason: 'Debes estar en Cumbre de Karin para subir a la torre.' };
+    }
+
+    const baseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+    if (deck === 'karin') {
+      this.playerTowerDeck.set(playerId, 'karin');
+      player.position = { x: KARIN_TOWER_POS.x, y: baseY + KARIN_DECK_HEIGHT + 0.1, z: KARIN_TOWER_POS.z + 10.5 };
+    } else if (deck === 'kami') {
+      this.playerTowerDeck.set(playerId, 'kami');
+      player.position = { x: KARIN_TOWER_POS.x, y: baseY + KAMI_DECK_HEIGHT + 0.1, z: KARIN_TOWER_POS.z + 13.5 };
+    } else {
+      this.playerTowerDeck.delete(playerId);
+      const gy = getGroundHeight(KARIN_TOWER_NPC_POS.x, KARIN_TOWER_NPC_POS.z + 4, 'montana_paozu');
+      player.position = { x: KARIN_TOWER_NPC_POS.x, y: gy, z: KARIN_TOWER_NPC_POS.z + 4 };
+    }
+    player.isFlying = false;
+    player.isCharging = false;
+
+    if (deck !== 'ground') {
+      if (player.disciple) {
+        player.disciple.position = {
+          x: player.position.x + 2.4,
+          y: player.position.y,
+          z: player.position.z,
+        };
+      }
+      const zoneMobs = this.mobsByZone.get(player.zoneId) ?? [];
+      for (const mob of zoneMobs) {
+        if (mob.targetPlayerId === playerId) {
+          mob.targetPlayerId = null;
+          mob.aiState = 'patrol';
+          mob.windupUntil = 0;
+          this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob });
+        }
+      }
+    } else if (player.disciple) {
+      player.disciple.position = {
+        x: player.position.x + 2.8,
+        y: player.position.y,
+        z: player.position.z,
+      };
+    }
+
+    this.broadcastToZone(
+      player.zoneId,
+      { type: 'player_updated', player: this.toSnapshot(player) },
+      playerId,
+    );
+    return { ok: true, deck, player: this.clonePlayer(player) };
+  }
+
+  enterTimeChamber(playerId: string): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    player?: PlayerState;
+    mobs?: MobState[];
+    loot?: LootDrop[];
+    dragonBalls?: WorldDragonBall[];
+    players?: RemotePlayerSnapshot[];
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isDead) return { ok: false, reason: 'No puedes entrar mientras estás derrotado.' };
+    if (player.zoneId === 'habitacion_tiempo') {
+      return { ok: false, reason: 'Ya te encuentras dentro de la Habitación del Tiempo.' };
+    }
+    if (player.currentSubZoneId !== 'torre_karin') {
+      return {
+        ok: false,
+        reason: 'Debes estar en el Palacio de Kamisama (Cumbre de Karin) para entrar a la Habitación del Tiempo.',
+      };
+    }
+    this.playerTowerDeck.delete(player.id);
+    const oldZone = player.zoneId;
+    this.broadcastToZone(oldZone, { type: 'player_left', playerId }, playerId);
+    player.zoneId = 'habitacion_tiempo';
+    player.position = { ...ZONES.habitacion_tiempo.spawnPoint };
+    player.isFlying = false;
+    player.isCharging = false;
+    player.stats.hp = player.stats.maxHp;
+    player.stats.ki = player.stats.maxKi;
+    this.syncDiscipleToZone(player);
+    this.nextTimeChamberTickAt.set(player.id, Date.now() + 6000);
+    for (const c of this.sockets) {
+      if (c.playerId === playerId) c.zoneId = 'habitacion_tiempo';
+    }
+    this.broadcastToZone(
+      'habitacion_tiempo',
+      { type: 'player_updated', player: this.toSnapshot(player) },
+      playerId,
+    );
+    return {
+      ok: true,
+      message: 'Entraste a la Habitación del Tiempo. Zona pacífica AFK: ganarás poder, potencial y Zeni automáticamente.',
+      player: this.clonePlayer(player),
+      mobs: [],
+      loot: [],
+      dragonBalls: [],
+      players: this.getZoneRemotePlayers('habitacion_tiempo', playerId),
+    };
+  }
+
+  exitTimeChamber(playerId: string): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    player?: PlayerState;
+    mobs?: MobState[];
+    loot?: LootDrop[];
+    dragonBalls?: WorldDragonBall[];
+    players?: RemotePlayerSnapshot[];
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    this.nextTimeChamberTickAt.delete(player.id);
+    this.playerTowerDeck.delete(player.id);
+    const oldZone = player.zoneId;
+    this.broadcastToZone(oldZone, { type: 'player_left', playerId }, playerId);
+    player.zoneId = 'montana_paozu';
+    player.currentSubZoneId = 'torre_karin';
+    const spawn = ZONES.montana_paozu.spawnPoint;
+    const gy = getGroundHeight(spawn.x, spawn.z, 'montana_paozu');
+    player.position = { x: spawn.x, y: gy, z: spawn.z };
+    player.isFlying = false;
+    player.isCharging = false;
+    this.syncDiscipleToZone(player);
+    for (const c of this.sockets) {
+      if (c.playerId === playerId) c.zoneId = 'montana_paozu';
+    }
+    this.broadcastToZone(
+      'montana_paozu',
+      { type: 'player_updated', player: this.toSnapshot(player) },
+      playerId,
+    );
+    return {
+      ok: true,
+      message: 'Regresaste a Cumbre de Karin.',
+      player: this.clonePlayer(player),
+      mobs: this.getZoneMobs('montana_paozu'),
+      loot: this.getZoneLoot('montana_paozu'),
+      dragonBalls: this.getZoneDragonBalls('montana_paozu'),
+      players: this.getZoneRemotePlayers('montana_paozu', playerId),
+    };
+  }
+
   toggleTimeChamber(playerId: string): {
     ok: boolean;
     reason?: string;
@@ -6197,7 +6984,7 @@ export class AuthoritativeGameServer {
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     return {
       ok: false,
-      reason: 'La Habitación del Tiempo gratis fue reemplazada por el sistema de Metas.',
+      reason: 'La Habitación del Tiempo ahora está en lo alto del Palacio de Kamisama (Cumbre de Karin).',
     };
   }
 
@@ -6229,15 +7016,16 @@ export class AuthoritativeGameServer {
     const dur = AMULET_DURATIONS[durationKey];
     if (!dur) return { ok: false, reason: 'Duración inválida (usa 1h u 8h).' };
 
-    const cost = durationKey === '1h' ? def.price1h : def.price8h;
-    if (player.zeni < cost) {
+    const costGems = durationKey === '1h' ? def.price1h : def.price8h;
+    const ownedGems = Math.max(0, Math.round(player.gems ?? 0));
+    if (ownedGems < costGems) {
       return {
         ok: false,
-        reason: `Necesitas ${cost.toLocaleString('es-ES')} Zeni para ${def.name} (${dur.label}).`,
+        reason: `Necesitas ${costGems} Cristales Divinos para ${def.name} (${dur.label}). Tienes ${ownedGems}.`,
       };
     }
 
-    player.zeni -= cost;
+    player.gems = ownedGems - costGems;
     const now = Date.now();
     player.activeAmulets = player.activeAmulets ? { ...player.activeAmulets } : {};
     const currentExpiry = player.activeAmulets[amuletId] ?? 0;
@@ -6246,7 +7034,7 @@ export class AuthoritativeGameServer {
 
     return {
       ok: true,
-      message: `¡Bà Hạt Mít activó ${def.name} (${def.nroName}) por ${dur.label}!`,
+      message: `¡Activaste ${def.name} (${def.nroName}) por ${dur.label} (-${costGems} Cristales Divinos)!`,
       player: this.clonePlayer(player),
     };
   }
@@ -6282,7 +7070,7 @@ export class AuthoritativeGameServer {
 
   // ==================== FASE 17: 16 SUB-ZONAS, 26 MISIONES, JEFES REGIONALES Y LOOT TABLES ====================
 
-  travelSubZone(playerId: string, subZoneId: string): {
+  travelSubZone(playerId: string, subZoneId: string, viaKarinTower = false): {
     ok: boolean;
     reason?: string;
     message?: string;
@@ -6314,6 +7102,21 @@ export class AuthoritativeGameServer {
       return {
         ok: false,
         reason: `Necesitas ${sz.minPL.toLocaleString('es-ES')} de Poder para entrar a ${sz.name}.`,
+      };
+    }
+
+    const currentRegion = this.getPlanetRegionForZone(player.zoneId);
+    const crossingPlanet =
+      !this.isPrivateRunZone(player.zoneId) && currentRegion !== sz.regionId;
+    const isKarinSnakeWay =
+      viaKarinTower &&
+      player.currentSubZoneId === 'torre_karin' &&
+      subZoneId === 'planeta_kaiosama' &&
+      (this.isOnTowerDeck(player) || distance3D(player.position, KARIN_TOWER_NPC_POS) <= 16);
+    if (crossingPlanet && !isKarinSnakeWay && !this.isNearSpaceship(player)) {
+      return {
+        ok: false,
+        reason: 'Debes acercarte a la Nave Espacial para viajar a otro planeta.',
       };
     }
 
@@ -6356,6 +7159,7 @@ export class AuthoritativeGameServer {
       };
     }
 
+    this.playerTowerDeck.delete(player.id);
     player.currentSubZoneId = sz.id;
     return {
       ok: true,

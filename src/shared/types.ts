@@ -11,7 +11,8 @@ export type ZoneId =
   | 'reino_supremo'
   | 'planeta_bills'
   | 'excursion_dimensional'
-  | 'cuartel_patrulla_roja';
+  | 'cuartel_patrulla_roja'
+  | 'habitacion_tiempo';
 
 export type StatKey = 'maxHp' | 'maxKi' | 'attack' | 'defense' | 'critChance';
 
@@ -506,6 +507,12 @@ export interface PlayerState {
   cooldowns: Record<SkillSlot, number>; // absolute ms epoch when ready
   meleeComboStep: number;
   lastMeleeAt: number;
+  actionCooldowns?: {
+    meleeUntil?: number;
+    kiBlastUntil?: number;
+    chargeUntil?: number;
+    flightUntil?: number;
+  };
   kills: number;
   dragonBallsCollected: number;
   claimedMilestones?: string[];
@@ -625,6 +632,8 @@ export interface MobState {
   sealedUntil?: number;
   isSuperBoss?: boolean;
   isEventMob?: boolean;
+  isSuperVariant?: boolean;
+  baseScale?: number;
   excursionOwnerId?: string;
   excursionPhase?: number;
 }
@@ -652,6 +661,8 @@ export interface LootDrop {
 export interface ZonePortal {
   id: string;
   targetZoneId: ZoneId;
+  targetSubZoneId?: string;
+  portalKind?: 'area' | 'zone';
   label: string;
   position: Vec3;
   color: string;
@@ -773,19 +784,29 @@ export interface RemotePlayerSnapshot {
   race: RaceId;
   powerLevel: number;
   zoneId: ZoneId;
+  currentSubZoneId?: string;
+  towerDeck?: 'ground' | 'karin' | 'kami';
   position: Vec3;
   rotationY: number;
   isFlying: boolean;
   isCharging: boolean;
   transformed: boolean;
+  isDead?: boolean;
   hasShenlongPower?: boolean;
   appearance?: AppearanceConfig;
   clanTag?: string | null;
   fusionActive?: boolean;
+  fusionName?: string;
+  equipped?: EquippedState;
+  equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
   equippedArmorId?: ItemId;
   equippedArmorRarity?: EquipmentRarity;
   maxEnhanceLevel?: number;
   shenlongAuraEquipped?: boolean;
+  kaiokenActive?: boolean;
+  shieldActive?: boolean;
+  furyActive?: boolean;
+  regenActive?: boolean;
   fusionKind?: 'none' | 'pothala' | 'dance';
   clanLevel?: number;
   supremeTitle?: boolean;
@@ -797,6 +818,23 @@ export interface RemotePlayerSnapshot {
     alive: boolean;
     mode: DiscipleMode;
   };
+}
+
+export type ChatChannel = 'global' | 'zone' | 'clan';
+
+export interface ChatMessage {
+  id: string;
+  channel: ChatChannel;
+  senderId: string;
+  senderName: string;
+  senderRace: RaceId;
+  clanTag?: string | null;
+  zoneId: ZoneId;
+  subZoneName?: string;
+  clanId?: string | null;
+  text: string;
+  timestamp: number;
+  supremeTitle?: boolean;
 }
 
 export type WsClientMessage =
@@ -812,9 +850,23 @@ export type WsClientMessage =
       rotationY: number;
       isFlying: boolean;
       isCharging: boolean;
+    }
+  | {
+      type: 'chat';
+      playerId: string;
+      channel: ChatChannel;
+      text: string;
     };
 
 export type WsServerMessage =
+  | {
+      type: 'time_chamber_reward';
+      pl: number;
+      potential: number;
+      zeni: number;
+      rareDropText?: string;
+      player: PlayerState;
+    }
   | {
       type: 'zone_state';
       zoneId: ZoneId;
@@ -884,6 +936,10 @@ export type WsServerMessage =
       origin: Vec3;
       target: Vec3;
       color: string;
+      secondaryColor?: string;
+      castCategory?: string;
+      castTimeMs?: number;
+      comboStep?: number;
     }
   | {
       type: 'social_updated';
@@ -912,6 +968,14 @@ export type WsServerMessage =
   | {
       type: 'world_event_updated';
       event: WorldEventState | null;
+    }
+  | {
+      type: 'chat_message';
+      message: ChatMessage;
+    }
+  | {
+      type: 'chat_history';
+      messages: ChatMessage[];
     };
 
 export type WorldEventId =
@@ -973,6 +1037,7 @@ export interface DailyActivitiesState {
   openedChests: Record<string, number>; // legacy field retained for backwards compatibility
   dailyProgress?: DailyGoalProgress;
   claimedDailyGoals?: string[];
+  dailyMobCrystalClaimed?: boolean; // +2 Cristales Divinos al matar 1 mob cada día
 }
 
 export interface DungeonRoomState {

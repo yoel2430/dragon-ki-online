@@ -442,7 +442,7 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
   const auraMatInner = new THREE.MeshBasicMaterial({
     color: cfg.auraColor,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.16,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -450,7 +450,7 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
   const auraMatOuter = new THREE.MeshBasicMaterial({
     color: cfg.auraColor,
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.08,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -464,7 +464,7 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
   const auraRingMat = new THREE.MeshBasicMaterial({
     color: cfg.auraColor,
     transparent: true,
-    opacity: 0.6,
+    opacity: 0.30,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -482,7 +482,7 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
     color: '#fef08a',
     blending: THREE.AdditiveBlending,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.65,
   });
   for (let i = 0; i < 4; i++) {
     const pts = [
@@ -1406,7 +1406,7 @@ export function buildMobRig(mob: MobState): MobRig {
       new THREE.MeshBasicMaterial({
         color: auraColor,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.13,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -1418,7 +1418,7 @@ export function buildMobRig(mob: MobState): MobRig {
       new THREE.MeshBasicMaterial({
         color: auraColor,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.26,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -1427,6 +1427,67 @@ export function buildMobRig(mob: MobState): MobRig {
     auraRing.rotation.x = -Math.PI / 2;
     auraRing.position.y = 0.06;
     body.add(auraCone, auraRing);
+  }
+
+  // Deeper-zone imposing rim ring (preserves exact existing 3D enemy design)
+  if (!mob.isSuperVariant && mob.archetype !== 'boss' && mob.scale >= 1.22) {
+    const tierRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1.24, 24),
+      new THREE.MeshBasicMaterial({
+        color: mob.accentColor,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    tierRing.rotation.x = -Math.PI / 2;
+    tierRing.position.y = 0.05;
+    body.add(tierRing);
+  }
+
+  // Rare "Súper Mob" respawn aura (x2 stats, golden-crimson presence)
+  if (mob.isSuperVariant) {
+    const superCone = new THREE.Mesh(
+      new THREE.ConeGeometry(1.18, 3.35, 14, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: '#f59e0b',
+        transparent: true,
+        opacity: 0.21,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    superCone.position.y = 1.55;
+    const superOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.02, 1.56, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.44,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    superOuterRing.rotation.x = -Math.PI / 2;
+    superOuterRing.position.y = 0.06;
+    const superInnerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1.02, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    superInnerRing.rotation.x = -Math.PI / 2;
+    superInnerRing.position.y = 0.07;
+    body.add(superCone, superOuterRing, superInnerRing);
   }
 
   body.scale.setScalar(mob.scale);
@@ -1486,10 +1547,19 @@ export function buildMobRig(mob: MobState): MobRig {
   );
   const hpFill = new THREE.Mesh(
     new THREE.PlaneGeometry(1.68, 0.13),
-    new THREE.MeshBasicMaterial({ color: '#ef4444', side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({
+      color: mob.isSuperVariant ? '#facc15' : '#ef4444',
+      side: THREE.DoubleSide,
+    }),
   );
   hpFill.position.z = 0.01;
   hpGroup.add(hpBg, hpFill);
+  if (mob.isSuperVariant) {
+    const badge = createNameplateSprite('★ SÚPER x2', 'Poder Doble', '#fde047');
+    badge.position.set(0, 0.62, 0);
+    badge.scale.set(2.8, 0.72, 1);
+    hpGroup.add(badge);
+  }
   group.add(hpGroup);
 
   return {
@@ -1532,16 +1602,18 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
   const skinColor =
     id === 'gran_patriarca'
       ? '#4ade80'
-      : id === 'maestro_pybara'
-        ? '#f9a8d4'
-        : id === 'kaiosama_norte'
-          ? '#38bdf8'
-          : id === 'shin_kaioshin'
-            ? '#ddd6fe'
-            : id === 'whis_angel'
-              ? '#bae6fd'
-              : '#f1c29b';
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.58, metalness: 0.02 });
+      : id === 'kamisama_tower' || id === 'kamisama'
+        ? '#58a65c'
+        : id === 'maestro_pybara'
+          ? '#f9a8d4'
+          : id === 'kaiosama_norte' || id === 'kaiosama_tower'
+            ? '#38bdf8'
+            : id === 'shin_kaioshin'
+              ? '#ddd6fe'
+              : id === 'whis_angel'
+                ? '#bae6fd'
+                : '#f1c29b';
+  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.56, metalness: 0.02 });
 
   const addHumanoidBase = (
     torsoColor: string,
@@ -1829,31 +1901,394 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
     group.add(spiritRing);
     spinParts.push(spiritRing);
     addPedestalRing('#f472b6', 1.08, 0.08);
-  } else if (id === 'kaiosama_norte') {
-    // King Kai: plump blue celestial master, antennae, round black shades & golden halo
+  } else if (id === 'maestro_karin_tower' || id === 'maestro_karin') {
+    // Iconic Korin (Maestro Karin): wise fluffy white cat sage atop an embroidered crimson cushion with curved staff & whiskers
     markerColor = '#38bdf8';
-    const robe = new THREE.Mesh(new THREE.SphereGeometry(0.56, 14, 12), new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.55 }));
-    robe.scale.set(1.05, 1.18, 0.95);
-    robe.position.y = 0.88;
-    robe.castShadow = true;
-    const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.18, 12), whiteMat);
-    emblem.position.set(0, 1.06, 0.54);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), skinMat);
-    head.position.y = 1.66;
-    for (const s of [-1, 1]) {
-      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.48, 6), skinMat);
-      ant.position.set(s * 0.16, 2.1, 0.06);
-      ant.rotation.z = s * -0.45;
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), skinMat);
-      tip.position.set(s * 0.28, 2.3, 0.06);
-      body.add(ant, tip);
+    plateY = 3.05;
+    markerBaseY = 3.65;
+
+    // Grounded crimson & gold meditation cushion
+    const cushionMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.85, metalness: 0.04 });
+    const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 1.04, 0.28, 22), cushionMat);
+    cushion.position.y = 0.14;
+    cushion.castShadow = true;
+    cushion.receiveShadow = true;
+    const cushionTrim = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.055, 8, 24), goldMat);
+    cushionTrim.rotation.x = Math.PI / 2;
+    cushionTrim.position.y = 0.26;
+    const cushionTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.84, 0.84, 0.08, 20),
+      new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.78 }),
+    );
+    cushionTop.position.y = 0.29;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 6), goldMat);
+      tassel.position.set(Math.cos(a) * 1.02, 0.12, Math.sin(a) * 1.02);
+      tassel.rotation.x = Math.PI;
+      group.add(tassel);
     }
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.035, 6, 20), new THREE.MeshBasicMaterial({ color: '#fde047' }));
+    group.add(cushion, cushionTrim, cushionTop);
+
+    // Korin's white cat sage body (sits on cushion)
+    body.position.y = 0.31;
+    const furMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.82, metalness: 0.02 });
+    const furShadeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.88, metalness: 0.01 });
+    const pinkMat = new THREE.MeshStandardMaterial({ color: '#f9a8d4', roughness: 0.6 });
+    const whiskerMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35 });
+
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 14), furMat);
+    torso.scale.set(1.06, 1.18, 0.96);
+    torso.position.y = 0.56;
+    torso.castShadow = true;
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), furShadeMat);
+    belly.scale.set(0.95, 1.05, 0.52);
+    belly.position.set(0, 0.5, 0.28);
+
+    // Crossed paws / sitting feet & tucked arms
+    for (const s of [-1, 1]) {
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), furMat);
+      foot.scale.set(1.05, 0.62, 1.45);
+      foot.position.set(s * 0.28, 0.12, 0.24);
+      foot.castShadow = true;
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.36, 6, 10), furMat);
+      arm.position.set(s * 0.44, 0.64, 0.14);
+      arm.rotation.set(0.35, 0, s * 0.28);
+      arm.castShadow = true;
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 8), furMat);
+      paw.position.set(s * 0.46, 0.48, 0.3);
+      body.add(foot, arm, paw);
+    }
+
+    // Fluffy curving cat tail
+    const tailCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.26, -0.36),
+      new THREE.Vector3(0.28, 0.42, -0.62),
+      new THREE.Vector3(0.48, 0.85, -0.58),
+      new THREE.Vector3(0.36, 1.16, -0.44),
+    ]);
+    const tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 14, 0.085, 8, false), furMat);
+    tail.castShadow = true;
+    const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 8), furMat);
+    tailTip.position.set(0.36, 1.16, -0.44);
+
+    // Round feline head + pointed ears with pink inner triangles
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.4, 18, 16), furMat);
+    head.scale.set(1.08, 0.96, 1.0);
+    head.position.y = 1.24;
+    head.castShadow = true;
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.32, 6), furMat);
+      ear.position.set(s * 0.28, 1.62, 0.02);
+      ear.rotation.z = s * -0.28;
+      ear.castShadow = true;
+      const innerEar = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.2, 5), pinkMat);
+      innerEar.position.set(s * 0.28, 1.6, 0.075);
+      innerEar.rotation.z = s * -0.28;
+      // Bushy wise white sage eyebrows
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.055, 0.07), furShadeMat);
+      brow.position.set(s * 0.14, 1.38, 0.34);
+      brow.rotation.z = s * -0.22;
+      // Happy squinted wise eyes
+      const eye = new THREE.Mesh(
+        new THREE.TorusGeometry(0.068, 0.017, 6, 12, Math.PI),
+        darkMat,
+      );
+      eye.position.set(s * 0.14, 1.26, 0.37);
+      // Long expressive whiskers (3 per side)
+      for (const w of [-1, 0, 1]) {
+        const whisk = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.005, 0.42, 4), whiskerMat);
+        whisk.position.set(s * 0.38, 1.15 + w * 0.05, 0.27);
+        whisk.rotation.z = Math.PI / 2 + s * w * 0.18;
+        whisk.rotation.y = s * -0.25;
+        body.add(whisk);
+      }
+      body.add(ear, innerEar, brow, eye);
+    }
+
+    // Little pink triangular nose & flowing white beard
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), pinkMat);
+    nose.scale.set(1.2, 0.85, 0.9);
+    nose.position.set(0, 1.18, 0.39);
+    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.48, 8), furMat);
+    beard.rotation.x = Math.PI;
+    beard.position.set(0, 0.92, 0.34);
+    beard.scale.set(1.05, 1.0, 0.48);
+
+    // Small sacred Senzu pouch tied on red cord
+    const cord = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.028, 6, 18), cushionMat);
+    cord.rotation.x = Math.PI / 2;
+    cord.position.set(0, 0.34, 0);
+    const pouch = new THREE.Mesh(
+      new THREE.SphereGeometry(0.12, 10, 8),
+      new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.72 }),
+    );
+    pouch.position.set(-0.34, 0.32, 0.22);
+
+    // Iconic gnarled curved wooden sage walking staff (báculo de Karin)
+    const staffCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.68, -0.05, 0.18),
+      new THREE.Vector3(0.66, 0.92, 0.18),
+      new THREE.Vector3(0.64, 1.56, 0.16),
+      new THREE.Vector3(0.56, 1.84, 0.2),
+      new THREE.Vector3(0.42, 1.82, 0.22),
+    ]);
+    const staff = new THREE.Mesh(new THREE.TubeGeometry(staffCurve, 16, 0.045, 8, false), woodMat);
+    staff.castShadow = true;
+    const staffGem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.085, 0),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.85, roughness: 0.15 }),
+    );
+    staffGem.position.set(0.42, 1.66, 0.22);
+    spinParts.push(staffGem);
+
+    body.add(torso, belly, tail, tailTip, head, nose, beard, cord, pouch, staff, staffGem);
+    addPedestalRing('#38bdf8', 1.24, 0.06);
+  } else if (id === 'kamisama_tower' || id === 'kamisama') {
+    // Iconic Kamisama (Guardian of Earth): elder Namekian in flowing white divine robes, red cape/sash, golden emblem & dragon staff
+    markerColor = '#facc15';
+    plateY = 3.2;
+    markerBaseY = 3.85;
+
+    const robeWhiteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.62, metalness: 0.04 });
+    const innerRobeMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.68 });
+    const sashRedMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.52 });
+
+    // Flowing flared floor-length robe skirt
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.68, 1.18, 14), robeWhiteMat);
+    skirt.position.y = 0.62;
+    skirt.castShadow = true;
+    const innerStrip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.12, 0.44), innerRobeMat);
+    innerStrip.position.set(0, 0.64, 0.18);
+    // Upper torso tunic & broad shoulder mantle
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.36, 0.72, 12), robeWhiteMat);
+    torso.position.y = 1.38;
+    torso.castShadow = true;
+    const capeMantle = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.72, 0.38, 14), sashRedMat);
+    capeMantle.position.y = 1.62;
+    const goldCollar = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 8, 20), goldMat);
+    goldCollar.rotation.x = Math.PI / 2;
+    goldCollar.position.y = 1.72;
+    // Crimson waist sash
+    const sash = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.07, 8, 18), sashRedMat);
+    sash.rotation.x = Math.PI / 2;
+    sash.position.y = 1.08;
+    // Back flowing white cape panel
+    const backCape = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.38, 0.08), robeWhiteMat);
+    backCape.position.set(0, 1.04, -0.36);
+    backCape.rotation.x = 0.12;
+    backCape.castShadow = true;
+    // Iconic circular chest kanji badge
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 128;
+    badgeCanvas.height = 128;
+    const bctx = badgeCanvas.getContext('2d');
+    if (bctx) {
+      bctx.fillStyle = '#ffffff';
+      bctx.beginPath();
+      bctx.arc(64, 64, 58, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.lineWidth = 8;
+      bctx.strokeStyle = '#ca8a04';
+      bctx.stroke();
+      bctx.fillStyle = '#0f172a';
+      bctx.font = 'bold 74px serif';
+      bctx.textAlign = 'center';
+      bctx.textBaseline = 'middle';
+      bctx.fillText('神', 64, 68);
+    }
+    const kamiTex = new THREE.CanvasTexture(badgeCanvas);
+    kamiTex.colorSpace = THREE.SRGBColorSpace;
+    const chestBadge = new THREE.Mesh(
+      new THREE.CircleGeometry(0.19, 16),
+      new THREE.MeshBasicMaterial({ map: kamiTex }),
+    );
+    chestBadge.position.set(0, 1.44, 0.43);
+
+    // Wide draped sleeves & sage-green Namekian hands
+    for (const s of [-1, 1]) {
+      const sleeve = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.68, 10), robeWhiteMat);
+      sleeve.position.set(s * 0.56, 1.32, 0.08);
+      sleeve.rotation.z = s * 0.24;
+      sleeve.rotation.x = 0.2;
+      sleeve.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 8), skinMat);
+      hand.position.set(s * 0.62, 1.0, 0.22);
+      body.add(sleeve, hand);
+    }
+
+    // Elder Namekian Head, Pointed Ears, Antennae & Noble White Mustache
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 14), skinMat);
+    head.scale.set(0.96, 1.08, 0.96);
+    head.position.y = 2.02;
+    head.castShadow = true;
+    const crest = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.032, 6, 16), goldMat);
+    crest.rotation.x = Math.PI / 2;
+    crest.position.y = 2.2;
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.34, 6), skinMat);
+      ear.position.set(s * 0.36, 2.04, -0.02);
+      ear.rotation.z = s * -1.28;
+      // Graceful curved forehead antennae
+      const antCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.12, 2.24, 0.22),
+        new THREE.Vector3(s * 0.22, 2.4, 0.42),
+        new THREE.Vector3(s * 0.28, 2.32, 0.58),
+      ]);
+      const ant = new THREE.Mesh(new THREE.TubeGeometry(antCurve, 10, 0.024, 6, false), skinMat);
+      // Elder white eyebrows & drooping mustache
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.06), whiteMat);
+      brow.position.set(s * 0.12, 2.13, 0.28);
+      brow.rotation.z = s * -0.18;
+      const mustache = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 6), whiteMat);
+      mustache.position.set(s * 0.14, 1.84, 0.29);
+      mustache.rotation.z = s * 0.5;
+      body.add(ear, ant, brow, mustache);
+    }
+
+    // Tall Golden Guardian Staff with floating emerald dragon orb
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 2.45, 10), woodMat);
+    staff.position.set(0.7, 1.24, 0.24);
+    staff.castShadow = true;
+    const staffRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 8, 16), goldMat);
+    staffRing.position.set(0.7, 2.58, 0.24);
+    const emeraldOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 12, 10),
+      new THREE.MeshStandardMaterial({ color: '#4ade80', emissive: '#16a34a', emissiveIntensity: 0.9, roughness: 0.1 }),
+    );
+    emeraldOrb.position.set(0.7, 2.58, 0.24);
+    spinParts.push(staffRing);
+
+    // Subtle floating golden halo behind shoulders
+    const backHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.78, 0.03, 8, 32),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.72 }),
+    );
+    backHalo.position.set(0, 1.92, -0.34);
+    spinParts.push(backHalo);
+
+    body.add(skirt, innerStrip, torso, capeMantle, goldCollar, sash, backCape, chestBadge, head, crest, staff, staffRing, emeraldOrb, backHalo);
+    addAnimeEyes(body, 2.02, 0.29, '#0f172a', '#fde047', false, 0.092);
+    addPedestalRing('#facc15', 1.28, 0.06);
+  } else if (id === 'kaiosama_norte' || id === 'kaiosama_tower') {
+    // Upgraded King Kai (Kaiosama del Norte): plump jovial blue master, royal martial tunic with "界" emblem, white cape, curving antennae, round glossy shades & bright golden halo
+    markerColor = '#38bdf8';
+    plateY = 3.2;
+    markerBaseY = 3.85;
+
+    const tunicMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.56, metalness: 0.08 });
+    const collarRedMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.55 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.35, metalness: 0.28 });
+
+    // Grounded stout boots & legs
+    for (const s of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.13, 0.42, 10), tunicMat);
+      leg.position.set(s * 0.24, 0.3, 0);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.38), bootMat);
+      boot.position.set(s * 0.24, 0.11, 0.06);
+      boot.castShadow = true;
+      body.add(leg, boot);
+    }
+
+    // Iconic round plump royal-blue torso
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.62, 18, 16), tunicMat);
+    belly.scale.set(1.08, 1.12, 0.96);
+    belly.position.y = 0.96;
+    belly.castShadow = true;
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.072, 8, 22), goldMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.position.y = 0.72;
+    const neckTrim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 8, 18), collarRedMat);
+    neckTrim.rotation.x = Math.PI / 2;
+    neckTrim.position.y = 1.5;
+
+    // Flowing white martial cape down the back
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.08, 0.09), whiteMat);
+    cape.position.set(0, 0.98, -0.5);
+    cape.rotation.x = 0.22;
+    cape.castShadow = true;
+
+    // Procedural white circular "界" (Kai) chest emblem
+    const kaiCanvas = document.createElement('canvas');
+    kaiCanvas.width = 128;
+    kaiCanvas.height = 128;
+    const kctx = kaiCanvas.getContext('2d');
+    if (kctx) {
+      kctx.fillStyle = '#ffffff';
+      kctx.beginPath();
+      kctx.arc(64, 64, 58, 0, Math.PI * 2);
+      kctx.fill();
+      kctx.lineWidth = 8;
+      kctx.strokeStyle = '#1e40af';
+      kctx.stroke();
+      kctx.fillStyle = '#0f172a';
+      kctx.font = 'bold 74px serif';
+      kctx.textAlign = 'center';
+      kctx.textBaseline = 'middle';
+      kctx.fillText('界', 64, 68);
+    }
+    const kaiTex = new THREE.CanvasTexture(kaiCanvas);
+    kaiTex.colorSpace = THREE.SRGBColorSpace;
+    const emblem = new THREE.Mesh(
+      new THREE.CircleGeometry(0.22, 18),
+      new THREE.MeshBasicMaterial({ map: kaiTex }),
+    );
+    emblem.position.set(0, 1.12, 0.59);
+
+    // Wide martial sleeves & cerulean fists
+    for (const s of [-1, 1]) {
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), tunicMat);
+      shoulder.position.set(s * 0.62, 1.32, 0.04);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.52, 10), tunicMat);
+      sleeve.position.set(s * 0.72, 1.06, 0.1);
+      sleeve.rotation.z = s * -0.26;
+      sleeve.castShadow = true;
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 6, 14), goldMat);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.set(s * 0.78, 0.84, 0.12);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), skinMat);
+      hand.position.set(s * 0.8, 0.76, 0.14);
+      body.add(shoulder, sleeve, cuff, hand);
+    }
+
+    // Broad cheerful blue face, mustache/grin, curving antennae & sunglasses
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 18, 16), skinMat);
+    head.scale.set(1.06, 0.96, 1.02);
+    head.position.y = 1.78;
+    head.castShadow = true;
+    // Playful white/dark bushy mustache curving into a big jovial grin
+    const stacheMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.7 });
+    for (const s of [-1, 1]) {
+      const stache = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.22, 6, 8), stacheMat);
+      stache.position.set(s * 0.14, 1.66, 0.34);
+      stache.rotation.z = Math.PI / 2 + s * -0.35;
+      // Graceful curved antennae with glowing round tips
+      const antCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.12, 2.08, 0.08),
+        new THREE.Vector3(s * 0.32, 2.34, 0.16),
+        new THREE.Vector3(s * 0.44, 2.48, 0.28),
+      ]);
+      const ant = new THREE.Mesh(new THREE.TubeGeometry(antCurve, 10, 0.025, 6, false), skinMat);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinMat);
+      tip.position.set(s * 0.44, 2.48, 0.28);
+      // Small side cheek ears/fins
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), skinMat);
+      ear.position.set(s * 0.39, 1.76, 0);
+      body.add(stache, ant, tip, ear);
+    }
+
+    // Iconic bright floating golden Otherworld halo
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42, 0.042, 8, 28),
+      new THREE.MeshBasicMaterial({ color: '#fde047' }),
+    );
     halo.rotation.x = Math.PI / 2;
-    halo.position.y = 2.48;
-    body.add(robe, emblem, head, halo);
-    addGlasses(1.68, 0.32, '#09090b', '#09090b');
-    addPedestalRing('#38bdf8', 1.08, 0.08);
+    halo.position.y = 2.66;
+    bobParts.push({ obj: halo, baseY: 2.66, amp: 0.06, speed: 2.6 });
+
+    body.add(belly, belt, neckTrim, cape, emblem, head, halo);
+    addGlasses(1.81, 0.36, '#facc15', '#09090b');
+    addPedestalRing('#38bdf8', 1.28, 0.06);
   } else if (id === 'trunks_futuro') {
     // Future Trunks: lavender spiky hair, purple jacket, golden sword across back!
     markerColor = '#a78bfa';
@@ -2001,7 +2436,9 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
   group.add(shadow);
 
   // Subtle idle breathing bob on humanoid body when not Uranai/Guru
-  if (id !== 'uranai_baba' && id !== 'gran_patriarca') {
+  if (id === 'maestro_karin_tower' || id === 'maestro_karin') {
+    bobParts.push({ obj: body, baseY: 0.31, amp: 0.025, speed: 2.1 });
+  } else if (id !== 'uranai_baba' && id !== 'gran_patriarca') {
     bobParts.push({ obj: body, baseY: 0, amp: 0.035, speed: 2.2 });
   }
 

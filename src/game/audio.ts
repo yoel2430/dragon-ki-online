@@ -55,6 +55,7 @@ class SoundEngine {
       planeta_bills: [207.65, 246.94, 311.13, 392.0], // Cosmic destruction temple
       excursion_dimensional: [164.81, 196.0, 246.94, 311.13, 329.63], // Cosmic excursion rift
       cuartel_patrulla_roja: [146.83, 174.61, 207.65, 220.0, 261.63], // Red Ribbon fortress raid
+      habitacion_tiempo: [261.63, 329.63, 392.0, 493.88, 523.25], // Serene endless white meditation chamber
     };
     const notes = scales[zoneId] ?? scales.pueblo_aru;
     this.musicStep = 0;

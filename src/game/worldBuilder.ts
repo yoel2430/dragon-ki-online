@@ -2,19 +2,36 @@ import * as THREE from 'three';
 import { getGroundHeight } from '../shared/gameConfig.ts';
 import type { ZoneConfig } from '../shared/types.ts';
 import { createTerrainTexture } from './textures.ts';
+import {
+  AREA_THEME_OVERRIDES,
+  buildAreaLandmarks,
+  type AnimatedWorldProp,
+} from './areaLandmarks.ts';
 
 export interface BuiltWorld {
   group: THREE.Group;
   disposables: Array<{ dispose: () => void }>;
+  animatedProps: AnimatedWorldProp[];
 }
 
 /**
  * Generates an atmospheric outdoor zone world with terrain, gradient sky dome,
- * natural perimeter cliff formations, instanced stylized trees, and landmarks.
+ * natural perimeter cliff formations, instanced stylized trees, and area-specific landmarks.
  */
-export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld {
+export function buildZoneWorld(
+  zone: ZoneConfig,
+  anisotropy: number,
+  subZoneId?: string,
+): BuiltWorld {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
+  const animatedProps: AnimatedWorldProp[] = [];
+  const theme = subZoneId ? AREA_THEME_OVERRIDES[subZoneId] : undefined;
+  const effSkyTop = theme?.skyTop ?? zone.skyTop;
+  const effSkyHorizon = theme?.skyHorizon ?? zone.skyHorizon;
+  const effGroundPrimary = theme?.groundPrimary ?? zone.groundPrimary;
+  const effGroundSecondary = theme?.groundSecondary ?? zone.groundSecondary;
+  const effWaterColor = theme?.waterColor ?? zone.waterColor;
 
   // 1. Stylized Dragon Ball Anime Sky Dome (3-stop gradient + sun halo / twin suns / starfield)
   const isNamek = zone.id === 'planeta_namek';
@@ -28,8 +45,8 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color(zone.skyTop) },
-      horizonColor: { value: new THREE.Color(zone.skyHorizon) },
+      topColor: { value: new THREE.Color(effSkyTop) },
+      horizonColor: { value: new THREE.Color(effSkyHorizon) },
       sunDir: { value: new THREE.Vector3(0.45, 0.42, -0.78).normalize() },
       sunColor: { value: new THREE.Color(isNamek ? '#d9f99d' : isCosmic ? '#e9d5ff' : '#fef3c7') },
       isTwinSun: { value: isNamek ? 1.0 : 0.0 },
@@ -130,7 +147,7 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
 
   // 1c. Distant atmospheric silhouette mountain ring (hand-painted horizon depth)
   const ridgeGeo = new THREE.ConeGeometry(1, 1, 5);
-  const ridgeColor = new THREE.Color(zone.skyHorizon).lerp(
+  const ridgeColor = new THREE.Color(effSkyHorizon).lerp(
     new THREE.Color(isNamek ? '#0f766e' : isCosmic ? '#3b0764' : '#475569'),
     0.48,
   );
@@ -157,6 +174,116 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   group.add(ridges);
   disposables.push(ridgeGeo, ridgeMat);
 
+  // 2. Special endless white room for Habitación del Tiempo (no combat, AFK zone)
+  if (zone.id === 'habitacion_tiempo') {
+    const floorGeo = new THREE.PlaneGeometry(340, 340);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.32,
+      metalness: 0.08,
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    group.add(floor);
+    disposables.push(floorGeo, floorMat);
+
+    // Subtle concentric golden meditation rings around spawn
+    const rMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+    });
+    const gMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const r1 = new THREE.Mesh(new THREE.RingGeometry(5.5, 5.9, 48), rMat);
+    const r2 = new THREE.Mesh(new THREE.RingGeometry(11.6, 12.0, 56), gMat);
+    r1.rotation.x = -Math.PI / 2;
+    r2.rotation.x = -Math.PI / 2;
+    r1.position.y = 0.04;
+    r2.position.y = 0.05;
+    group.add(r1, r2);
+    disposables.push(rMat, gMat, r1.geometry, r2.geometry);
+
+    // Iconic Clockhouse dome directly south (exit landmark)
+    const domeHouse = new THREE.Group();
+    domeHouse.position.set(0, 0, 22);
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4 });
+    const redMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.48 });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#b45309',
+      emissiveIntensity: 0.28,
+      roughness: 0.25,
+      metalness: 0.78,
+    });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 7.5, 24), whiteMat);
+    body.position.y = 3.75;
+    const roof = new THREE.Mesh(
+      new THREE.SphereGeometry(9.0, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      redMat,
+    );
+    roof.position.y = 7.4;
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4.2, 10), goldMat);
+    spire.position.y = 17.6;
+    const doorArch = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.35, 10, 28, Math.PI), goldMat);
+    doorArch.position.set(0, 0.2, -8.8);
+    domeHouse.add(body, roof, spire, doorArch);
+    disposables.push(
+      whiteMat,
+      redMat,
+      goldMat,
+      body.geometry,
+      roof.geometry,
+      spire.geometry,
+      doorArch.geometry,
+    );
+    group.add(domeHouse);
+
+    // Giant serene floating hourglass north of spawn
+    const hg = new THREE.Group();
+    hg.position.set(0, 0, -24);
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.08,
+      metalness: 0.3,
+    });
+    const coneTop = new THREE.Mesh(new THREE.ConeGeometry(4.2, 7.8, 16), glassMat);
+    coneTop.rotation.x = Math.PI;
+    coneTop.position.y = 14.2;
+    const coneBot = new THREE.Mesh(new THREE.ConeGeometry(4.2, 7.8, 16), glassMat);
+    coneBot.position.y = 6.2;
+    const halo1 = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.26, 8, 48), goldMat);
+    halo1.position.y = 10.2;
+    const halo2 = new THREE.Mesh(new THREE.TorusGeometry(9.4, 0.18, 8, 48), rMat);
+    halo2.position.y = 10.2;
+    halo2.rotation.x = Math.PI * 0.36;
+    hg.add(coneTop, coneBot, halo1, halo2);
+    disposables.push(
+      glassMat,
+      coneTop.geometry,
+      coneBot.geometry,
+      halo1.geometry,
+      halo2.geometry,
+    );
+    animatedProps.push(
+      { obj: halo1, spinZ: 0.35, baseY: 10.2, phase: 0 },
+      { obj: halo2, spinY: -0.28, baseY: 10.2, phase: 1.2 },
+    );
+    group.add(hg);
+
+    return { group, disposables, animatedProps };
+  }
+
   // 2. Sculpted Terrain Mesh extending past playable zone
   const size = 260;
   const segs = 64;
@@ -171,7 +298,7 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   }
   terrainGeo.computeVertexNormals();
 
-  const terrainTex = createTerrainTexture(zone.groundPrimary, zone.groundSecondary, anisotropy);
+  const terrainTex = createTerrainTexture(effGroundPrimary, effGroundSecondary, anisotropy);
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainTex,
     roughness: 0.92,
@@ -187,7 +314,8 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   const cliffGeo = new THREE.DodecahedronGeometry(1, 0);
   const cliffMat = new THREE.MeshStandardMaterial({
     color:
-      zone.id === 'excursion_dimensional'
+      theme?.cliffColor ??
+      (zone.id === 'excursion_dimensional'
         ? '#3b0764'
         : zone.id === 'cuartel_patrulla_roja'
           ? '#3f1d24'
@@ -205,7 +333,7 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
                       ? '#ca8a04'
                       : zone.id === 'planeta_bills'
                         ? '#4c1d95'
-                        : '#64748b',
+                        : '#64748b'),
     roughness: 0.9,
     metalness: 0.05,
   });
@@ -237,26 +365,47 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
   disposables.push(cliffGeo, cliffMat);
 
   // 4. Instanced Stylized Trees (Ajissa for Namek, Pines/Palms for Earth/Mountain)
-  if (zone.treeStyle !== 'wasteland') {
-    const treeCount = 28;
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 4.2, 7);
+  const effectiveTreeShape =
+    theme?.treeShape ??
+    (zone.treeStyle === 'wasteland'
+      ? 'none'
+      : zone.treeStyle === 'namek'
+        ? 'palm'
+        : zone.treeStyle === 'yardrat'
+          ? 'sphere'
+          : 'pine');
+  if (effectiveTreeShape !== 'none') {
+    const treeCount = theme?.treeCount ?? 28;
+    const trunkGeo =
+      effectiveTreeShape === 'bamboo'
+        ? new THREE.CylinderGeometry(0.18, 0.24, 9.2, 6)
+        : effectiveTreeShape === 'palm'
+          ? new THREE.CylinderGeometry(0.22, 0.42, 6.2, 7)
+          : new THREE.CylinderGeometry(0.28, 0.44, 4.2, 7);
     const trunkMat = new THREE.MeshStandardMaterial({
-      color: zone.treeStyle === 'namek' ? '#cbd5e1' : zone.treeStyle === 'yardrat' ? '#a16207' : '#713f12',
+      color:
+        theme?.trunkColor ??
+        (zone.treeStyle === 'namek' ? '#cbd5e1' : zone.treeStyle === 'yardrat' ? '#a16207' : '#713f12'),
       roughness: 0.88,
     });
     const canopyGeo =
-      zone.treeStyle === 'namek' || zone.treeStyle === 'yardrat'
-        ? new THREE.SphereGeometry(1.9, 10, 8)
-        : new THREE.ConeGeometry(2.1, 4.8, 7);
+      effectiveTreeShape === 'bamboo'
+        ? new THREE.ConeGeometry(0.95, 3.2, 6)
+        : effectiveTreeShape === 'palm'
+          ? new THREE.DodecahedronGeometry(1.85, 0)
+          : effectiveTreeShape === 'sphere'
+            ? new THREE.SphereGeometry(1.9, 10, 8)
+            : new THREE.ConeGeometry(2.1, 4.8, 7);
     const canopyMat = new THREE.MeshStandardMaterial({
       color:
-        zone.treeStyle === 'namek'
+        theme?.leafColor ??
+        (zone.treeStyle === 'namek'
           ? '#0d9488'
           : zone.treeStyle === 'yardrat'
             ? '#eab308'
             : zone.treeStyle === 'mountain'
               ? '#365314'
-              : '#16a34a',
+              : '#16a34a'),
       roughness: 0.78,
     });
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
@@ -276,13 +425,15 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
       const gy = getGroundHeight(x, z, zone.id);
       const s = 0.82 + (i % 5) * 0.1;
 
-      dummy.position.set(x, gy + 2.1 * s, z);
+      const trunkH = effectiveTreeShape === 'bamboo' ? 4.6 : effectiveTreeShape === 'palm' ? 3.1 : 2.1;
+      const canopyH = effectiveTreeShape === 'bamboo' ? 9.4 : effectiveTreeShape === 'palm' ? 6.4 : zone.treeStyle === 'namek' ? 4.8 : 5.4;
+      dummy.position.set(x, gy + trunkH * s, z);
       dummy.rotation.set(0, ang, 0);
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       trunks.setMatrixAt(placed, dummy.matrix);
 
-      dummy.position.set(x, gy + (zone.treeStyle === 'namek' ? 4.8 : 5.4) * s, z);
+      dummy.position.set(x, gy + canopyH * s, z);
       dummy.updateMatrix();
       canopies.setMatrixAt(placed, dummy.matrix);
       canopies.setColorAt(
@@ -429,12 +580,17 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     ring.receiveShadow = true;
     landmark.add(ring);
   }
-  group.add(landmark);
+  if (!theme?.hideDefaultHouse) {
+    group.add(landmark);
+  }
+  if (subZoneId) {
+    buildAreaLandmarks(zone, subZoneId, group, disposables, animatedProps);
+  }
 
   // 6. Central Training Stone Path toward North Portal
   const pathGeo = new THREE.PlaneGeometry(5.8, 56);
   const pathMat = new THREE.MeshStandardMaterial({
-    color: zone.groundSecondary,
+    color: effGroundSecondary,
     roughness: 0.96,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -554,10 +710,10 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
       group.add(crate);
     }
     disposables.push(beaconGeo, beaconMat, crateGeo, crateMat);
-  } else if (zone.id !== 'yermo_guerreros') {
-    const pondGeo = new THREE.CircleGeometry(11, 24);
+  } else if (zone.id !== 'yermo_guerreros' && !theme?.hideDefaultPond) {
+    const pondGeo = new THREE.CircleGeometry(11 * (theme?.pondScale ?? 1), 24);
     const pondMat = new THREE.MeshPhysicalMaterial({
-      color: zone.waterColor,
+      color: effWaterColor,
       roughness: 0.12,
       metalness: 0.1,
       clearcoat: 0.9,
@@ -566,7 +722,8 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     });
     const pond = new THREE.Mesh(pondGeo, pondMat);
     pond.rotation.x = -Math.PI / 2;
-    pond.position.set(28, 0.1, 18);
+    const [px, pz] = theme?.pondPos ?? [28, 18];
+    pond.position.set(px, 0.1, pz);
     group.add(pond);
     disposables.push(pondGeo, pondMat);
   }
@@ -652,5 +809,5 @@ export function buildZoneWorld(zone: ZoneConfig, anisotropy: number): BuiltWorld
     disposables.push(baseGeo, baseMat, runeGeo, runeMat, socketGeo, socketMat);
   }
 
-  return { group, disposables };
+  return { group, disposables, animatedProps };
 }

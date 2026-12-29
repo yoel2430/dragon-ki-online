@@ -6,9 +6,11 @@ import { GameHud } from './components/GameHud.tsx';
 import { GranPatriarcaModal } from './components/GranPatriarcaModal.tsx';
 import { InventoryShopModal } from './components/InventoryShopModal.tsx';
 import { MasterBooksModal } from './components/MasterBooksModal.tsx';
+import { PlayerChatPanel } from './components/PlayerChatPanel.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
+import { TowerAscentModal } from './components/TowerAscentModal.tsx';
 import { UranaiBabaModal } from './components/UranaiBabaModal.tsx';
 import { ZoneMapModal } from './components/ZoneMapModal.tsx';
 import { soundEngine } from './game/audio.ts';
@@ -21,6 +23,7 @@ import type {
   AmuletDurationKey,
   AmuletId,
   AppearanceConfig,
+  ChatMessage,
   FusionRequestState,
   ItemId,
   MobState,
@@ -83,8 +86,20 @@ export default function App() {
   }, [defeated, player?.isDead]);
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower'
   >('none');
+  const [towerDeck, setTowerDeck] = useState<'ground' | 'karin' | 'kami'>('ground');
+  const [overrideMaster, setOverrideMaster] = useState<{
+    name: string;
+    title: string;
+    zoneName: string;
+  } | null>(null);
+  const [timeChamberTotals, setTimeChamberTotals] = useState({
+    pl: 0,
+    potential: 0,
+    zeni: 0,
+    drops: 0,
+  });
   const [socialTab, setSocialTab] = useState<'party' | 'clan' | 'tournament' | 'trade'>('party');
   const [radarBalls, setRadarBalls] = useState<Array<{ dx: number; dz: number; star: number }>>([]);
   const [selectedRemote, setSelectedRemote] = useState<{ snap: RemotePlayerSnapshot; x: number; y: number } | null>(null);
@@ -94,6 +109,7 @@ export default function App() {
   const [announcement, setAnnouncement] = useState<AnnouncementMessage | null>(null);
   const [zoneTransition, setZoneTransition] = useState<string | null>(null);
   const [worldEvent, setWorldEvent] = useState<WorldEventState | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [castLock, setCastLock] = useState<{
     name: string;
     color: string;
@@ -148,14 +164,32 @@ export default function App() {
         setSocialTab('clan');
         setActiveModal((cur) => (cur === 'social' ? 'none' : 'social'));
       },
-      onOpenMaster: () => setActiveModal((cur) => (cur === 'master' ? 'none' : 'master')),
+      onOpenMaster: (ov) => {
+        setOverrideMaster(ov ?? null);
+        setActiveModal('master');
+      },
       onOpenAdventures: () => setActiveModal((cur) => (cur === 'activities' ? 'none' : 'activities')),
       onOpenUranaiBaba: () => setActiveModal((cur) => (cur === 'uranai_baba' ? 'none' : 'uranai_baba')),
+      onOpenKarinTower: () => setActiveModal((cur) => (cur === 'karin_tower' ? 'none' : 'karin_tower')),
+      onTowerDeckChange: (d) => setTowerDeck(d),
+      onTimeChamberReward: (ev) =>
+        setTimeChamberTotals((cur) => ({
+          pl: cur.pl + ev.pl,
+          potential: cur.potential + ev.potential,
+          zeni: cur.zeni + ev.zeni,
+          drops: cur.drops + (ev.rareDropText ? 1 : 0),
+        })),
       onSelectRemotePlayer: (snap, x, y) => setSelectedRemote({ snap, x, y }),
       onRadarBalls: (dots) => setRadarBalls(dots),
       onZoneTransition: (zoneName) => setZoneTransition(zoneName),
       onWorldEvent: (ev) => setWorldEvent(ev),
       onCastLock: (st) => setCastLock(st),
+      onChatHistory: (msgs) => setChatMessages(msgs.slice(-80)),
+      onChatMessage: (msg) =>
+        setChatMessages((cur) => {
+          if (cur.some((m) => m.id === msg.id)) return cur;
+          return [...cur, msg].slice(-80);
+        }),
       onDialogue: (npc, text) => {
         setDialogue({ npc, text });
       },
@@ -288,8 +322,22 @@ export default function App() {
       setActiveModal('activities');
     } else if (nearbyPrompt.kind === 'uranai_baba') {
       setActiveModal('uranai_baba');
-    } else if (nearbyPrompt.kind === 'portal' && nearbyPrompt.zoneId) {
-      void engineRef.current?.travelZone(nearbyPrompt.zoneId);
+    } else if (nearbyPrompt.kind === 'karin_tower') {
+      setActiveModal('karin_tower');
+    } else if (nearbyPrompt.kind === 'master_override' && nearbyPrompt.masterInfo) {
+      setOverrideMaster(nearbyPrompt.masterInfo);
+      setActiveModal('master');
+    } else if (nearbyPrompt.kind === 'time_chamber_enter') {
+      setTimeChamberTotals({ pl: 0, potential: 0, zeni: 0, drops: 0 });
+      void engineRef.current?.enterTimeChamber();
+    } else if (nearbyPrompt.kind === 'time_chamber_exit') {
+      void engineRef.current?.exitTimeChamber();
+    } else if (nearbyPrompt.kind === 'portal') {
+      if (nearbyPrompt.subZoneId) {
+        void engineRef.current?.travelSubZone(nearbyPrompt.subZoneId);
+      } else if (nearbyPrompt.zoneId) {
+        void engineRef.current?.travelZone(nearbyPrompt.zoneId);
+      }
     }
   };
 
@@ -385,6 +433,17 @@ export default function App() {
               void handleServerAction('/api/trade/open', { playerId: player.id, partnerId: targetId });
             }
           }}
+        />
+      )}
+
+      {mode === 'playing' && player && activeModal === 'none' && (
+        <PlayerChatPanel
+          messages={chatMessages}
+          currentPlayerId={player.id}
+          currentZoneId={player.zoneId}
+          hasClan={Boolean(player.clanId)}
+          mobileMode={mobileMode}
+          onSend={(channel, text) => engineRef.current?.sendChat(channel, text) ?? false}
         />
       )}
 
@@ -579,9 +638,13 @@ export default function App() {
       {activeModal === 'master' && player && (
         <MasterBooksModal
           player={player}
+          overrideMaster={overrideMaster}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
-          onClose={() => setActiveModal('none')}
+          onClose={() => {
+            setOverrideMaster(null);
+            setActiveModal('none');
+          }}
         />
       )}
 
@@ -634,6 +697,60 @@ export default function App() {
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => setActiveModal('none')}
         />
+      )}
+
+      {activeModal === 'karin_tower' && player && (
+        <TowerAscentModal
+          player={player}
+          currentDeck={towerDeck}
+          onAscendKarin={() => engineRef.current?.ascendTowerDeck('karin')}
+          onAscendKami={() => engineRef.current?.ascendTowerDeck('kami')}
+          onEnterTimeChamber={async () => {
+            setTimeChamberTotals({ pl: 0, potential: 0, zeni: 0, drops: 0 });
+            await engineRef.current?.enterTimeChamber();
+          }}
+          onTravelKaiosama={async () => {
+            await engineRef.current?.travelSubZone('planeta_kaiosama', true);
+          }}
+          onDescendGround={() => engineRef.current?.ascendTowerDeck('ground')}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {mode === 'playing' && player?.zoneId === 'habitacion_tiempo' && (
+        <div className="fixed left-1/2 top-20 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full border border-cyan-300/60 bg-slate-950/88 px-4 py-1.5 text-xs shadow-lg backdrop-blur">
+          <span className="font-display font-bold text-cyan-200">
+            Habitación del Tiempo · AFK
+          </span>
+          <span className="font-mono-num text-emerald-300">+{timeChamberTotals.pl.toLocaleString('es-ES')} PL</span>
+          <span className="font-mono-num text-sky-300">+{timeChamberTotals.potential} PT</span>
+          <span className="font-mono-num text-amber-300">+{timeChamberTotals.zeni.toLocaleString('es-ES')} Z</span>
+          {timeChamberTotals.drops > 0 && (
+            <span className="font-mono-num text-fuchsia-300">★{timeChamberTotals.drops}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => void engineRef.current?.exitTimeChamber()}
+            className="rounded-full bg-cyan-400 px-2.5 py-0.5 font-display text-[11px] font-bold text-slate-950 hover:brightness-110"
+          >
+            Salir al Palacio
+          </button>
+        </div>
+      )}
+
+      {mode === 'playing' && towerDeck !== 'ground' && player?.currentSubZoneId === 'torre_karin' && (
+        <div className="fixed left-1/2 top-20 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-sky-300/45 bg-slate-950/85 px-4 py-1.5 text-xs shadow-lg backdrop-blur">
+          <span className="font-display font-bold text-sky-200">
+            {towerDeck === 'kami' ? 'Palacio de Kamisama' : 'Santuario de Karin'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveModal('karin_tower')}
+            className="rounded-full bg-amber-400/90 px-2.5 py-0.5 font-display text-[11px] font-bold text-slate-950 hover:brightness-110"
+          >
+            Subir / Bajar
+          </button>
+        </div>
       )}
 
       {/* Defeated Respawn Overlay */}

@@ -278,7 +278,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     kind: 'key',
     priceZeni: 0,
     description:
-      'Artefacto Supremo de los Kaioshin (Tienda de Cristales): permite fusionarte con tu Discípulo cuando quieras SIN cooldown.',
+      'Artefacto Supremo de los Kaioshin (120 Cristales): pulsa "Usar" en tu inventario para fusionarte con tu Discípulo SIN cooldown.',
     inShop: false,
   },
   piedra_mejora: {
@@ -389,6 +389,14 @@ export const CRAFTING_MATERIAL_IDS: ItemId[] = [
 ];
 
 export const URANAI_BABA_POS = { x: 6, y: 0, z: 33 };
+export const KARIN_TOWER_POS = { x: -24, y: 0, z: -20 };
+export const KARIN_TOWER_NPC_POS = { x: -16, y: 0, z: -15 };
+export const KARIN_DECK_HEIGHT = 42.2;
+export const KARIN_DECK_RADIUS = 19.5;
+export const KARIN_DECK_WALK_RADIUS = 17.6;
+export const KAMI_DECK_HEIGHT = 74.5;
+export const KAMI_DECK_RADIUS = 28.5;
+export const KAMI_DECK_WALK_RADIUS = 26.0;
 
 export interface CraftingRecipe {
   id: string;
@@ -472,9 +480,9 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     id: 'gem_potara',
     itemId: 'pendientes_pothala',
     name: 'Pendientes Pothala',
-    description: 'Fusión Potara con tu Discípulo cuando quieras y SIN cooldown (3 min, mayor daño).',
+    description: 'Ítem de inventario reutilizable: pulsa "Usar" para Fusión Potara con tu Discípulo SIN cooldown (15 min, ×1.35 stats · +15% Crit).',
     qty: 1,
-    priceGems: 25,
+    priceGems: 120,
     highlight: true,
   },
   {
@@ -483,15 +491,15 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     name: 'Llave de Excursión',
     description: 'Permite entrar a una Excursión Dimensional al instante sin depender del drop.',
     qty: 1,
-    priceGems: 8,
+    priceGems: 15,
   },
   {
     id: 'gem_piedras_5',
     itemId: 'piedra_mejora',
     name: 'Pack Piedras de Mejora (×5)',
-    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Bà Hạt Mít.',
+    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Uranai Baba.',
     qty: 5,
-    priceGems: 10,
+    priceGems: 18,
   },
   {
     id: 'gem_senzu_5',
@@ -499,7 +507,7 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     name: 'Pack Semillas Senzu (×5)',
     description: 'Cinco semillas milagrosas de curación inmediata en combate.',
     qty: 5,
-    priceGems: 5,
+    priceGems: 10,
   },
   {
     id: 'gem_ki_5',
@@ -507,7 +515,7 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     name: 'Pack Cápsulas Ki (×5)',
     description: 'Cinco cápsulas para recargar tu Ki al instante.',
     qty: 5,
-    priceGems: 4,
+    priceGems: 8,
   },
 ];
 
@@ -1000,8 +1008,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'x2 PL/PT',
     description: 'Duplica (x2) el PowerLevel y PotentialPoints ganados en combate.',
     effectLabel: 'x2 PL y Potencial',
-    price1h: 2_500,
-    price8h: 14_000,
+    price1h: 6,
+    price8h: 32,
     color: '#a855f7',
     badgeClass: 'border-purple-400/70 bg-purple-950/75 text-purple-200',
   },
@@ -1012,8 +1020,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: '+30% ATQ',
     description: 'Aumenta +30% el daño base (BaseDamage) del jugador en todos sus ataques.',
     effectLabel: '+30% Daño Base',
-    price1h: 3_000,
-    price8h: 16_500,
+    price1h: 7,
+    price8h: 38,
     color: '#ef4444',
     badgeClass: 'border-red-400/70 bg-red-950/75 text-red-200',
   },
@@ -1024,8 +1032,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: '-30% DAÑO',
     description: 'Reduce -30% el daño recibido de enemigos, zonas peligrosas y jefes.',
     effectLabel: '-30% Daño Recibido',
-    price1h: 2_800,
-    price8h: 15_500,
+    price1h: 6,
+    price8h: 34,
     color: '#38bdf8',
     badgeClass: 'border-sky-400/70 bg-sky-950/75 text-sky-200',
   },
@@ -1036,8 +1044,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'IMÁN',
     description: 'Atrae y recoge automáticamente el Zeni y drops cercanos (60 studs).',
     effectLabel: 'Auto-loot 60 studs',
-    price1h: 2_000,
-    price8h: 11_000,
+    price1h: 5,
+    price8h: 28,
     color: '#f59e0b',
     badgeClass: 'border-amber-400/70 bg-amber-950/75 text-amber-200',
   },
@@ -1048,8 +1056,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'x2 ĐỆ TỬ',
     description: 'Duplica (x2) el PowerLevel que gana tu Discípulo (Đệ Tử) al entrenar.',
     effectLabel: 'x2 PL Discípulo',
-    price1h: 2_600,
-    price8h: 14_500,
+    price1h: 6,
+    price8h: 32,
     color: '#22c55e',
     badgeClass: 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200',
   },
@@ -1960,6 +1968,21 @@ export const ZONE_ORDER: ZoneId[] = [
   'planeta_bills',
 ];
 
+export const ZONE_PROGRESSION_SCALE: Record<ZoneId, { statMult: number; sizeMult: number }> = {
+  pueblo_aru: { statMult: 1.0, sizeMult: 1.0 },
+  montana_paozu: { statMult: 1.18, sizeMult: 1.08 },
+  planeta_namek: { statMult: 1.38, sizeMult: 1.16 },
+  planeta_yardrat: { statMult: 1.58, sizeMult: 1.24 },
+  yermo_guerreros: { statMult: 1.82, sizeMult: 1.32 },
+  planeta_kaio: { statMult: 2.05, sizeMult: 1.38 },
+  mundo_androide: { statMult: 2.25, sizeMult: 1.44 },
+  reino_supremo: { statMult: 2.45, sizeMult: 1.49 },
+  planeta_bills: { statMult: 2.65, sizeMult: 1.54 },
+  excursion_dimensional: { statMult: 1.0, sizeMult: 1.0 },
+  cuartel_patrulla_roja: { statMult: 1.0, sizeMult: 1.0 },
+  habitacion_tiempo: { statMult: 1.0, sizeMult: 1.0 },
+};
+
 export const ZONES: Record<ZoneId, ZoneConfig> = {
   pueblo_aru: {
     id: 'pueblo_aru',
@@ -1993,16 +2016,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         '¡Bienvenido, joven guerrero! Entrena tu Ki y derrota a los Saibaman del valle.',
     },
-    portals: [
-      {
-        id: 'aru_to_paozu',
-        targetZoneId: 'montana_paozu',
-        label: 'Montaña Paozu',
-        position: { x: 0, y: 0, z: -56 },
-        color: '#f59e0b',
-        requiredPL: 220,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'saibaman', position: { x: 14, y: 0, z: -12 } },
       { templateId: 'saibaman', position: { x: -16, y: 0, z: -18 } },
@@ -2043,25 +2057,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Los bandidos Red Ribbon invaden Paozu. Desbloquea tu transformación al llegar a 300 de Poder.',
     },
-    portals: [
-      {
-        id: 'paozu_to_aru',
-        targetZoneId: 'pueblo_aru',
-        label: 'Pueblo Aru',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#22c55e',
-        requiredPL: 0,
-      },
-      {
-        id: 'paozu_to_namek',
-        targetZoneId: 'planeta_namek',
-        label: 'Planeta Namek',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#10b981',
-        requiredPL: 700,
-        travelCostZeni: 250,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'bandit', position: { x: 16, y: 0, z: 12 } },
       { templateId: 'bandit', position: { x: -18, y: 0, z: 6 } },
@@ -2102,25 +2098,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Puedo despertar tu potencial oculto y romper tu límite de poder a cambio de una ofrenda de Zeni y Piedras ★.',
     },
-    portals: [
-      {
-        id: 'namek_to_paozu',
-        targetZoneId: 'montana_paozu',
-        label: 'Montaña Paozu',
-        position: { x: 0, y: 0, z: 62 },
-        color: '#f59e0b',
-        requiredPL: 220,
-      },
-      {
-        id: 'namek_to_yardrat',
-        targetZoneId: 'planeta_yardrat',
-        label: 'Planeta Yardrat',
-        position: { x: 0, y: 0, z: -60 },
-        color: '#eab308',
-        requiredPL: 1200,
-        travelCostZeni: 600,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'soldier', position: { x: 18, y: 0, z: 10 } },
       { templateId: 'soldier', position: { x: -20, y: 0, z: 4 } },
@@ -2162,25 +2140,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Domina tu espíritu en Yardrat. Aquí entrenan quienes desean superar al Príncipe Guerrero.',
     },
-    portals: [
-      {
-        id: 'yardrat_to_namek',
-        targetZoneId: 'planeta_namek',
-        label: 'Planeta Namek',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#10b981',
-        requiredPL: 700,
-      },
-      {
-        id: 'yardrat_to_yermo',
-        targetZoneId: 'yermo_guerreros',
-        label: 'Yermo de los Guerreros',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#ef4444',
-        requiredPL: 1800,
-        travelCostZeni: 1000,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'soldier', position: { x: 18, y: 0, z: 12 } },
       { templateId: 'elite', position: { x: -16, y: 0, z: 2 } },
@@ -2220,25 +2180,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Has llegado a la arena suprema. El Príncipe Guerrero espera tu desafío final.',
     },
-    portals: [
-      {
-        id: 'yermo_to_yardrat',
-        targetZoneId: 'planeta_yardrat',
-        label: 'Planeta Yardrat',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#eab308',
-        requiredPL: 1200,
-      },
-      {
-        id: 'yermo_to_kaio',
-        targetZoneId: 'planeta_kaio',
-        label: 'Planeta de Kaiosama',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#38bdf8',
-        requiredPL: 3500,
-        travelCostZeni: 2000,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'elite', position: { x: 18, y: 0, z: 4 } },
       { templateId: 'elite', position: { x: -18, y: 0, z: 0 } },
@@ -2276,25 +2218,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         '¡Aquí la gravedad es diez veces mayor! Si llegas a tu límite de poder, regresa con El Gran Patriarca en Namek.',
     },
-    portals: [
-      {
-        id: 'kaio_to_yermo',
-        targetZoneId: 'yermo_guerreros',
-        label: 'Yermo de los Guerreros',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#ef4444',
-        requiredPL: 1800,
-      },
-      {
-        id: 'kaio_to_ruinas',
-        targetZoneId: 'mundo_androide',
-        label: 'Ciudad en Ruinas',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#f43f5e',
-        requiredPL: 8000,
-        travelCostZeni: 4500,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'cell_jr', position: { x: 16, y: 0, z: 12 } },
       { templateId: 'cell_jr', position: { x: -16, y: 0, z: 6 } },
@@ -2334,25 +2258,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Los androides y los guerreros Majin arrasan esta época. Entrena duro y rompe tus límites en Namek.',
     },
-    portals: [
-      {
-        id: 'ruinas_to_kaio',
-        targetZoneId: 'planeta_kaio',
-        label: 'Planeta de Kaiosama',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#38bdf8',
-        requiredPL: 3500,
-      },
-      {
-        id: 'ruinas_to_supremo',
-        targetZoneId: 'reino_supremo',
-        label: 'Reino Kaioshin',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#10b981',
-        requiredPL: 22000,
-        travelCostZeni: 12000,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'androide_18_mob', position: { x: 18, y: 0, z: 10 } },
       { templateId: 'androide_18_mob', position: { x: -18, y: 0, z: 4 } },
@@ -2392,25 +2298,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Pocos mortales pisan este santuario. Más allá aguarda el Planeta de Bills.',
     },
-    portals: [
-      {
-        id: 'supremo_to_ruinas',
-        targetZoneId: 'mundo_androide',
-        label: 'Ciudad en Ruinas',
-        position: { x: 0, y: 0, z: 60 },
-        color: '#f43f5e',
-        requiredPL: 8000,
-      },
-      {
-        id: 'supremo_to_bills',
-        targetZoneId: 'planeta_bills',
-        label: 'Planeta de Bills',
-        position: { x: 0, y: 0, z: -58 },
-        color: '#a855f7',
-        requiredPL: 60000,
-        travelCostZeni: 30000,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'majin_guard', position: { x: 18, y: 0, z: 10 } },
       { templateId: 'dabura_minion', position: { x: -18, y: 0, z: 6 } },
@@ -2450,16 +2338,7 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       greeting:
         'Has alcanzado el reino de la destrucción. Solo quienes rompen todos sus límites sobreviven aquí.',
     },
-    portals: [
-      {
-        id: 'bills_to_supremo',
-        targetZoneId: 'reino_supremo',
-        label: 'Reino Kaioshin',
-        position: { x: 0, y: 0, z: 62 },
-        color: '#10b981',
-        requiredPL: 22000,
-      },
-    ],
+    portals: [],
     mobSpawns: [
       { templateId: 'dios_aprendiz', position: { x: 20, y: 0, z: 12 } },
       { templateId: 'dios_aprendiz', position: { x: -20, y: 0, z: 8 } },
@@ -2532,6 +2411,40 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       accentColor: '#ef4444',
       greeting:
         'Esta fortaleza es más dura que la Excursión Dimensional. ¡Avanza fase tras fase para arrasar con Cristales Divinos y equipo de élite!',
+    },
+    portals: [],
+    mobSpawns: [],
+  },
+  habitacion_tiempo: {
+    id: 'habitacion_tiempo',
+    name: 'Habitación del Tiempo',
+    planet: 'Palacio de Kamisama',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 52,
+    spawnPoint: { x: 0, y: 0, z: 6 },
+    spaceshipPos: { x: 0, y: 0, z: 999 },
+    skyTop: '#dbeafe',
+    skyHorizon: '#f8fafc',
+    fogColor: '#eef2f6',
+    fogDensity: 0.0082,
+    groundPrimary: '#f8fafc',
+    groundSecondary: '#e2e8f0',
+    waterColor: '#bae6fd',
+    sunColor: '#ffffff',
+    sunIntensity: 2.1,
+    hemiSky: '#ffffff',
+    hemiGround: '#cbd5e1',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'mr_popo_ht',
+      name: 'Mr. Popo',
+      title: 'Guardián de la Habitación',
+      position: { x: -5, y: 0, z: 12 },
+      robeColor: '#1e1b4b',
+      accentColor: '#facc15',
+      greeting:
+        'Un día afuera es un año aquí. Descansa y medita en paz: tu poder, potencial y Zeni crecerán solos.',
     },
     portals: [],
     mobSpawns: [],
@@ -2624,13 +2537,15 @@ export const QUEST_CHAIN: QuestDefinition[] = [
 
 export const COMBAT_CONSTANTS = {
   MELEE_RANGE: 4.9,
-  MELEE_COOLDOWN_MS: 280,
-  MELEE_COMBO_RESET_MS: 1400,
+  MELEE_COOLDOWN_MS: 420,
+  MELEE_COMBO_RESET_MS: 1450,
   MELEE_COMBO_MULTIPLIERS: [1.0, 1.12, 1.26, 1.65] as const,
-  KI_BLAST_COST: 16,
-  KI_BLAST_COOLDOWN_MS: 360,
+  KI_BLAST_COST: 22,
+  KI_BLAST_COOLDOWN_MS: 1150,
   KI_BLAST_RANGE: 32,
-  KI_BLAST_MULTIPLIER: 1.22,
+  KI_BLAST_MULTIPLIER: 1.15,
+  CHARGE_COOLDOWN_MS: 1200,
+  FLIGHT_COOLDOWN_MS: 1800,
   FLIGHT_KI_DRAIN_PER_SEC: 4.2,
   CHARGE_KI_PERCENT_PER_SEC: 0.24,
   CHARGE_HP_PERCENT_PER_SEC: 0.08,
@@ -2649,6 +2564,7 @@ export const COMBAT_CONSTANTS = {
   CAPSULE_KI_PERCENT: 0.8,
   STARTER_POWER_LEVEL: 100,
   STARTER_POTENTIAL_POINTS: 6,
+  SUPER_MOB_RESPAWN_CHANCE: 0.025, // 2.5% de probabilidad de reaparecer como Súper Mob (x2 stats)
 };
 
 /**
@@ -2676,7 +2592,11 @@ export function getGroundHeight(x: number, z: number, zoneId: ZoneId): number {
       Math.cos(x * 0.1 + 1.2) * 0.55;
     return Math.max(0, ridge * centerBlend);
   }
-  if (zoneId === 'excursion_dimensional' || zoneId === 'cuartel_patrulla_roja') {
+  if (
+    zoneId === 'excursion_dimensional' ||
+    zoneId === 'cuartel_patrulla_roja' ||
+    zoneId === 'habitacion_tiempo'
+  ) {
     return 0;
   }
   if (zoneId === 'yermo_guerreros') {

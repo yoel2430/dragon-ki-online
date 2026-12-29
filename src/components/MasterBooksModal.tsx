@@ -34,6 +34,7 @@ interface MasterBookEntry {
 
 interface MasterBooksModalProps {
   player: PlayerState;
+  overrideMaster?: { name: string; title: string; zoneName: string } | null;
   onPlayerSync: (player: PlayerState) => void;
   onToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   onClose: () => void;
@@ -41,6 +42,7 @@ interface MasterBooksModalProps {
 
 export function MasterBooksModal({
   player,
+  overrideMaster,
   onPlayerSync,
   onToast,
   onClose,
@@ -50,7 +52,7 @@ export function MasterBooksModal({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filterSlot, setFilterSlot] = useState<'all' | 'owned' | 'shop'>('shop');
 
-  const master = MASTER_NPCS_BY_RACE[player.race];
+  const master = overrideMaster ?? MASTER_NPCS_BY_RACE[player.race];
   const secretSkill = getNroSkillBySlot(player.race, 9);
   const secretLv = secretSkill ? getPlayerSkillLevel(player.skillLevels, secretSkill) : 0;
   const scrollFragments = player.scrollFragments ?? 0;

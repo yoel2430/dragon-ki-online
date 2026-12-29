@@ -278,55 +278,88 @@ export function MobileControls({
               e.stopPropagation();
               onToggleFlight();
             }}
-            className={`flex h-11 w-11 touch-none flex-col items-center justify-center rounded-full border shadow-lg backdrop-blur-sm active:scale-90 ${
+            className={`relative flex h-11 w-11 touch-none flex-col items-center justify-center overflow-hidden rounded-full border shadow-lg backdrop-blur-sm active:scale-90 ${
               player.isFlying
                 ? 'border-sky-300 bg-sky-500/35 text-sky-100'
                 : 'border-white/25 bg-slate-950/80 text-sky-300'
             }`}
             aria-label="Volar"
           >
-            <Feather className="h-4 w-4" />
-            <span className="text-[7px] font-bold">VOL</span>
+            {(() => {
+              const rem = Math.max(0, ((player.actionCooldowns?.flightUntil ?? 0) - now) / 1000);
+              return (
+                <>
+                  {rem > 0 && (
+                    <div className="pointer-events-none absolute inset-0 rounded-full bg-black/60" />
+                  )}
+                  <Feather className="relative h-4 w-4" />
+                  <span className="relative font-mono-num text-[7px] font-bold">
+                    {rem > 0 ? rem.toFixed(1) : 'VOL'}
+                  </span>
+                </>
+              );
+            })()}
           </button>
         </div>
 
         {/* Main combat row: Ki, Charge, Jump/Ascend + large Melee */}
         <div className="flex items-end gap-2">
           <div className="flex flex-col items-center gap-2">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onChargeStart();
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                onChargeEnd();
-              }}
-              onPointerCancel={onChargeEnd}
-              onPointerLeave={onChargeEnd}
-              className={`flex h-12 w-12 touch-none flex-col items-center justify-center rounded-full border shadow-lg backdrop-blur-sm active:scale-90 ${
-                player.isCharging
-                  ? 'border-amber-300 bg-amber-500/40 text-amber-100'
-                  : 'border-amber-400/50 bg-slate-950/80 text-amber-300'
-              }`}
-              aria-label="Cargar Ki"
-            >
-              <Flame className="h-4 w-4" />
-              <span className="text-[8px] font-bold">KI+</span>
-            </button>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onKiBlast();
-              }}
-              className="flex h-12 w-12 touch-none flex-col items-center justify-center rounded-full border border-sky-400/70 bg-sky-950/85 text-sky-200 shadow-lg backdrop-blur-sm active:scale-90 active:bg-sky-500/40"
-              aria-label="Ráfaga Ki"
-            >
-              <Zap className="h-4 w-4 text-sky-300" />
-              <span className="text-[8px] font-bold">KI</span>
-            </button>
+            {(() => {
+              const chargeRem = Math.max(0, ((player.actionCooldowns?.chargeUntil ?? 0) - now) / 1000);
+              const kiRem = Math.max(0, ((player.actionCooldowns?.kiBlastUntil ?? 0) - now) / 1000);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onChargeStart();
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      onChargeEnd();
+                    }}
+                    onPointerCancel={onChargeEnd}
+                    onPointerLeave={onChargeEnd}
+                    className={`relative flex h-12 w-12 touch-none flex-col items-center justify-center overflow-hidden rounded-full border shadow-lg backdrop-blur-sm active:scale-90 ${
+                      player.isCharging
+                        ? 'border-amber-300 bg-amber-500/40 text-amber-100'
+                        : chargeRem > 0
+                          ? 'border-white/15 bg-slate-950/75 text-slate-400'
+                          : 'border-amber-400/50 bg-slate-950/80 text-amber-300'
+                    }`}
+                    aria-label="Cargar Ki"
+                  >
+                    {chargeRem > 0 && !player.isCharging && (
+                      <div className="pointer-events-none absolute inset-0 rounded-full bg-black/60" />
+                    )}
+                    <Flame className="relative h-4 w-4" />
+                    <span className="relative font-mono-num text-[8px] font-bold">
+                      {chargeRem > 0 && !player.isCharging ? chargeRem.toFixed(1) : 'KI+'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={kiRem > 0}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onKiBlast();
+                    }}
+                    className="relative flex h-12 w-12 touch-none flex-col items-center justify-center overflow-hidden rounded-full border border-sky-400/70 bg-sky-950/85 text-sky-200 shadow-lg backdrop-blur-sm active:scale-90 active:bg-sky-500/40 disabled:opacity-75"
+                    aria-label="Ráfaga Ki"
+                  >
+                    {kiRem > 0 && (
+                      <div className="pointer-events-none absolute inset-0 rounded-full bg-black/65" />
+                    )}
+                    <Zap className="relative h-4 w-4 text-sky-300" />
+                    <span className="relative font-mono-num text-[8px] font-bold">
+                      {kiRem > 0 ? kiRem.toFixed(1) : 'KI'}
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
           </div>
 
           <div className="flex flex-col items-center gap-2">
@@ -353,18 +386,29 @@ export function MobileControls({
               <span className="text-[7px] font-bold">{player.isFlying ? 'SUB' : 'SAL'}</span>
             </button>
 
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onMelee();
-              }}
-              className="flex h-[68px] w-[68px] touch-none flex-col items-center justify-center rounded-full border-2 border-amber-300 bg-gradient-to-br from-orange-500 to-amber-600 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)] active:scale-90"
-              aria-label="Golpe"
-            >
-              <Swords className="h-6 w-6" />
-              <span className="text-[9px] font-extrabold">GOLPE</span>
-            </button>
+            {(() => {
+              const meleeRem = Math.max(0, ((player.actionCooldowns?.meleeUntil ?? 0) - now) / 1000);
+              return (
+                <button
+                  type="button"
+                  disabled={meleeRem > 0}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onMelee();
+                  }}
+                  className="relative flex h-[68px] w-[68px] touch-none flex-col items-center justify-center overflow-hidden rounded-full border-2 border-amber-300 bg-gradient-to-br from-orange-500 to-amber-600 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)] active:scale-90 disabled:opacity-80"
+                  aria-label="Golpe"
+                >
+                  {meleeRem > 0 && (
+                    <div className="pointer-events-none absolute inset-0 rounded-full bg-black/50" />
+                  )}
+                  <Swords className="relative h-6 w-6" />
+                  <span className="relative font-mono-num text-[9px] font-extrabold">
+                    {meleeRem > 0 ? meleeRem.toFixed(1) : 'GOLPE'}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         </div>
       </div>

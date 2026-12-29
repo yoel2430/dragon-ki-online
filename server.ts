@@ -5,6 +5,10 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { AuthoritativeGameServer } from './server/gameServer.ts';
+import {
+  getActiveScheduledEvents,
+  getGameClockState,
+} from './src/shared/gameClock.ts';
 import type {
   AmuletDurationKey,
   AmuletId,
@@ -359,6 +363,32 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/time-chamber/enter', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.enterTimeChamber(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/time-chamber/exit', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.exitTimeChamber(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/tower/deck', (req, res) => {
+    const { playerId, deck } = req.body as {
+      playerId?: string;
+      deck?: 'ground' | 'karin' | 'kami';
+    };
+    if (!playerId || (deck !== 'ground' && deck !== 'karin' && deck !== 'kami')) {
+      return void res.status(400).json({ ok: false, reason: 'Parámetros inválidos.' });
+    }
+    const result = gameServer.setTowerDeck(playerId, deck);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   app.post('/api/adventure/goal/claim', (req, res) => {
     const { playerId, goalId } = req.body as { playerId?: string; goalId?: string };
     if (!playerId || !goalId) return void res.status(400).json({ ok: false });
@@ -389,6 +419,11 @@ async function bootstrap() {
   });
 
   // --- Fase 16: Semillas del Ermitaño (Nv. 1–10) y Amuletos Temporales (Bùa - Bà Hạt Mít) ---
+  app.get('/api/clock', (_req, res) => {
+    const clock = getGameClockState();
+    res.json({ ok: true, clock, activeScheduledEvents: getActiveScheduledEvents(clock) });
+  });
+
   app.post('/api/amulets/buy', (req, res) => {
     const { playerId, amuletId, durationKey } = req.body as {
       playerId?: string;
@@ -411,11 +446,15 @@ async function bootstrap() {
 
   // --- Fase 17: 16 Sub-zonas, 26 Misiones Principales y Loot Tables ---
   app.post('/api/world/subzone/travel', (req, res) => {
-    const { playerId, subZoneId } = req.body as { playerId?: string; subZoneId?: string };
+    const { playerId, subZoneId, viaKarinTower } = req.body as {
+      playerId?: string;
+      subZoneId?: string;
+      viaKarinTower?: boolean;
+    };
     if (!playerId || !subZoneId) {
       return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
     }
-    const result = gameServer.travelSubZone(playerId, subZoneId);
+    const result = gameServer.travelSubZone(playerId, subZoneId, Boolean(viaKarinTower));
     res.status(result.ok ? 200 : 400).json(result);
   });
 
@@ -645,6 +684,8 @@ async function bootstrap() {
             msg.isFlying,
             msg.isCharging,
           );
+        } else if (msg.type === 'chat' && msg.playerId && msg.text) {
+          gameServer.handleWsChat(client, msg.playerId, msg.channel, msg.text);
         }
       } catch {
         // Ignore malformed packets safely
