@@ -312,12 +312,15 @@ export function ActivitiesModal({
                       return (
                         <div key={ph} className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
                           <span className="font-bold text-white">Fase {ph}{ph >= 10 ? '+' : ''}</span>
-                          <span className="flex flex-wrap gap-2 font-mono-num">
+                          <span className="flex flex-wrap gap-1.5 font-mono-num">
                             <span className="text-slate-400">Com {o.comun}%</span>
-                            <span className="text-emerald-300">Raro {o.raro}%</span>
-                            <span className="text-sky-300">Épico {o.epico}%</span>
-                            <span className="text-purple-300">Leg {o.legendario}%</span>
-                            <span className="text-amber-300">Act {o.activado}%</span>
+                            <span className="text-emerald-400">PC {o.poco_comun}%</span>
+                            <span className="text-sky-400">Rara {o.raro}%</span>
+                            <span className="text-purple-400">Ép {o.epico}%</span>
+                            <span className="text-amber-400">Leg {o.legendario}%</span>
+                            <span className="text-rose-400">Mít {o.mitico}%</span>
+                            <span className="text-fuchsia-300">God {o.god}%</span>
+                            <span className="text-yellow-100">Ang {o.angel}%</span>
                           </span>
                         </div>
                       );
@@ -392,12 +395,15 @@ export function ActivitiesModal({
                       return (
                         <div key={ph} className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
                           <span className="font-bold text-white">Fase {ph}{ph >= 10 ? '+' : ''}</span>
-                          <span className="flex flex-wrap gap-2 font-mono-num">
+                          <span className="flex flex-wrap gap-1.5 font-mono-num">
                             <span className="text-slate-400">Com {o.comun}%</span>
-                            <span className="text-emerald-300">Raro {o.raro}%</span>
-                            <span className="text-sky-300">Épico {o.epico}%</span>
-                            <span className="text-purple-300">Leg {o.legendario}%</span>
-                            <span className="text-amber-300">Act {o.activado}%</span>
+                            <span className="text-emerald-400">PC {o.poco_comun}%</span>
+                            <span className="text-sky-400">Rara {o.raro}%</span>
+                            <span className="text-purple-400">Ép {o.epico}%</span>
+                            <span className="text-amber-400">Leg {o.legendario}%</span>
+                            <span className="text-rose-400">Mít {o.mitico}%</span>
+                            <span className="text-fuchsia-300">God {o.god}%</span>
+                            <span className="text-yellow-100">Ang {o.angel}%</span>
                           </span>
                         </div>
                       );

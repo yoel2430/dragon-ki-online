@@ -8,6 +8,9 @@ interface PlayerChatPanelProps {
   currentZoneId: string;
   hasClan: boolean;
   mobileMode: boolean;
+  chatScale?: number;
+  panelOpacity?: number;
+  chatKey?: string;
   onSend: (channel: ChatChannel, text: string) => boolean;
 }
 
@@ -52,10 +55,13 @@ export function PlayerChatPanel({
   currentZoneId,
   hasClan,
   mobileMode,
+  chatScale = 1,
+  panelOpacity = 1,
+  chatKey = 'Enter',
   onSend,
 }: PlayerChatPanelProps) {
   const [channel, setChannel] = useState<ChatChannel>('global');
-  const [collapsed, setCollapsed] = useState(() => mobileMode);
+  const [collapsed, setCollapsed] = useState(true);
   const [draft, setDraft] = useState('');
   const [unread, setUnread] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -89,10 +95,10 @@ export function PlayerChatPanel({
     if (el) el.scrollTop = el.scrollHeight;
   }, [filtered.length, collapsed, channel]);
 
-  // Quick Enter-to-chat shortcut on desktop when no input is focused
+  // Quick chat-focus shortcut on desktop when no input is focused
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter') return;
+      if (e.code !== chatKey) return;
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
@@ -103,7 +109,7 @@ export function PlayerChatPanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [chatKey]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,13 +126,28 @@ export function PlayerChatPanel({
   };
 
   const latest = messages[messages.length - 1];
-  const posClass = mobileMode
-    ? 'left-2.5 top-[4.65rem] w-[min(72vw,270px)]'
-    : 'bottom-3 left-3 w-[320px]';
+  // Desktop: bottom-right strictly ABOVE the centered combat bar (bottom-4) and opposite Quest Tracker (bottom-24 left-4).
+  // Mobile: compact pill between thumb controls above bottom skill strip when collapsed; centered near top when expanded.
+  const collapsedPosClass = mobileMode
+    ? 'bottom-[4.5rem] left-1/2 max-w-[min(58vw,240px)]'
+    : 'bottom-24 right-4 w-[280px]';
+  const expandedPosClass = mobileMode
+    ? 'top-16 left-1/2 w-[min(86vw,300px)]'
+    : 'bottom-24 right-4 w-[290px]';
+
+  const scaleStyle = {
+    transform: mobileMode ? `translateX(-50%) scale(${chatScale})` : `scale(${chatScale})`,
+    opacity: panelOpacity,
+  };
+  const originClass = mobileMode
+    ? collapsed
+      ? 'origin-bottom'
+      : 'origin-top'
+    : 'origin-bottom-right';
 
   if (collapsed) {
     return (
-      <div className={`pointer-events-auto fixed z-30 ${posClass}`}>
+      <div className={`pointer-events-auto fixed z-30 ${originClass} ${collapsedPosClass}`} style={scaleStyle}>
         <button
           type="button"
           onClick={() => {
@@ -161,7 +182,8 @@ export function PlayerChatPanel({
 
   return (
     <div
-      className={`pointer-events-auto fixed z-30 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/72 shadow-2xl backdrop-blur-md ${posClass}`}
+      className={`pointer-events-auto fixed z-40 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/78 shadow-2xl backdrop-blur-md ${originClass} ${expandedPosClass}`}
+      style={scaleStyle}
     >
       {/* Header tabs */}
       <div className="flex items-center gap-1 border-b border-white/10 bg-slate-950/60 px-2 py-1.5">

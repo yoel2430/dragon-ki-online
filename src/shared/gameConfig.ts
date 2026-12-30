@@ -31,7 +31,7 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
     description:
       'Especialista en energía pura, ataques a distancia precisos y técnicas de apoyo.',
     specialty: 'Energía y Apoyo',
-    passiveLabel: '+25% recarga de Ki y mayor eficiencia en ondas de energía',
+    passiveLabel: 'Maestría Marcial: +35% recarga Ki, -15% costo de habilidades y +crítico',
     baseStats: {
       hp: 420,
       maxHp: 420,
@@ -39,8 +39,8 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
       maxKi: 360,
       attack: 44,
       defense: 16,
-      critChance: 12,
-      critMultiplier: 1.7,
+      critChance: 18,
+      critMultiplier: 1.72,
     },
     perPointGain: {
       maxHp: 35,
@@ -75,7 +75,7 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
     beamColor: '#0ea5e9',
     beamName: 'Kamehameha',
     regenPerSec: 3,
-    kiChargeMultiplier: 1.25,
+    kiChargeMultiplier: 1.35,
   },
   namekiano: {
     id: 'namekiano',
@@ -84,12 +84,12 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
     description:
       'Resistencia superior, regeneración natural constante y defensa de vanguardia.',
     specialty: 'Regeneración y Tanque',
-    passiveLabel: 'Regenera HP pasivamente y +30% eficiencia de defensa',
+    passiveLabel: 'Regeneración Celular: cura HP pasivo, +5% HP al usar Ki y mayor reserva',
     baseStats: {
       hp: 560,
       maxHp: 560,
-      ki: 280,
-      maxKi: 280,
+      ki: 340,
+      maxKi: 340,
       attack: 40,
       defense: 26,
       critChance: 8,
@@ -127,8 +127,8 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
     kiBlastColor: '#fde047',
     beamColor: '#facc15',
     beamName: 'Makankosappo',
-    regenPerSec: 9,
-    kiChargeMultiplier: 1.05,
+    regenPerSec: 11,
+    kiChargeMultiplier: 1.08,
   },
   saiyan: {
     id: 'saiyan',
@@ -137,7 +137,7 @@ export const RACE_CONFIGS: Record<RaceId, RaceConfig> = {
     description:
       'Daño cuerpo a cuerpo explosivo, altos golpes críticos y transformación legendaria.',
     specialty: 'Cuerpo a Cuerpo y Crítico',
-    passiveLabel: '+15% daño crítico y transformación Super Saiyan devastadora',
+    passiveLabel: 'Zenkai: +20% daño al bajar de 30% HP y golpes críticos devastadores',
     baseStats: {
       hp: 460,
       maxHp: 460,
@@ -379,6 +379,61 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     inShop: false,
     bonuses: { attack: 75, maxHp: 300, maxKi: 240 },
   },
+  // === Raid del Futuro (Trunks del Futuro · Templo Pybara) ===
+  llave_raid_futuro: {
+    id: 'llave_raid_futuro',
+    name: 'Llave Temporal del Futuro',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Llave coleccionable legendaria que sueltan los jefes del mapa con baja probabilidad. Abre la Raid de Trunks del Futuro en Templo Pybara.',
+    inShop: false,
+  },
+  esencia_hakai: {
+    id: 'esencia_hakai',
+    name: 'Esencia Divina Hakai',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Energía pura de destrucción obtenida en la Raid del Futuro. Material indispensable para forjar equipo God y Angel con Uranai Baba.',
+    inShop: false,
+  },
+  pluma_celestial: {
+    id: 'pluma_celestial',
+    name: 'Pluma Celestial Angel',
+    kind: 'key',
+    priceZeni: 0,
+    description: 'Reliquia angelical rarísima de los jefes de la Raid del Futuro. Permite forjar equipamiento Angel con Uranai Baba.',
+    inShop: false,
+  },
+  armadura_dios_destruccion: {
+    id: 'armadura_dios_destruccion',
+    name: 'Armadura Dios de la Destrucción',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Forjada con Esencia Hakai por Uranai Baba: +145 ATK, +115 DEF, +920 HP y +260 KI.',
+    inShop: false,
+    bonuses: { attack: 145, defense: 115, maxHp: 920, maxKi: 260 },
+  },
+  halo_angelical_celestial: {
+    id: 'halo_angelical_celestial',
+    name: 'Halo Angelical Celestial',
+    kind: 'equipment',
+    slot: 'accessory',
+    priceZeni: 0,
+    description: 'Artefacto supremo de los ángeles forjado por Uranai Baba: +210 ATK, +150 DEF, +1250 HP y +420 KI.',
+    inShop: false,
+    bonuses: { attack: 210, defense: 150, maxHp: 1250, maxKi: 420 },
+  },
+  grebas_angelicales: {
+    id: 'grebas_angelicales',
+    name: 'Grebas del Instinto Angel',
+    kind: 'equipment',
+    slot: 'boots',
+    priceZeni: 0,
+    description: 'Botas divinas forjadas con Plumas Celestiales: +160 ATK, +135 DEF, +980 HP y +380 KI.',
+    inShop: false,
+    bonuses: { attack: 160, defense: 135, maxHp: 980, maxKi: 380 },
+  },
 };
 
 export const CRAFTING_MATERIAL_IDS: ItemId[] = [
@@ -386,9 +441,13 @@ export const CRAFTING_MATERIAL_IDS: ItemId[] = [
   'aleacion_galactica',
   'fragmento_estelar',
   'nucleo_supremo',
+  'esencia_hakai',
+  'pluma_celestial',
 ];
 
 export const URANAI_BABA_POS = { x: 6, y: 0, z: 33 };
+export const TRUNKS_FUTURE_POS = { x: -7, y: 0, z: -12 };
+export const TRUNKS_PORTAL_POS = { x: -7, y: 0, z: -17.2 };
 export const KARIN_TOWER_POS = { x: -24, y: 0, z: -20 };
 export const KARIN_TOWER_NPC_POS = { x: -16, y: 0, z: -15 };
 export const KARIN_DECK_HEIGHT = 42.2;
@@ -438,8 +497,8 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_armadura_divina_yardrat',
     resultItemId: 'armadura_divina_yardrat',
-    targetRarity: 'activado',
-    eventTag: 'Reliquia Suprema',
+    targetRarity: 'god',
+    eventTag: 'Reliquia Divina',
     zeniCost: 22_000,
     materials: [
       { itemId: 'esencia_ki', count: 24 },
@@ -452,7 +511,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_visera_estelar',
     resultItemId: 'visera_estelar',
-    targetRarity: 'activado',
+    targetRarity: 'mitico',
     eventTag: 'Evento Oráculo',
     zeniCost: 18_000,
     materials: [
@@ -463,7 +522,177 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     ],
     lore: 'Visera mística vinculada a la bola de cristal: multiplica precisión, energía y vitalidad.',
   },
+  {
+    id: 'craft_armadura_dios_destruccion',
+    resultItemId: 'armadura_dios_destruccion',
+    targetRarity: 'god',
+    eventTag: 'Raid del Futuro · God',
+    zeniCost: 48_000,
+    materials: [
+      { itemId: 'esencia_hakai', count: 5 },
+      { itemId: 'nucleo_supremo', count: 4 },
+      { itemId: 'aleacion_galactica', count: 14 },
+      { itemId: 'esencia_ki', count: 30 },
+    ],
+    lore: 'Coraza forjada con la energía destructora de la Raid de Trunks del Futuro.',
+  },
+  {
+    id: 'craft_grebas_angelicales',
+    resultItemId: 'grebas_angelicales',
+    targetRarity: 'angel',
+    eventTag: 'Raid del Futuro · Angel',
+    zeniCost: 85_000,
+    materials: [
+      { itemId: 'pluma_celestial', count: 4 },
+      { itemId: 'esencia_hakai', count: 6 },
+      { itemId: 'fragmento_estelar', count: 6 },
+      { itemId: 'aleacion_galactica', count: 18 },
+    ],
+    lore: 'Botas celestiales que canalizan la agilidad absoluta de los ángeles del universo.',
+  },
+  {
+    id: 'craft_halo_angelical_celestial',
+    resultItemId: 'halo_angelical_celestial',
+    targetRarity: 'angel',
+    eventTag: 'Reliquia Suprema · Angel',
+    zeniCost: 120_000,
+    materials: [
+      { itemId: 'pluma_celestial', count: 6 },
+      { itemId: 'esencia_hakai', count: 8 },
+      { itemId: 'nucleo_supremo', count: 5 },
+      { itemId: 'fragmento_estelar', count: 8 },
+    ],
+    lore: 'El artefacto más poderoso de Uranai Baba: símbolo de maestría absoluta sobre el Ki divino.',
+  },
 ];
+
+export interface RaidDifficultyConfig {
+  id: import('./types.ts').RaidDifficultyId;
+  label: string;
+  color: string;
+  recommendedPL: number;
+  hpMult: number;
+  atkMult: number;
+  defMult: number;
+  zeniMult: number;
+  plMult: number;
+  keyCost: number;
+  bossGems: number;
+  hakaiBonus: number;
+  featherChancePct: number;
+  featherBossGuaranteed: number;
+  description: string;
+}
+
+export const RAID_TOTAL_ZONES = 10;
+export const RAID_DURATION_MS = 25 * 60 * 1000;
+export const RAID_RETURN_COUNTDOWN_MS = 15_000;
+export const RAID_KEY_WORLD_BOSS_DROP_PCT = 8;
+export const RAID_KEY_SUPER_BOSS_DROP_PCT = 18;
+
+export const RAID_DIFFICULTIES: Record<
+  import('./types.ts').RaidDifficultyId,
+  RaidDifficultyConfig
+> = {
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    color: '#38bdf8',
+    recommendedPL: 1800,
+    hpMult: 1.0,
+    atkMult: 1.0,
+    defMult: 1.0,
+    zeniMult: 1.25,
+    plMult: 1.2,
+    keyCost: 1,
+    bossGems: 3,
+    hakaiBonus: 1,
+    featherChancePct: 18,
+    featherBossGuaranteed: 1,
+    description: '10 zonas progresivas · Botín hasta Legendaria/Mítica (chance God/Angel) y materiales para Uranai Baba.',
+  },
+  dificil: {
+    id: 'dificil',
+    label: 'Difícil',
+    color: '#f59e0b',
+    recommendedPL: 3800,
+    hpMult: 1.75,
+    atkMult: 1.4,
+    defMult: 1.25,
+    zeniMult: 1.8,
+    plMult: 1.65,
+    keyCost: 1,
+    bossGems: 5,
+    hakaiBonus: 2,
+    featherChancePct: 35,
+    featherBossGuaranteed: 2,
+    description: 'Enemigos reforzados · Alta probabilidad de Mítica y God, materiales extra.',
+  },
+  extremo: {
+    id: 'extremo',
+    label: 'Extremo',
+    color: '#f43f5e',
+    recommendedPL: 7000,
+    hpMult: 2.8,
+    atkMult: 1.85,
+    defMult: 1.5,
+    zeniMult: 2.6,
+    plMult: 2.25,
+    keyCost: 1,
+    bossGems: 8,
+    hakaiBonus: 3,
+    featherChancePct: 55,
+    featherBossGuaranteed: 3,
+    description: 'Desafío de élite · Drops frecuentes God y buena probabilidad Angel en jefes.',
+  },
+  divino: {
+    id: 'divino',
+    label: 'Divino',
+    color: '#fef08a',
+    recommendedPL: 12000,
+    hpMult: 4.2,
+    atkMult: 2.4,
+    defMult: 1.85,
+    zeniMult: 3.8,
+    plMult: 3.1,
+    keyCost: 1,
+    bossGems: 12,
+    hakaiBonus: 5,
+    featherChancePct: 80,
+    featherBossGuaranteed: 4,
+    description: 'Máxima dificultad · Lluvia de equipo Legendario a Angel y doble botín de materiales divinos.',
+  },
+};
+
+export const RAID_DIFFICULTY_ORDER: import('./types.ts').RaidDifficultyId[] = [
+  'normal',
+  'dificil',
+  'extremo',
+  'divino',
+];
+
+export function getRaidOddsForZoneAndDifficulty(
+  zoneNum: number,
+  difficulty: import('./types.ts').RaidDifficultyId,
+): import('./worldExpansion.ts').RarityOdds {
+  const z = Math.max(1, Math.min(RAID_TOTAL_ZONES, zoneNum));
+  const diffBonus =
+    difficulty === 'divino' ? 3 : difficulty === 'extremo' ? 2 : difficulty === 'dificil' ? 1 : 0;
+  const score = z + diffBonus * 2;
+  if (score >= 14) {
+    return { comun: 0, poco_comun: 0, raro: 0, epico: 8, legendario: 26, mitico: 30, god: 22, angel: 14 };
+  }
+  if (score >= 11) {
+    return { comun: 0, poco_comun: 0, raro: 4, epico: 14, legendario: 32, mitico: 28, god: 15, angel: 7 };
+  }
+  if (score >= 8) {
+    return { comun: 0, poco_comun: 2, raro: 10, epico: 22, legendario: 34, mitico: 20, god: 9, angel: 3 };
+  }
+  if (score >= 5) {
+    return { comun: 2, poco_comun: 6, raro: 16, epico: 28, legendario: 30, mitico: 13, god: 4, angel: 1 };
+  }
+  return { comun: 6, poco_comun: 12, raro: 22, epico: 28, legendario: 22, mitico: 8, god: 1.7, angel: 0.3 };
+}
 
 export interface GemShopOffer {
   id: string;
@@ -532,6 +761,24 @@ export const SHOP_ITEM_IDS: ItemId[] = [
   'piedra_mejora',
 ];
 
+export const RARITY_ORDER: Record<EquipmentRarity, number> = {
+  comun: 0,
+  poco_comun: 1,
+  raro: 2,
+  epico: 3,
+  legendario: 4,
+  mitico: 5,
+  god: 6,
+  angel: 7,
+};
+
+export function normalizeRarity(value: unknown): EquipmentRarity {
+  if (typeof value !== 'string') return 'comun';
+  if (value === 'activado') return 'mitico';
+  if (value in RARITY_ORDER) return value as EquipmentRarity;
+  return 'comun';
+}
+
 export const RARITY_CONFIG: Record<
   EquipmentRarity,
   {
@@ -553,41 +800,68 @@ export const RARITY_CONFIG: Record<
     statMult: 1.0,
     subStatCount: 0,
   },
-  raro: {
-    label: 'Raro',
+  poco_comun: {
+    label: 'Poco Común',
     colorHex: '#22c55e',
     borderClass: 'border-emerald-400/75',
     textClass: 'text-emerald-300',
     bgClass: 'bg-emerald-950/35',
-    statMult: 1.12,
+    statMult: 1.1,
     subStatCount: 1,
   },
-  epico: {
-    label: 'Épico',
+  raro: {
+    label: 'Rara',
     colorHex: '#38bdf8',
     borderClass: 'border-sky-400/80',
     textClass: 'text-sky-300',
     bgClass: 'bg-sky-950/40',
-    statMult: 1.28,
+    statMult: 1.22,
     subStatCount: 2,
   },
-  legendario: {
-    label: 'Legendario / Divino',
-    colorHex: '#c084fc',
+  epico: {
+    label: 'Épica',
+    colorHex: '#a855f7',
     borderClass: 'border-purple-400/85',
     textClass: 'text-purple-300',
     bgClass: 'bg-purple-950/45',
-    statMult: 1.48,
+    statMult: 1.38,
     subStatCount: 3,
   },
-  activado: {
-    label: 'Activado (Set Especial)',
-    colorHex: '#facc15',
-    borderClass: 'border-yellow-400/90',
-    textClass: 'text-yellow-300',
+  legendario: {
+    label: 'Legendaria',
+    colorHex: '#f59e0b',
+    borderClass: 'border-amber-400/90',
+    textClass: 'text-amber-300',
     bgClass: 'bg-amber-950/45',
-    statMult: 1.72,
+    statMult: 1.58,
     subStatCount: 4,
+  },
+  mitico: {
+    label: 'Mítica',
+    colorHex: '#f43f5e',
+    borderClass: 'border-rose-400/90',
+    textClass: 'text-rose-300',
+    bgClass: 'bg-rose-950/45',
+    statMult: 1.82,
+    subStatCount: 5,
+  },
+  god: {
+    label: 'God',
+    colorHex: '#e879f9',
+    borderClass: 'border-fuchsia-400/95',
+    textClass: 'text-fuchsia-200',
+    bgClass: 'bg-fuchsia-950/50',
+    statMult: 2.15,
+    subStatCount: 6,
+  },
+  angel: {
+    label: 'Angel',
+    colorHex: '#fef08a',
+    borderClass: 'border-yellow-200',
+    textClass: 'text-yellow-100',
+    bgClass: 'bg-gradient-to-br from-amber-950/60 via-slate-900/80 to-sky-950/60',
+    statMult: 2.6,
+    subStatCount: 7,
   },
 };
 
@@ -616,15 +890,21 @@ export function rollEquipmentMeta(
   if (!forcedRarity) {
     const r = Math.random();
     if (highTier) {
-      if (r < 0.06) rarity = 'activado';
+      if (r < 0.008) rarity = 'angel';
+      else if (r < 0.03) rarity = 'god';
+      else if (r < 0.09) rarity = 'mitico';
       else if (r < 0.22) rarity = 'legendario';
-      else if (r < 0.54) rarity = 'epico';
-      else rarity = 'raro';
+      else if (r < 0.44) rarity = 'epico';
+      else if (r < 0.72) rarity = 'raro';
+      else rarity = 'poco_comun';
     } else {
-      if (r < 0.01) rarity = 'activado';
-      else if (r < 0.05) rarity = 'legendario';
-      else if (r < 0.18) rarity = 'epico';
-      else if (r < 0.45) rarity = 'raro';
+      if (r < 0.0005) rarity = 'angel';
+      else if (r < 0.003) rarity = 'god';
+      else if (r < 0.012) rarity = 'mitico';
+      else if (r < 0.04) rarity = 'legendario';
+      else if (r < 0.11) rarity = 'epico';
+      else if (r < 0.26) rarity = 'raro';
+      else if (r < 0.56) rarity = 'poco_comun';
       else rarity = 'comun';
     }
   }
@@ -642,7 +922,21 @@ export function rollEquipmentMeta(
   const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, cfg.subStatCount);
   const subStats: EquipmentSubStats = {};
   const tierScale =
-    rarity === 'activado' ? 1.6 : rarity === 'legendario' ? 1.35 : rarity === 'epico' ? 1.15 : 0.9;
+    rarity === 'angel'
+      ? 2.75
+      : rarity === 'god'
+        ? 2.25
+        : rarity === 'mitico'
+          ? 1.85
+          : rarity === 'legendario'
+            ? 1.55
+            : rarity === 'epico'
+              ? 1.32
+              : rarity === 'raro'
+                ? 1.15
+                : rarity === 'poco_comun'
+                  ? 1.0
+                  : 0.9;
 
   for (const key of shuffled) {
     if (key === 'critDamagePct') subStats.critDamagePct = Math.round((10 + Math.random() * 12) * tierScale);
@@ -757,20 +1051,20 @@ export const EXCURSION_CONSTANTS = {
   } as Record<RaceId, Record<StatKey, number>>,
 };
 
-export function getExcursionOddsForPhase(phase: number) {
-  if (phase >= 10) return { comun: 2, raro: 10, epico: 28, legendario: 34, activado: 26 };
-  if (phase >= 7) return { comun: 5, raro: 18, epico: 34, legendario: 27, activado: 16 };
-  if (phase >= 5) return { comun: 10, raro: 26, epico: 36, legendario: 20, activado: 8 };
-  if (phase >= 3) return { comun: 20, raro: 34, epico: 30, legendario: 12, activado: 4 };
-  return { comun: 38, raro: 38, epico: 18, legendario: 5, activado: 1 };
+export function getExcursionOddsForPhase(phase: number): import('./worldExpansion.ts').RarityOdds {
+  if (phase >= 10) return { comun: 2, poco_comun: 6, raro: 14, epico: 24, legendario: 28, mitico: 18, god: 6, angel: 2 };
+  if (phase >= 7) return { comun: 6, poco_comun: 12, raro: 20, epico: 26, legendario: 22, mitico: 10.5, god: 3, angel: 0.5 };
+  if (phase >= 5) return { comun: 12, poco_comun: 18, raro: 26, epico: 24, legendario: 14, mitico: 4.8, god: 1, angel: 0.2 };
+  if (phase >= 3) return { comun: 22, poco_comun: 24, raro: 26, epico: 17, legendario: 8, mitico: 2.5, god: 0.45, angel: 0.05 };
+  return { comun: 36, poco_comun: 28, raro: 21, epico: 10, legendario: 3.8, mitico: 1, god: 0.18, angel: 0.02 };
 }
 
-export function getRedRibbonOddsForPhase(phase: number) {
-  if (phase >= 10) return { comun: 0, raro: 6, epico: 24, legendario: 36, activado: 34 };
-  if (phase >= 7) return { comun: 2, raro: 10, epico: 30, legendario: 34, activado: 24 };
-  if (phase >= 5) return { comun: 4, raro: 16, epico: 34, legendario: 30, activado: 16 };
-  if (phase >= 3) return { comun: 8, raro: 24, epico: 36, legendario: 22, activado: 10 };
-  return { comun: 18, raro: 34, epico: 30, legendario: 14, activado: 4 };
+export function getRedRibbonOddsForPhase(phase: number): import('./worldExpansion.ts').RarityOdds {
+  if (phase >= 10) return { comun: 0, poco_comun: 3, raro: 10, epico: 22, legendario: 29, mitico: 24, god: 9, angel: 3 };
+  if (phase >= 7) return { comun: 2, poco_comun: 6, raro: 15, epico: 26, legendario: 28, mitico: 16.5, god: 5.5, angel: 1 };
+  if (phase >= 5) return { comun: 5, poco_comun: 11, raro: 22, epico: 27, legendario: 21, mitico: 10.5, god: 3, angel: 0.5 };
+  if (phase >= 3) return { comun: 10, poco_comun: 17, raro: 26, epico: 25, legendario: 15, mitico: 5.5, god: 1.3, angel: 0.2 };
+  return { comun: 18, poco_comun: 24, raro: 26, epico: 19, legendario: 9.5, mitico: 2.8, god: 0.6, angel: 0.1 };
 }
 
 export function getDiscipleXpToNext(totalUpgrades: number): number {
@@ -1981,6 +2275,7 @@ export const ZONE_PROGRESSION_SCALE: Record<ZoneId, { statMult: number; sizeMult
   excursion_dimensional: { statMult: 1.0, sizeMult: 1.0 },
   cuartel_patrulla_roja: { statMult: 1.0, sizeMult: 1.0 },
   habitacion_tiempo: { statMult: 1.0, sizeMult: 1.0 },
+  raid_futuro: { statMult: 1.0, sizeMult: 1.0 },
 };
 
 export const ZONES: Record<ZoneId, ZoneConfig> = {
@@ -2411,6 +2706,40 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       accentColor: '#ef4444',
       greeting:
         'Esta fortaleza es más dura que la Excursión Dimensional. ¡Avanza fase tras fase para arrasar con Cristales Divinos y equipo de élite!',
+    },
+    portals: [],
+    mobSpawns: [],
+  },
+  raid_futuro: {
+    id: 'raid_futuro',
+    name: 'Campo de Batalla del Futuro',
+    planet: 'Línea Temporal Alterada',
+    requiredPL: 0,
+    travelCostZeni: 0,
+    radius: 48,
+    spawnPoint: { x: 0, y: 0, z: 22 },
+    spaceshipPos: { x: 0, y: 0, z: 36 },
+    skyTop: '#04091a',
+    skyHorizon: '#1e3a8a',
+    fogColor: '#0f172a',
+    fogDensity: 0.0074,
+    groundPrimary: '#1e293b',
+    groundSecondary: '#334155',
+    waterColor: '#0ea5e9',
+    sunColor: '#bae6fd',
+    sunIntensity: 1.75,
+    hemiSky: '#38bdf8',
+    hemiGround: '#0f172a',
+    treeStyle: 'wasteland',
+    npc: {
+      id: 'trunks_futuro',
+      name: 'Trunks del Futuro',
+      title: 'Guardián del Tiempo',
+      position: { x: 0, y: 0, z: 32 },
+      robeColor: '#1d4ed8',
+      accentColor: '#facc15',
+      greeting:
+        '¡Avanza por las 10 zonas de la grieta! Derrota a los mini-jefes y al jefe final para conseguir botín Angel y materiales divinos.',
     },
     portals: [],
     mobSpawns: [],

@@ -1,4 +1,4 @@
-import { BookOpen, Gem, Lock, Scroll, Sparkles, X } from 'lucide-react';
+import { BookOpen, Clock, Gem, Lock, Scroll, Sparkles, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
@@ -7,9 +7,12 @@ import {
   SCROLL_FRAGMENTS_FOR_SKILL9,
   SKILL_LEVEL_SM_GATES,
   SKILL_MAX_LEVEL,
+  calcInstantLearnCrystalCost,
+  formatStudyCountdown,
   getBookRarityForLevel,
   getNroSkillBySlot,
   getPlayerSkillLevel,
+  getSkillLearnDurationMs,
 } from '../shared/nroSkills.ts';
 import type { PlayerState } from '../shared/types.ts';
 
@@ -51,12 +54,21 @@ export function MasterBooksModal({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filterSlot, setFilterSlot] = useState<'all' | 'owned' | 'shop'>('shop');
+  const [nowEpoch, setNowEpoch] = useState(() => Date.now());
 
   const master = overrideMaster ?? MASTER_NPCS_BY_RACE[player.race];
   const secretSkill = getNroSkillBySlot(player.race, 9);
   const secretLv = secretSkill ? getPlayerSkillLevel(player.skillLevels, secretSkill) : 0;
   const scrollFragments = player.scrollFragments ?? 0;
   const ownedBooks = player.skillBooks ?? [];
+  const learningSkills = player.learningSkills ?? [];
+
+  useEffect(() => {
+    if (learningSkills.length === 0) return;
+    setNowEpoch(Date.now());
+    const t = window.setInterval(() => setNowEpoch(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [learningSkills.length]);
 
   const loadBooks = async () => {
     setLoading(true);
@@ -181,6 +193,62 @@ export function MasterBooksModal({
           </div>
         )}
 
+        {/* Active Skill Studies */}
+        {learningSkills.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+              <Clock className="h-3 w-3" />
+              Técnicas en Aprendizaje
+            </div>
+            {learningSkills.map((ls) => {
+              const sk = NRO_SKILL_MAP[ls.skillId];
+              const totalMs = Math.max(1000, getSkillLearnDurationMs(ls.targetLevel));
+              const remainingMs = Math.max(0, ls.endsAt - nowEpoch);
+              const pct = Math.min(100, Math.max(0, ((totalMs - remainingMs) / totalMs) * 100));
+              const gemCost = calcInstantLearnCrystalCost(ls.targetLevel, remainingMs);
+              const canAfford = (player.gems ?? 0) >= gemCost && busyId === null;
+              return (
+                <div
+                  key={ls.skillId}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/50 bg-cyan-950/35 p-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-xs font-bold text-cyan-200">
+                        {sk?.name ?? ls.skillId} · Nv.{ls.targetLevel}
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-amber-300">
+                        {formatStudyCountdown(remainingMs)}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-slate-900">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-sky-300 transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canAfford}
+                    onClick={() =>
+                      void postAction(
+                        '/api/skills/finish-book-instant',
+                        { skillId: ls.skillId },
+                        `instant_${ls.skillId}`,
+                      )
+                    }
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-cyan-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
+                  >
+                    <Gem className="h-3.5 w-3.5" />
+                    {gemCost > 0 ? `Instantáneo (${gemCost})` : 'Completar'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Filter Tabs */}
         <div className="mt-3 flex gap-2">
           {([
@@ -215,9 +283,12 @@ export function MasterBooksModal({
                 const rarity = getBookRarityForLevel(ob.targetLevel, sk?.isSecret);
                 const curLv = sk ? getPlayerSkillLevel(player.skillLevels, sk) : 0;
                 const reqSM = SKILL_LEVEL_SM_GATES[ob.targetLevel] ?? 0;
+                const isStudying = learningSkills.some((l) => l.skillId === ob.skillId);
+                const durationMs = getSkillLearnDurationMs(ob.targetLevel);
                 const canLearn =
                   Boolean(sk) &&
                   sk.race === player.race &&
+                  !isStudying &&
                   ob.targetLevel === curLv + 1 &&
                   player.powerLevel >= reqSM;
                 return (
@@ -237,7 +308,10 @@ export function MasterBooksModal({
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-300">
-                        Nivel actual: Nv.{curLv} · Requiere: {formatPowerLevel(reqSM)} PL
+                        Nivel actual: Nv.{curLv} · Requiere: {formatPowerLevel(reqSM)} PL ·{' '}
+                        <span className={durationMs > 0 ? 'text-cyan-300' : 'text-emerald-300'}>
+                          {durationMs > 0 ? `Estudio: ${formatStudyCountdown(durationMs)}` : 'Instantáneo'}
+                        </span>
                         {ob.targetLevel !== curLv + 1 && ` · Aprendizaje secuencial (necesitas Nv.${curLv + 1})`}
                       </p>
                     </div>
@@ -249,7 +323,7 @@ export function MasterBooksModal({
                       }
                       className="shrink-0 rounded-lg bg-emerald-500 px-3.5 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500"
                     >
-                      Aprender
+                      {isStudying ? 'En estudio' : durationMs > 0 ? 'Estudiar' : 'Aprender'}
                     </button>
                   </div>
                 );
@@ -290,6 +364,12 @@ export function MasterBooksModal({
                       Req. Poder:{' '}
                       <span className={smOk ? 'text-emerald-300' : 'text-rose-300'}>
                         {formatPowerLevel(bk.requiredPowerLevel)} PL
+                      </span>
+                      {' · '}
+                      <span className={bk.targetLevel >= 2 ? 'text-cyan-300' : 'text-emerald-300'}>
+                        {bk.targetLevel >= 2
+                          ? `Estudio: ${formatStudyCountdown(getSkillLearnDurationMs(bk.targetLevel))}`
+                          : 'Aprendizaje instantáneo'}
                       </span>
                     </p>
                   </div>

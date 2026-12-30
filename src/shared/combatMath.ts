@@ -263,6 +263,10 @@ export function rollPlayerDamage(
   const isCrit = Boolean(opts?.forceCrit || hasGuarantee || rng() * 100 < effectiveCritChance);
   const critMult = isCrit ? (opts?.critMultiplierOverride ?? player.stats.critMultiplier) : 1.0;
 
+  const zenkaiMult =
+    player.race === 'saiyan' && player.stats.maxHp > 0 && player.stats.hp / player.stats.maxHp <= 0.3
+      ? 1.2
+      : 1.0;
   const rawDamage = Math.round(
     player.stats.attack *
       skillMultiplier *
@@ -272,6 +276,7 @@ export function rollPlayerDamage(
       kaiokenMult *
       furyMult *
       gemDmgMult *
+      zenkaiMult *
       critMult *
       variance,
   );

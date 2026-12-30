@@ -422,12 +422,12 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
 
   // 7. Contact Shadow grounded at y=0.04
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.9, 1.9),
+    new THREE.PlaneGeometry(2.15, 2.15),
     new THREE.MeshBasicMaterial({
       map: getContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.72,
+      opacity: 0.8,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -1494,12 +1494,12 @@ export function buildMobRig(mob: MobState): MobRig {
 
   // Contact shadow
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.1 * mob.scale, 2.1 * mob.scale),
+    new THREE.PlaneGeometry(2.25 * mob.scale, 2.25 * mob.scale),
     new THREE.MeshBasicMaterial({
       map: getContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.68,
+      opacity: 0.76,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -1901,6 +1901,85 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
     group.add(spiritRing);
     spinParts.push(spiritRing);
     addPedestalRing('#f472b6', 1.08, 0.08);
+  } else if (id === 'trunks_futuro') {
+    // Future Trunks: Capsule Corp indigo jacket, black tank top, lavender parted hair, diagonal sword & sheath on back!
+    markerColor = '#38bdf8';
+    plateY = 3.0;
+    markerBaseY = 3.6;
+    addHumanoidBase('#1d4ed8', '#1f2937', '#ca8a04', 0.88, 0.72);
+
+    // Black undershirt visible at chest V-neck
+    const shirt = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.56, 0.46),
+      new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.72 }),
+    );
+    shirt.position.set(0, 1.18, 0.01);
+    body.add(shirt);
+
+    // Capsule Corp sleeve collar trim
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 0.48), whiteMat);
+    collar.position.set(0, 1.54, 0);
+    body.add(collar);
+
+    // Gold belt buckle & brown leather strap across chest
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 1.02, 0.5),
+      new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.65 }),
+    );
+    strap.position.set(0, 1.15, 0.01);
+    strap.rotation.z = -0.68;
+    body.add(strap);
+
+    // Head & iconic lavender parted hair
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12), skinMat);
+    head.position.y = 1.88;
+    head.castShadow = true;
+    body.add(head);
+
+    const lavHairMat = new THREE.MeshStandardMaterial({ color: '#a78bfa', roughness: 0.42, metalness: 0.12 });
+    const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.315, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), lavHairMat);
+    hairTop.position.set(0, 1.92, -0.02);
+    body.add(hairTop);
+    for (const s of [-1, 1]) {
+      const bang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.34, 6), lavHairMat);
+      bang.position.set(s * 0.17, 1.93, 0.25);
+      bang.rotation.set(0.45, 0, s * -0.48);
+      const sideLock = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.44, 6), lavHairMat);
+      sideLock.position.set(s * 0.28, 1.78, 0.04);
+      sideLock.rotation.z = s * -0.2;
+      body.add(bang, sideLock);
+    }
+
+    // Sword sheath & golden-hilted Z-blade on back
+    const swordGroup = new THREE.Group();
+    swordGroup.position.set(0.05, 1.25, -0.28);
+    swordGroup.rotation.z = -0.72;
+    const sheath = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 1.32, 0.08),
+      new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.36, metalness: 0.55 }),
+    );
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, 0.12), goldMat);
+    guard.position.y = 0.66;
+    const hilt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.045, 0.36, 8),
+      new THREE.MeshStandardMaterial({ color: '#1e1b4b', roughness: 0.5 }),
+    );
+    hilt.position.y = 0.86;
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), goldMat);
+    pommel.position.y = 1.05;
+    swordGroup.add(sheath, guard, hilt, pommel);
+    body.add(swordGroup);
+
+    // Subtle heroic chrono ring
+    const chronoRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.76, 0.028, 6, 28),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 }),
+    );
+    chronoRing.rotation.x = Math.PI / 2;
+    chronoRing.position.y = 0.12;
+    group.add(chronoRing);
+    spinParts.push(chronoRing);
+    addPedestalRing('#38bdf8', 1.15, 0.08);
   } else if (id === 'maestro_karin_tower' || id === 'maestro_karin') {
     // Iconic Korin (Maestro Karin): wise fluffy white cat sage atop an embroidered crimson cushion with curved staff & whiskers
     markerColor = '#38bdf8';
@@ -2423,12 +2502,12 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
   spinParts.push(marker);
 
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.1, 2.1),
+    new THREE.PlaneGeometry(2.25, 2.25),
     new THREE.MeshBasicMaterial({
       map: getContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.62,
+      opacity: 0.72,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -2499,17 +2578,147 @@ export function buildPortalRig(portal: ZonePortal, unlocked: boolean): {
   return { group, disc };
 }
 
+/** Ornate Chrono-Temporal Portal placed behind Trunks del Futuro in Templo Pybara. */
+export function buildFutureRaidPortalRig(): {
+  group: THREE.Group;
+  outerRing: THREE.Object3D;
+  innerRing: THREE.Object3D;
+  vortex: THREE.Mesh;
+  runeOrbit: THREE.Group;
+} {
+  const group = new THREE.Group();
+
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    roughness: 0.28,
+    metalness: 0.85,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    emissive: '#b45309',
+    emissiveIntensity: 0.35,
+    roughness: 0.24,
+    metalness: 0.88,
+  });
+  const cyanMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.9,
+  });
+
+  // Stepped circular dais base
+  const dais1 = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.1, 0.32, 28), metalMat);
+  dais1.position.y = 0.16;
+  dais1.receiveShadow = true;
+  const daisTrim = new THREE.Mesh(new THREE.TorusGeometry(4.65, 0.1, 8, 32), goldMat);
+  daisTrim.rotation.x = Math.PI / 2;
+  daisTrim.position.y = 0.3;
+  group.add(dais1, daisTrim);
+
+  // Twin Chrono pillars flanking the portal
+  for (const s of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 1.05), metalMat);
+    pillar.position.set(s * 4.15, 3.1, 0);
+    pillar.castShadow = true;
+    const band1 = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 1.15), goldMat);
+    band1.position.set(s * 4.15, 1.4, 0);
+    const band2 = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 1.15), goldMat);
+    band2.position.set(s * 4.15, 4.9, 0);
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), cyanMat);
+    tip.position.set(s * 4.15, 6.85, 0);
+    group.add(pillar, band1, band2, tip);
+  }
+
+  // Outer carved gold ring
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.28, 12, 42), goldMat);
+  outerRing.position.y = 4.1;
+  outerRing.castShadow = true;
+  group.add(outerRing);
+
+  // Inner counter-rotating cyan energy ring
+  const innerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(3.32, 0.12, 10, 36),
+    new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  innerRing.position.y = 4.1;
+  group.add(innerRing);
+
+  // Swirling temporal vortex core
+  const vortex = new THREE.Mesh(
+    new THREE.CircleGeometry(3.22, 36),
+    new THREE.MeshBasicMaterial({
+      color: '#4338ca',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  vortex.position.y = 4.1;
+  group.add(vortex);
+
+  const coreGlow = new THREE.Mesh(
+    new THREE.RingGeometry(0.75, 2.55, 28),
+    new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  coreGlow.position.set(0, 4.1, 0.04);
+  group.add(coreGlow);
+
+  // Orbiting rune crystals
+  const runeOrbit = new THREE.Group();
+  runeOrbit.position.y = 4.1;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const rune = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#fef08a' : '#38bdf8',
+      }),
+    );
+    rune.position.set(Math.cos(a) * 4.45, Math.sin(a) * 4.45, 0.25);
+    runeOrbit.add(rune);
+  }
+  group.add(runeOrbit);
+
+  const label = createNameplateSprite(
+    'Portal de Raids · Futuro',
+    '10 Zonas · Equipo God y Angel',
+    '#38bdf8',
+  );
+  label.position.y = 9.0;
+  label.scale.set(5.4, 1.45, 1);
+  group.add(label);
+
+  return { group, outerRing, innerRing, vortex, runeOrbit };
+}
+
 export function buildLootMesh(drop: LootDrop): THREE.Group {
   const g = new THREE.Group();
   let color = '#fbbf24';
   let mesh: THREE.Mesh;
 
   const rarityColorMap: Record<NonNullable<LootDrop['rarityTier']>, string> = {
-    common: '#e2e8f0',
-    rare: '#22c55e',
-    epic: '#38bdf8',
-    legendary: '#a855f7',
-    mythic: '#facc15',
+    common: '#94a3b8',
+    uncommon: '#22c55e',
+    rare: '#38bdf8',
+    epic: '#a855f7',
+    legendary: '#f59e0b',
+    mythic: '#f43f5e',
+    god: '#e879f9',
+    angel: '#fef08a',
   };
   const beamColor = drop.rarityTier ? rarityColorMap[drop.rarityTier] : undefined;
 
@@ -2654,7 +2863,14 @@ export function buildLootMesh(drop: LootDrop): THREE.Group {
     new THREE.MeshBasicMaterial({
       color: beamColor ?? color,
       transparent: true,
-      opacity: drop.rarityTier === 'mythic' ? 0.9 : 0.55,
+      opacity:
+        drop.rarityTier === 'angel'
+          ? 1.0
+          : drop.rarityTier === 'god'
+            ? 0.95
+            : drop.rarityTier === 'mythic'
+              ? 0.88
+              : 0.55,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -2663,11 +2879,38 @@ export function buildLootMesh(drop: LootDrop): THREE.Group {
   ring.position.y = -0.35;
   g.add(ring);
 
-  // Vertical rarity light beam column (common faint -> mythic towering gold)
+  // Vertical rarity light beam column (common faint -> angel towering celestial gold)
   if (drop.rarityTier) {
-    const heightMap = { common: 2.2, rare: 4.5, epic: 6.5, legendary: 8.5, mythic: 12 };
-    const radiusMap = { common: 0.08, rare: 0.14, epic: 0.18, legendary: 0.24, mythic: 0.34 };
-    const opacityMap = { common: 0.18, rare: 0.32, epic: 0.42, legendary: 0.52, mythic: 0.68 };
+    const heightMap: Record<NonNullable<LootDrop['rarityTier']>, number> = {
+      common: 2.0,
+      uncommon: 3.1,
+      rare: 4.4,
+      epic: 6.0,
+      legendary: 7.8,
+      mythic: 10.2,
+      god: 13.0,
+      angel: 16.5,
+    };
+    const radiusMap: Record<NonNullable<LootDrop['rarityTier']>, number> = {
+      common: 0.08,
+      uncommon: 0.11,
+      rare: 0.14,
+      epic: 0.18,
+      legendary: 0.23,
+      mythic: 0.28,
+      god: 0.34,
+      angel: 0.42,
+    };
+    const opacityMap: Record<NonNullable<LootDrop['rarityTier']>, number> = {
+      common: 0.16,
+      uncommon: 0.24,
+      rare: 0.32,
+      epic: 0.4,
+      legendary: 0.49,
+      mythic: 0.58,
+      god: 0.68,
+      angel: 0.8,
+    };
     const bh = heightMap[drop.rarityTier];
     const br = radiusMap[drop.rarityTier];
     const beam = new THREE.Mesh(

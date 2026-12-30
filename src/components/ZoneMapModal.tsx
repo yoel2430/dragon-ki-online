@@ -1,4 +1,4 @@
-import { CheckCircle2, Compass, Lock, ScrollText, Sparkles, Swords, X } from 'lucide-react';
+import { CheckCircle2, Compass, Lock, MapPin, Navigation, ScrollText, Sparkles, Swords, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   MAIN_QUEST_CHAIN_26,
@@ -6,6 +6,7 @@ import {
   SUB_ZONES,
   SUB_ZONE_MAP,
   WORLD_REGIONS,
+  getRegionUnlockGuide,
   getStoryQuestRequirement,
   type RegionId,
 } from '../shared/worldExpansion.ts';
@@ -13,6 +14,8 @@ import type { PlayerState } from '../shared/types.ts';
 
 interface ZoneMapModalProps {
   player: PlayerState;
+  viaSpaceship?: boolean;
+  initialTab?: 'map' | 'quests';
   onTravelSubZone: (subZoneId: string) => void;
   onCompleteStoryQuest: () => Promise<{ ok: boolean; message?: string }>;
   onAcceptBounty: (bountyId: string) => Promise<{ ok: boolean; message?: string }>;
@@ -29,13 +32,15 @@ const REGION_ACCENTS: Record<RegionId, string> = {
 
 export function ZoneMapModal({
   player,
+  viaSpaceship = false,
+  initialTab = 'map',
   onTravelSubZone,
   onCompleteStoryQuest,
   onAcceptBounty,
   onCompleteBounty,
   onClose,
 }: ZoneMapModalProps) {
-  const [tab, setTab] = useState<'map' | 'quests'>('map');
+  const [tab, setTab] = useState<'map' | 'quests'>(initialTab);
   const [selectedRegion, setSelectedRegion] = useState<RegionId>('tierra');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -193,15 +198,82 @@ export function ZoneMapModal({
                   })}
                 </div>
 
-                <div className="rounded-xl border border-sky-400/35 bg-sky-950/35 px-3.5 py-2 text-[11px] text-sky-200">
-                  Cada planeta cuenta con <strong>5 áreas de nombre único</strong> conectadas por portales. Para viajar a otro planeta, acércate primero a la <strong>Nave Espacial</strong>.
+                {/* Roadmap de desbloqueo de planetas */}
+                <div className="rounded-xl border border-white/10 bg-slate-950/75 p-3">
+                  <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    <Navigation className="h-3 w-3" />
+                    <span>Ruta de Desbloqueo de Planetas</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {WORLD_REGIONS.map((reg, idx) => {
+                      const isUnl = reg.id === 'tierra' || unlocked.includes(reg.id);
+                      const guide = getRegionUnlockGuide(reg.id);
+                      return (
+                        <div key={reg.id} className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRegion(reg.id)}
+                            className={`flex items-center gap-1 rounded-lg border px-2 py-1 font-semibold transition ${
+                              isUnl
+                                ? 'border-emerald-400/50 bg-emerald-950/45 text-emerald-200'
+                                : 'border-white/15 bg-slate-900/80 text-slate-300 hover:border-amber-400/45'
+                            }`}
+                          >
+                            {isUnl ? (
+                              <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <Lock className="h-3 w-3 text-amber-400" />
+                            )}
+                            <span>{reg.name}</span>
+                            {!isUnl && guide && (
+                              <span className="text-amber-300">· M#{guide.questNumber} {guide.bossName}</span>
+                            )}
+                          </button>
+                          {idx < WORLD_REGIONS.length - 1 && (
+                            <span className="text-slate-500">→</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {!regionUnlocked && (
-                  <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
-                    Esta región se desbloquea al derrotar el jefe correspondiente en la historia principal.
-                  </div>
-                )}
+                {!regionUnlocked && (() => {
+                  const guide = getRegionUnlockGuide(selectedRegion);
+                  if (!guide) {
+                    return (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
+                        Esta región se desbloquea al derrotar el jefe correspondiente en la historia principal.
+                      </div>
+                    );
+                  }
+                  const bossSub = SUB_ZONE_MAP[guide.subZoneId];
+                  const bossRegionUnlocked =
+                    !bossSub || bossSub.regionId === 'tierra' || unlocked.includes(bossSub.regionId);
+                  const meetsBossPL = !bossSub || player.powerLevel >= bossSub.minPL;
+                  const alreadyInBossZone = currentSubZone === guide.subZoneId;
+                  return (
+                    <div className="rounded-xl border border-amber-400/50 bg-gradient-to-r from-amber-950/55 via-slate-950/85 to-slate-950 p-3.5 text-xs text-amber-100">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 font-display text-xs font-extrabold text-amber-300">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>Cómo desbloquear {guide.unlocksLabel}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-200">
+                          Completa la <strong>Misión #{guide.questNumber}</strong> derrotando al Jefe{' '}
+                          <strong className="text-rose-300">{guide.bossName}</strong> en{' '}
+                          <strong className="text-cyan-200">{guide.subZoneName}</strong> ({guide.regionName}).
+                        </p>
+                        <div className="text-[10px] text-amber-200/90">
+                          Poder recomendado: <span className="font-mono-num font-bold">{guide.requiredPL.toLocaleString('es-ES')} PL</span>
+                          {!bossRegionUnlocked && ` · Primero desbloquea ${guide.regionName}.`}
+                          {bossRegionUnlocked && !meetsBossPL && bossSub && ` · Necesitas ${bossSub.minPL.toLocaleString('es-ES')} PL para entrar a ${guide.subZoneName}.`}
+                          {bossRegionUnlocked && meetsBossPL && !alreadyInBossZone && ' · Sigue la flecha discreta en pantalla para llegar.'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-2.5">
                   {regionSubZones.map((sz) => {
@@ -241,17 +313,31 @@ export function ZoneMapModal({
                             )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={!canEnter}
-                          onClick={() => {
-                            onTravelSubZone(sz.id);
-                            onClose();
-                          }}
-                          className="shrink-0 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500"
-                        >
-                          {isHere ? 'Aquí' : !regionUnlocked ? 'Sin Pase' : meetsPL ? 'Viajar' : 'Bloqueado'}
-                        </button>
+                        {viaSpaceship ? (
+                          <button
+                            type="button"
+                            disabled={!canEnter}
+                            onClick={() => {
+                              onTravelSubZone(sz.id);
+                              onClose();
+                            }}
+                            className="shrink-0 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500"
+                          >
+                            {isHere ? 'Aquí' : !regionUnlocked ? 'Sin Pase' : meetsPL ? 'Viajar' : 'Bloqueado'}
+                          </button>
+                        ) : (
+                          <span
+                            className={`shrink-0 rounded-xl border px-3 py-1.5 font-display text-[11px] font-bold ${
+                              isHere
+                                ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                : !regionUnlocked || !meetsPL
+                                  ? 'border-white/10 bg-slate-900/80 text-slate-400'
+                                  : 'border-sky-400/35 bg-sky-950/50 text-sky-200'
+                            }`}
+                          >
+                            {isHere ? 'Aquí' : !regionUnlocked ? 'Sin Pase' : meetsPL ? 'Usa la Nave' : 'Bloqueado'}
+                          </span>
+                        )}
                       </div>
                     );
                   })}
@@ -278,7 +364,19 @@ export function ZoneMapModal({
                           <h3 className="mt-0.5 font-display text-base font-extrabold text-white">
                             #{activeQuest.index}: {activeQuest.title}
                           </h3>
-                          <p className="mt-0.5 text-xs text-emerald-100/85">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-950/45 px-2 py-0.5 font-semibold text-cyan-200">
+                              <MapPin className="h-3 w-3" />
+                              {qReq.subZoneName} · {qReq.regionName}
+                            </span>
+                            {qReq.bossName && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/45 bg-rose-950/45 px-2 py-0.5 font-semibold text-rose-200">
+                                <Swords className="h-3 w-3" />
+                                Jefe: {qReq.bossName}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-xs text-emerald-100/85">
                             {activeQuest.objectiveLabel} · NPC: {activeQuest.npcName} · Req.{' '}
                             <span className={`font-mono-num font-bold ${qMeetsPL ? 'text-amber-300' : 'text-red-400'}`}>
                               {activeQuest.requiredPL.toLocaleString('es-ES')} PL
@@ -329,6 +427,11 @@ export function ZoneMapModal({
                         >
                           {qCanComplete ? 'Entregar Misión' : qMeetsPL ? 'En progreso' : `Req. ${activeQuest.requiredPL.toLocaleString('es-ES')} PL`}
                         </button>
+                        {!qCanComplete && (
+                          <div className="text-center text-[10px] text-cyan-200/85">
+                            Sigue la flecha en pantalla
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

@@ -14,11 +14,18 @@ import {
   KARIN_TOWER_NPC_POS,
   KARIN_TOWER_POS,
   RACE_CONFIGS,
+  TRUNKS_FUTURE_POS,
+  TRUNKS_PORTAL_POS,
   URANAI_BABA_POS,
   ZONES,
   getGroundHeight,
 } from '../shared/gameConfig.ts';
-import { SUB_ZONE_MAP } from '../shared/worldExpansion.ts';
+import {
+  MAIN_QUEST_CHAIN_26,
+  SUB_ZONE_MAP,
+  getStoryQuestRequirement,
+} from '../shared/worldExpansion.ts';
+import { DEFAULT_KEYBINDS, DEFAULT_SETTINGS, type GameSettings } from '../shared/settings.ts';
 import {
   calcSkillKiCost,
   getNroSkillBySlot,
@@ -38,6 +45,8 @@ import type {
   MobState,
   PlayerState,
   RaceId,
+  RaidDifficultyId,
+  RaidRunSummary,
   RemotePlayerSnapshot,
   SaveSlotId,
   SaveSlotSummary,
@@ -54,6 +63,7 @@ import { soundEngine } from './audio.ts';
 import {
   applyAppearanceToRig,
   buildFighterRig,
+  buildFutureRaidPortalRig,
   buildLootMesh,
   buildMobRig,
   buildNpcRig,
@@ -86,6 +96,7 @@ export interface NearbyPrompt {
     | 'dragonball'
     | 'adventure_npc'
     | 'uranai_baba'
+    | 'trunks_raid'
     | 'karin_tower'
     | 'master_override'
     | 'time_chamber_enter'
@@ -115,16 +126,27 @@ export interface HudCallbacks {
   onOpenMaster?: (override?: { name: string; title: string; zoneName: string } | null) => void;
   onOpenAdventures?: () => void;
   onOpenUranaiBaba?: () => void;
+  onOpenTrunksRaid?: () => void;
+  onRaidSummary?: (summary: RaidRunSummary) => void;
   onOpenKarinTower?: () => void;
   onTowerDeckChange?: (deck: 'ground' | 'karin' | 'kami') => void;
   onTimeChamberReward?: (ev: { pl: number; potential: number; zeni: number; rareDropText?: string }) => void;
   onSelectRemotePlayer?: (snap: RemotePlayerSnapshot, screenX: number, screenY: number) => void;
   onRadarBalls?: (dots: Array<{ dx: number; dz: number; star: number }>) => void;
+  onObjectiveGuide?: (guide: ObjectiveGuide | null) => void;
   onZoneTransition: (zoneName: string | null) => void;
   onWorldEvent?: (event: import('../shared/types.ts').WorldEventState | null) => void;
   onCastLock?: (state: { name: string; color: string; pct: number; remainingSec: number } | null) => void;
   onChatMessage?: (msg: ChatMessage) => void;
   onChatHistory?: (msgs: ChatMessage[]) => void;
+}
+
+export interface ObjectiveGuide {
+  /** Angle in degrees relative to camera forward: 0 = up, 90 = right, -90 = left, 180 = down */
+  angleDeg: number;
+  distanceM: number;
+  label: string;
+  kind: 'boss' | 'mob' | 'portal' | 'spaceship';
 }
 
 interface RemotePlayerEntry {
@@ -145,6 +167,7 @@ interface RemotePlayerEntry {
   actionMax: number;
   actionKind: 'melee' | 'ki_blast' | 'skill';
   actionCategory: string;
+  actionVfx: string;
   actionColor: string;
   actionComboStep: number;
   speechSprite: THREE.Sprite | null;
@@ -200,6 +223,8 @@ export class DragonBallEngine {
   private adventureNpcRig: NpcRigResult | null = null;
   private adventureNpcPos: Vec3 = { x: 8, y: 0, z: 7 };
   private uranaiBabaRig: NpcRigResult | null = null;
+  private trunksRig: NpcRigResult | null = null;
+  private trunksPortalRig: ReturnType<typeof buildFutureRaidPortalRig> | null = null;
   private karinTowerNpcRig: NpcRigResult | null = null;
   private karinMasterRig: NpcRigResult | null = null;
   private kamiMasterRig: NpcRigResult | null = null;
@@ -269,6 +294,7 @@ export class DragonBallEngine {
   private skillLockTimer = 0;
   private skillLockMax = 0.5;
   private skillLockCategory = '';
+  private skillLockVfx = '';
   private skillLockName = '';
   private skillLockColor = '#38bdf8';
   private pendingSkillCast: {
@@ -294,6 +320,7 @@ export class DragonBallEngine {
   private shenlongOrbitGroup: THREE.Group | null = null;
   private summonedPetMesh: THREE.Group | null = null;
   private lastRadarPush = 0;
+  private lastGuidePush = 0;
   private savedGiColor: number | null = null;
   private savedAccentColor: number | null = null;
 
@@ -302,6 +329,7 @@ export class DragonBallEngine {
   private virtualMove = { x: 0, y: 0 };
   private virtualAscend = false;
   private virtualDescend = false;
+  private settings: GameSettings = { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
   private ws: WebSocket | null = null;
   private wsReconnectTimer: number | null = null;
   private lastMoveSend = 0;
@@ -336,7 +364,7 @@ export class DragonBallEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
@@ -348,32 +376,36 @@ export class DragonBallEngine {
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Moderate studio reflection so outdoor shadows remain crisp and character colors stay rich
+    this.scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(58, w / h, 0.2, 420);
 
-    // 3-Point Outdoor Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight('#93c5fd', '#547338', 0.9);
+    // Balanced 3-Point Outdoor Lighting Rig (natural contrast, clear character readability)
+    this.hemiLight = new THREE.HemisphereLight('#9ec5f0', '#48593a', 0.56);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#fff6d8', 2.3);
-    this.keyLight.position.set(28, 46, 26);
+    this.keyLight = new THREE.DirectionalLight('#fff1d6', 1.55);
+    this.keyLight.position.set(26, 42, 24);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
-    this.keyLight.shadow.camera.left = -46;
-    this.keyLight.shadow.camera.right = 46;
-    this.keyLight.shadow.camera.top = 46;
-    this.keyLight.shadow.camera.bottom = -46;
+    this.keyLight.shadow.camera.left = -30;
+    this.keyLight.shadow.camera.right = 30;
+    this.keyLight.shadow.camera.top = 30;
+    this.keyLight.shadow.camera.bottom = -30;
     this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 140;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.camera.far = 115;
+    this.keyLight.shadow.bias = -0.00045;
+    this.keyLight.shadow.normalBias = 0.035;
+    this.keyLight.shadow.radius = 2.4;
     this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight('#bae6fd', 0.95);
-    this.rimLight.position.set(-22, 18, -32);
+    this.rimLight = new THREE.DirectionalLight('#b4d4f4', 0.48);
+    this.rimLight.position.set(-22, 16, -28);
     this.scene.add(this.rimLight);
 
     // VFX System
@@ -462,8 +494,10 @@ export class DragonBallEngine {
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    this.cameraYaw -= dx * 0.0065;
-    this.cameraPitch = clamp(this.cameraPitch + dy * 0.005, 0.08, 0.95);
+    const sens = this.settings.cameraSensitivity;
+    const invY = this.settings.invertCameraY ? -1 : 1;
+    this.cameraYaw -= dx * 0.0065 * sens;
+    this.cameraPitch = clamp(this.cameraPitch + dy * 0.005 * sens * invY, 0.08, 0.95);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -509,20 +543,21 @@ export class DragonBallEngine {
     if (this.mode !== 'playing' || !this.playerState) return;
 
     if (!wasHeld) {
-      if (code === 'Space') {
+      const kb = this.settings.keybinds;
+      if (code === kb.jump) {
         e.preventDefault();
         this.handleJumpOrFlyUp();
-      } else if (code === 'KeyF') {
+      } else if (code === kb.flight) {
         this.toggleFlight();
-      } else if (code === 'KeyJ') {
+      } else if (code === kb.melee) {
         void this.triggerMelee();
-      } else if (code === 'KeyK') {
+      } else if (code === kb.kiBlast) {
         void this.triggerKiBlast();
-      } else if (code === 'KeyE') {
+      } else if (code === kb.interact) {
         this.handleInteractOrDash();
-      } else if (code === 'ShiftLeft' || code === 'ShiftRight') {
+      } else if (code === kb.dash || code === 'ShiftRight') {
         this.triggerDash();
-      } else if (code === 'Tab') {
+      } else if (code === kb.cycleTarget) {
         e.preventDefault();
         this.cycleTarget();
       } else if (code === 'Digit1') {
@@ -543,13 +578,13 @@ export class DragonBallEngine {
         void this.triggerSkill(8);
       } else if (code === 'Digit9') {
         void this.triggerSkill(9);
-      } else if (code === 'KeyG') {
+      } else if (code === kb.clan) {
         this.cb.onOpenClan?.();
-      } else if (code === 'KeyH') {
+      } else if (code === kb.senzu) {
         void this.useItem('use_senzu');
-      } else if (code === 'KeyB') {
+      } else if (code === kb.inventory) {
         this.cb.onToggleInventory();
-      } else if (code === 'KeyC') {
+      } else if (code === kb.charge) {
         this.setCharging(true);
       }
     }
@@ -557,10 +592,35 @@ export class DragonBallEngine {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.held.delete(e.code);
-    if (e.code === 'KeyC' && this.isChargingLocal) {
+    if (e.code === this.settings.keybinds.charge && this.isChargingLocal) {
       this.setCharging(false);
     }
   };
+
+  applySettings(next: GameSettings): void {
+    this.settings = { ...next, keybinds: { ...next.keybinds } };
+    soundEngine.setVolumes({
+      master: next.masterVolume,
+      music: next.musicVolume,
+      sfx: next.sfxVolume,
+    });
+    if (!next.showSpeechBubbles) {
+      if (this.localSpeechSprite) {
+        this.playerRig.group.remove(this.localSpeechSprite);
+        this.disposeSprite(this.localSpeechSprite);
+        this.localSpeechSprite = null;
+      }
+      for (const rem of this.remotePlayers.values()) {
+        if (rem.speechSprite) {
+          rem.rig.group.remove(rem.speechSprite);
+          this.disposeSprite(rem.speechSprite);
+          rem.speechSprite = null;
+        }
+      }
+    }
+    this.camera.fov = next.cameraFov;
+    this.camera.updateProjectionMatrix();
+  }
 
   setPreviewRace(race: RaceId, appearance?: AppearanceConfig): void {
     this.previewRace = race;
@@ -809,6 +869,7 @@ export class DragonBallEngine {
         tournamentWins: p.tournamentWins,
         skillLevels: p.skillLevels ?? {},
         skillBooks: p.skillBooks ?? [],
+        learningSkills: p.learningSkills ?? [],
         scrollFragments: p.scrollFragments ?? 0,
         safeguardStones: p.safeguardStones ?? 0,
         starGems: p.starGems ?? {},
@@ -960,11 +1021,26 @@ export class DragonBallEngine {
 
   private handleWsMessage(msg: WsServerMessage): void {
     if (!this.playerState) return;
-    if (msg.type === 'zone_state' && msg.zoneId === this.currentZoneId) {
-      this.syncMobs(msg.mobs);
-      this.syncLoot(msg.loot);
-      if (msg.dragonBalls) this.syncDragonBalls(msg.dragonBalls);
-      this.syncRemotePlayers(msg.players);
+    if (msg.type === 'zone_state') {
+      if (msg.zoneId !== this.currentZoneId && this.currentZoneId === 'raid_futuro') {
+        const destName = ZONES[msg.zoneId]?.name ?? msg.zoneId;
+        this.cb.onZoneTransition(destName);
+        this.loadZoneVisuals(msg.zoneId);
+        if (this.playerState) {
+          this.playerRig.group.position.set(
+            this.playerState.position.x,
+            this.playerState.position.y,
+            this.playerState.position.z,
+          );
+        }
+        window.setTimeout(() => this.cb.onZoneTransition(null), 950);
+      }
+      if (msg.zoneId === this.currentZoneId) {
+        this.syncMobs(msg.mobs);
+        this.syncLoot(msg.loot);
+        if (msg.dragonBalls) this.syncDragonBalls(msg.dragonBalls);
+        this.syncRemotePlayers(msg.players);
+      }
     } else if (msg.type === 'mob_updated' && msg.mob.zoneId === this.currentZoneId) {
       this.upsertMob(msg.mob);
     } else if (msg.type === 'loot_updated') {
@@ -1050,6 +1126,9 @@ export class DragonBallEngine {
       if (msg.toast) {
         this.cb.onToast(msg.toast, 'info');
       }
+    } else if (msg.type === 'raid_summary' && msg.playerId === this.playerState.id) {
+      soundEngine.playLoot();
+      this.cb.onRaidSummary?.(msg.summary);
     } else if (msg.type === 'time_chamber_reward') {
       this.playerState = msg.player;
       this.persistLocal(msg.player);
@@ -1140,15 +1219,20 @@ export class DragonBallEngine {
           1.4,
         );
         rem.actionKind = kind;
+        rem.actionVfx = msg.vfx || '';
         rem.actionCategory =
           cat ||
-          (msg.vfx === 'beam' || msg.vfx === 'spiral_beam' || msg.vfx === 'super_beam'
+          (msg.vfx === 'beam' ||
+          msg.vfx === 'spiral_beam' ||
+          msg.vfx === 'super_beam' ||
+          msg.vfx === 'galick_beam' ||
+          msg.vfx === 'masenko_beam'
             ? 'beam'
-            : msg.vfx === 'genkidama'
+            : msg.vfx === 'genkidama' || msg.vfx === 'tri_beam' || msg.vfx === 'big_bang'
               ? 'ultimate_aoe'
               : msg.vfx === 'heal' || msg.vfx === 'regen' || msg.vfx === 'shield'
                 ? 'heal'
-                : msg.vfx === 'melee'
+                : msg.vfx === 'melee' || msg.vfx === 'stretch_punch'
                   ? 'melee'
                   : msg.vfx === 'ki_blast'
                     ? 'ki_blast'
@@ -1207,7 +1291,7 @@ export class DragonBallEngine {
       this.cb.onChatHistory?.(msg.messages);
     } else if (msg.type === 'chat_message') {
       this.cb.onChatMessage?.(msg.message);
-      if (msg.message.channel === 'zone' || msg.message.channel === 'global') {
+      if (this.settings.showSpeechBubbles && (msg.message.channel === 'zone' || msg.message.channel === 'global')) {
         const nowMs = Date.now();
         if (this.playerState && msg.message.senderId === this.playerState.id) {
           if (this.localSpeechSprite) {
@@ -1255,6 +1339,14 @@ export class DragonBallEngine {
       this.scene.remove(this.uranaiBabaRig.group);
       this.uranaiBabaRig = null;
     }
+    if (this.trunksRig) {
+      this.scene.remove(this.trunksRig.group);
+      this.trunksRig = null;
+    }
+    if (this.trunksPortalRig) {
+      this.scene.remove(this.trunksPortalRig.group);
+      this.trunksPortalRig = null;
+    }
     if (this.karinTowerNpcRig) {
       this.scene.remove(this.karinTowerNpcRig.group);
       this.karinTowerNpcRig = null;
@@ -1298,13 +1390,19 @@ export class DragonBallEngine {
     this.lockedMobId = null;
     this.cb.onTargetUpdate(null);
 
-    // Fog & Lights match zone atmosphere
-    this.scene.background = new THREE.Color(zone.skyHorizon);
-    this.scene.fog = new THREE.FogExp2(zone.fogColor, zone.fogDensity);
-    this.keyLight.color.set(zone.sunColor);
-    this.keyLight.intensity = zone.sunIntensity;
-    this.hemiLight.color.set(zone.hemiSky);
-    this.hemiLight.groundColor.set(zone.hemiGround);
+    // Fog & Lights match zone atmosphere with natural eye-friendly exposure & clear silhouette contrast
+    const isTimeChamber = zoneId === 'habitacion_tiempo';
+    const bgCol = new THREE.Color(isTimeChamber ? '#d4dce6' : zone.skyHorizon).offsetHSL(0, -0.18, -0.08);
+    const fogCol = new THREE.Color(isTimeChamber ? '#c8d2de' : zone.fogColor).offsetHSL(0, -0.2, -0.08);
+    this.scene.background = bgCol;
+    this.scene.fog = new THREE.FogExp2(fogCol.getHex(), isTimeChamber ? 0.0068 : zone.fogDensity * 0.9);
+    this.keyLight.color.set(zone.sunColor).offsetHSL(0, -0.1, -0.03);
+    this.keyLight.intensity = isTimeChamber ? 1.25 : clamp(zone.sunIntensity * 0.68, 1.05, 1.68);
+    this.hemiLight.color.set(zone.hemiSky).offsetHSL(0, -0.18, -0.06);
+    this.hemiLight.groundColor.set(zone.hemiGround).offsetHSL(0, -0.16, -0.06);
+    this.hemiLight.intensity = isTimeChamber ? 0.52 : 0.56;
+    this.rimLight.intensity = isTimeChamber ? 0.36 : 0.48;
+    this.scene.environmentIntensity = isTimeChamber ? 0.24 : 0.34;
 
     // Build terrain, cliffs, trees, and area-specific iconic landmarks
     const activeSubZoneId = this.playerState?.currentSubZoneId ?? 'aldea_aru';
@@ -1353,6 +1451,25 @@ export class DragonBallEngine {
       });
       this.uranaiBabaRig.group.position.set(URANAI_BABA_POS.x, ubY, URANAI_BABA_POS.z);
       this.scene.add(this.uranaiBabaRig.group);
+
+      // Trunks del Futuro + Portal de Raids atrás de él en Templo Pybara (Planeta Yardrat)
+      const trY = getGroundHeight(TRUNKS_FUTURE_POS.x, TRUNKS_FUTURE_POS.z, zoneId);
+      this.trunksRig = buildNpcRig({
+        id: 'trunks_futuro',
+        name: 'Trunks del Futuro',
+        title: 'Guardián del Tiempo · Raids',
+        position: { x: TRUNKS_FUTURE_POS.x, y: trY, z: TRUNKS_FUTURE_POS.z },
+        robeColor: '#1d4ed8',
+        accentColor: '#facc15',
+        greeting: '¡Trae una Llave Temporal del Futuro para elegir dificultad e iniciar la Raid de 10 zonas!',
+      });
+      this.trunksRig.group.position.set(TRUNKS_FUTURE_POS.x, trY, TRUNKS_FUTURE_POS.z);
+      this.scene.add(this.trunksRig.group);
+
+      const tpY = getGroundHeight(TRUNKS_PORTAL_POS.x, TRUNKS_PORTAL_POS.z, zoneId);
+      this.trunksPortalRig = buildFutureRaidPortalRig();
+      this.trunksPortalRig.group.position.set(TRUNKS_PORTAL_POS.x, tpY, TRUNKS_PORTAL_POS.z);
+      this.scene.add(this.trunksPortalRig.group);
     }
 
     // Upa · Guardián de la Torre de Karin (Exclusivo de Cumbre de Karin)
@@ -1429,6 +1546,7 @@ export class DragonBallEngine {
     if (!sz || !(this.scene.fog instanceof THREE.FogExp2)) return;
     const baseHex = ZONES[this.currentZoneId]?.fogColor ?? sz.fogHex;
     const blended = new THREE.Color(baseHex).lerp(new THREE.Color(sz.fogHex), 0.34);
+    blended.offsetHSL(0, -0.2, -0.08);
     this.scene.fog.color.copy(blended);
   }
 
@@ -1438,7 +1556,8 @@ export class DragonBallEngine {
     const zone = ZONES[this.currentZoneId];
     if (
       this.currentZoneId === 'excursion_dimensional' ||
-      this.currentZoneId === 'cuartel_patrulla_roja'
+      this.currentZoneId === 'cuartel_patrulla_roja' ||
+      this.currentZoneId === 'raid_futuro'
     ) {
       return;
     }
@@ -1795,6 +1914,7 @@ export class DragonBallEngine {
         actionMax: 0.3,
         actionKind: 'melee',
         actionCategory: '',
+        actionVfx: '',
         actionColor: RACE_CONFIGS[snap.race].auraColor,
         actionComboStep: 0,
         speechSprite: null,
@@ -2087,11 +2207,17 @@ export class DragonBallEngine {
       return;
     }
 
-    // Check Uranai Baba (Planeta Yardrat)
+    // Check Uranai Baba & Trunks del Futuro (Planeta Yardrat)
     if (this.currentZoneId === 'planeta_yardrat') {
       const dUb = Math.hypot(pPos.x - URANAI_BABA_POS.x, pPos.z - URANAI_BABA_POS.z);
       if (dUb < 6.5) {
         this.cb.onOpenUranaiBaba?.();
+        return;
+      }
+      const dTr = Math.hypot(pPos.x - TRUNKS_FUTURE_POS.x, pPos.z - TRUNKS_FUTURE_POS.z);
+      const dPortal = Math.hypot(pPos.x - TRUNKS_PORTAL_POS.x, pPos.z - TRUNKS_PORTAL_POS.z);
+      if (dTr < 6.5 || dPortal < 5.8) {
+        this.cb.onOpenTrunksRaid?.();
         return;
       }
     }
@@ -2273,6 +2399,7 @@ export class DragonBallEngine {
     this.skillLockTimer = 0;
     this.skillLockMax = 0.5;
     this.skillLockCategory = '';
+    this.skillLockVfx = '';
     this.skillLockName = '';
     this.skillLockColor = '#38bdf8';
     this.kiBlastAnimTimer = 0;
@@ -2363,6 +2490,7 @@ export class DragonBallEngine {
     this.skillLockMax = lockMs / 1000;
     this.skillLockTimer = this.skillLockMax;
     this.skillLockCategory = skill.category;
+    this.skillLockVfx = skill.vfxKind;
     this.skillLockName = skill.name;
     this.skillLockColor = skill.color;
     this.cb.onCastLock?.({
@@ -2904,6 +3032,57 @@ export class DragonBallEngine {
       return true;
     } catch {
       this.cb.onToast('Error al entrar al Cuartel Patrulla Roja.', 'warn');
+      return false;
+    }
+  }
+
+  async enterFutureRaid(difficulty: RaidDifficultyId): Promise<boolean> {
+    if (!this.playerState) return false;
+    try {
+      const res = await fetch('/api/raid-futuro/enter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id, difficulty }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+        mobs?: MobState[];
+        loot?: LootDrop[];
+        dragonBalls?: WorldDragonBall[];
+        players?: RemotePlayerSnapshot[];
+      };
+      if (!data.ok || !data.player) {
+        this.cb.onToast(data.reason ?? 'No puedes entrar a la Raid del Futuro.', 'warn');
+        return false;
+      }
+      this.cb.onZoneTransition('Campo de Batalla del Futuro');
+      soundEngine.playDash();
+      window.setTimeout(() => {
+        if (!data.player || this.destroyed) return;
+        this.playerState = data.player;
+        this.playerRig.group.position.set(
+          data.player.position.x,
+          data.player.position.y,
+          data.player.position.z,
+        );
+        this.loadZoneVisuals('raid_futuro');
+        if (data.mobs) this.syncMobs(data.mobs);
+        if (data.loot) this.syncLoot(data.loot);
+        this.syncDragonBalls([]);
+        this.syncRemotePlayers([]);
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        this.cb.onToast(data.message ?? '¡Raid del Futuro iniciada! Zona 1/10.', 'success');
+      }, 360);
+      window.setTimeout(() => {
+        this.cb.onZoneTransition(null);
+      }, 1050);
+      return true;
+    } catch {
+      this.cb.onToast('Error al iniciar la Raid del Futuro.', 'warn');
       return false;
     }
   }
@@ -3517,6 +3696,81 @@ export class DragonBallEngine {
         this.fovKick = Math.max(this.fovKick, 4.2);
         break;
       }
+      case 'kienzan':
+        soundEngine.playKiBlast();
+        this.vfx.spawnKienzanDisc(origin, target, color || '#facc15');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+        this.fovKick = Math.max(this.fovKick, 3.2);
+        break;
+      case 'light_grenade':
+        soundEngine.playKiBlast();
+        this.vfx.spawnLightGrenadeRing(target, color || '#10b981');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.46);
+        this.fovKick = Math.max(this.fovKick, 4.8);
+        break;
+      case 'tri_beam':
+        soundEngine.playBeam();
+        this.vfx.spawnTriBeamBlast(origin, target, color || '#f59e0b');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
+        this.fovKick = Math.max(this.fovKick, 9.0);
+        break;
+      case 'stretch_punch':
+        soundEngine.playMeleeHit(2, true);
+        this.vfx.spawnStretchPunchEffect(origin, target, color || '#22c55e');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+        break;
+      case 'explosive_wave':
+        soundEngine.playExplosion();
+        this.vfx.spawnExplosiveWave(origin, color || '#facc15');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+        this.fovKick = Math.max(this.fovKick, 6.8);
+        break;
+      case 'galick_beam':
+        soundEngine.playBeam();
+        this.vfx.spawnAnimeBeam(origin, target, color || '#a855f7', {
+          thickness: 0.9,
+          duration: 0.62,
+          spiralColor: '#f472b6',
+          rings: 5,
+        });
+        this.vfx.spawnShockwaveRing(origin, '#f472b6', { startScale: 0.5, endScale: 4.8, duration: 0.36 });
+        this.vfx.spawnLightningStrike(origin, '#e879f9', 2.0, 3);
+        this.vfx.spawnDebrisBurst(origin, 7, 1.9);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.54);
+        this.fovKick = Math.max(this.fovKick, 6.0);
+        break;
+      case 'masenko_beam':
+        soundEngine.playBeam();
+        this.vfx.spawnAnimeBeam(origin, target, color || '#facc15', {
+          thickness: 0.72,
+          duration: 0.52,
+          spiralColor: '#4ade80',
+          rings: 4,
+        });
+        this.vfx.spawnShockwaveRing(origin, '#fef08a', { startScale: 0.45, endScale: 3.9, duration: 0.32 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+        this.fovKick = Math.max(this.fovKick, 4.2);
+        break;
+      case 'big_bang': {
+        soundEngine.playChargeUp();
+        const bbCol = color || '#38bdf8';
+        this.vfx.spawnEnergyOrb({ x: origin.x, y: origin.y + 1.8, z: origin.z }, target, bbCol, {
+          radius: 1.75,
+          duration: 0.44,
+          onImpact: (pos) => {
+            const p = { x: pos.x, y: pos.y, z: pos.z };
+            soundEngine.playExplosion();
+            this.vfx.spawnExplosionDome(p, bbCol, 18, 0.7);
+            this.vfx.spawnEnergyPillar(p, '#fef08a', { height: 28, radius: 3.1, duration: 0.82 });
+            this.vfx.spawnLightningStrike(p, '#fef08a', 3.8, 5);
+            this.vfx.spawnDebrisBurst(p, 16, 3.2);
+            this.vfx.spawnImpactSparks(p, '#ffffff', 26, 22);
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.92);
+            this.fovKick = Math.max(this.fovKick, 9.4);
+          },
+        });
+        break;
+      }
       case 'solar_flare':
         soundEngine.playStunFlash();
         this.vfx.spawnExplosionDome(origin, color || '#fef08a', 14, 0.52);
@@ -3903,10 +4157,11 @@ export class DragonBallEngine {
     const right = new THREE.Vector3(Math.cos(this.cameraYaw), 0, -Math.sin(this.cameraYaw));
     _v1.set(0, 0, 0);
     if (!this.isChargingLocal && !player.isDead && this.skillLockTimer <= 0) {
-      if (this.held.has('KeyW') || this.held.has('ArrowUp')) _v1.add(forward);
-      if (this.held.has('KeyS') || this.held.has('ArrowDown')) _v1.sub(forward);
-      if (this.held.has('KeyD')) _v1.add(right);
-      if (this.held.has('KeyA')) _v1.sub(right);
+      const kb = this.settings.keybinds;
+      if (this.held.has(kb.moveUp) || this.held.has('ArrowUp')) _v1.add(forward);
+      if (this.held.has(kb.moveDown) || this.held.has('ArrowDown')) _v1.sub(forward);
+      if (this.held.has(kb.moveRight)) _v1.add(right);
+      if (this.held.has(kb.moveLeft)) _v1.sub(right);
       if (Math.abs(this.virtualMove.x) > 0.08 || Math.abs(this.virtualMove.y) > 0.08) {
         _v1.addScaledVector(right, this.virtualMove.x);
         _v1.addScaledVector(forward, this.virtualMove.y);
@@ -4031,8 +4286,30 @@ export class DragonBallEngine {
       dt,
     );
 
+    // Keep player's soft contact shadow grounded on the floor below and gently scaled by height
+    const deckFloorY =
+      this.elevatedDeck !== 'ground' && this.playerState?.currentSubZoneId === 'torre_karin'
+        ? getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, this.currentZoneId) +
+          (this.elevatedDeck === 'kami' ? KAMI_DECK_HEIGHT + 0.36 : KARIN_DECK_HEIGHT)
+        : getGroundHeight(pPos.x, pPos.z, this.currentZoneId);
+    const heightAboveFloor = Math.max(0, pPos.y - deckFloorY);
+    this.playerRig.shadow.position.y = -heightAboveFloor + 0.04;
+    const shadowScale = clamp(1 - heightAboveFloor * 0.06, 0.42, 1.0);
+    this.playerRig.shadow.scale.setScalar(shadowScale);
+    (this.playerRig.shadow.material as THREE.MeshBasicMaterial).opacity =
+      clamp(0.8 * (1 - heightAboveFloor * 0.08), 0.16, 0.8);
+
+    // Snap directional shadow camera smoothly to follow the player (prevents swimming/shimmer, zero extra cost)
+    if (!this.isSoftwareGl) {
+      const snap = 60 / 1024;
+      const sx = Math.round(pPos.x / snap) * snap;
+      const sz = Math.round(pPos.z / snap) * snap;
+      this.keyLight.target.position.set(sx, pPos.y, sz);
+      this.keyLight.position.set(sx + 26, pPos.y + 42, sz + 24);
+    }
+
     // 2. Smooth chase camera + decaying shake
-    const camDist = player.isFlying ? 11.2 : 9.4;
+    const camDist = (player.isFlying ? 11.2 : 9.4) * this.settings.cameraDistanceScale;
     _camDesired.set(
       pPos.x + Math.sin(this.cameraYaw) * camDist * Math.cos(this.cameraPitch),
       pPos.y + 2.4 + Math.sin(this.cameraPitch) * camDist,
@@ -4042,16 +4319,19 @@ export class DragonBallEngine {
 
     this.camera.position.lerp(_camDesired, 1 - Math.exp(-10 * dt));
     if (this.shakeIntensity > 0.01) {
-      this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
-      this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity;
+      if (this.settings.screenShake) {
+        this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
+        this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity;
+      }
       this.shakeIntensity *= Math.exp(-11 * dt);
     }
+    const baseFov = this.settings.cameraFov;
     if (this.fovKick > 0.05) {
-      this.camera.fov = 58 + this.fovKick;
+      this.camera.fov = baseFov + this.fovKick;
       this.camera.updateProjectionMatrix();
       this.fovKick *= Math.exp(-7.5 * dt);
-    } else if (this.camera.fov !== 58) {
-      this.camera.fov = 58;
+    } else if (Math.abs(this.camera.fov - baseFov) > 0.01) {
+      this.camera.fov = baseFov;
       this.camera.updateProjectionMatrix();
       this.fovKick = 0;
     }
@@ -4359,6 +4639,13 @@ export class DragonBallEngine {
     animateNpcRig(this.npcRig, 2.1, 0);
     animateNpcRig(this.adventureNpcRig, -2.2, 1.4);
     animateNpcRig(this.uranaiBabaRig, 2.6, 2.7);
+    animateNpcRig(this.trunksRig, -2.1, 1.8);
+    if (this.trunksPortalRig) {
+      this.trunksPortalRig.outerRing.rotation.z += dt * 0.45;
+      this.trunksPortalRig.innerRing.rotation.z -= dt * 1.4;
+      this.trunksPortalRig.vortex.rotation.z += dt * 2.1;
+      this.trunksPortalRig.runeOrbit.rotation.z += dt * 0.72;
+    }
     animateNpcRig(this.karinTowerNpcRig, 1.9, 0.9);
     animateNpcRig(this.karinMasterRig, 2.0, 1.6);
     animateNpcRig(this.kamiMasterRig, 1.6, 2.2);
@@ -4561,6 +4848,17 @@ export class DragonBallEngine {
         label: 'Uranai Baba · Crafteo y Mejora (E)',
       };
     }
+    if (
+      !prompt &&
+      this.currentZoneId === 'planeta_yardrat' &&
+      (Math.hypot(pPos.x - TRUNKS_FUTURE_POS.x, pPos.z - TRUNKS_FUTURE_POS.z) < 6.4 ||
+        Math.hypot(pPos.x - TRUNKS_PORTAL_POS.x, pPos.z - TRUNKS_PORTAL_POS.z) < 5.6)
+    ) {
+      prompt = {
+        kind: 'trunks_raid',
+        label: 'Trunks del Futuro · Raid 10 Zonas (E)',
+      };
+    }
     if (!prompt && this.currentZoneId === 'habitacion_tiempo') {
       if (Math.hypot(pPos.x, pPos.z - 14) < 6.4) {
         prompt = {
@@ -4683,6 +4981,10 @@ export class DragonBallEngine {
       }
       this.cb.onRadarBalls(dots);
     }
+    if (this.cb.onObjectiveGuide && nowMs - this.lastGuidePush > 65) {
+      this.lastGuidePush = nowMs;
+      this.cb.onObjectiveGuide(this.computeObjectiveGuide(player, pPos));
+    }
     if (this.ws && this.ws.readyState === 1 && nowMs - this.lastMoveSend > 75) {
       this.sendMoveNow();
     }
@@ -4694,6 +4996,126 @@ export class DragonBallEngine {
         body: JSON.stringify({ playerId: player.id, isCharging: true }),
       });
     }
+  }
+
+  private findNextSubZoneHop(fromId: string, toId: string): string | null {
+    if (fromId === toId) return null;
+    const fromSub = SUB_ZONE_MAP[fromId];
+    const toSub = SUB_ZONE_MAP[toId];
+    if (!fromSub || !toSub || fromSub.regionId !== toSub.regionId) return null;
+    const visited = new Set<string>([fromId]);
+    const queue: Array<{ id: string; firstHop: string | null }> = [{ id: fromId, firstHop: null }];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const node = SUB_ZONE_MAP[cur.id];
+      if (!node) continue;
+      for (const nbId of node.neighbors) {
+        if (visited.has(nbId)) continue;
+        const nb = SUB_ZONE_MAP[nbId];
+        if (!nb || nb.regionId !== fromSub.regionId) continue;
+        const nextHop = cur.firstHop ?? nbId;
+        if (nbId === toId) return nextHop;
+        visited.add(nbId);
+        queue.push({ id: nbId, firstHop: nextHop });
+      }
+    }
+    return null;
+  }
+
+  private computeObjectiveGuide(player: PlayerState, pPos: THREE.Vector3): ObjectiveGuide | null {
+    if (
+      player.zoneId === 'excursion_dimensional' ||
+      player.zoneId === 'cuartel_patrulla_roja' ||
+      player.zoneId === 'raid_futuro' ||
+      player.zoneId === 'habitacion_tiempo'
+    ) {
+      return null;
+    }
+    const sIdx = Math.min(MAIN_QUEST_CHAIN_26.length, Math.max(0, Math.round(player.storyQuestIndex ?? 0)));
+    const q = MAIN_QUEST_CHAIN_26[sIdx];
+    if (!q) return null;
+    const req = getStoryQuestRequirement(q);
+    const prog =
+      player.storyQuestProgress && player.storyQuestProgress.questIndex === sIdx
+        ? player.storyQuestProgress
+        : { questIndex: sIdx, kills: 0, bossKills: 0 };
+    const currentSubId = player.currentSubZoneId ?? 'aldea_aru';
+    const currentSub = SUB_ZONE_MAP[currentSubId];
+    const targetSub = SUB_ZONE_MAP[q.subZoneId];
+    const inTargetZone = Boolean(
+      currentSubId === q.subZoneId || (targetSub && player.zoneId === targetSub.zoneId),
+    );
+    const curVal =
+      req.kind === 'explore'
+        ? inTargetZone
+          ? 1
+          : 0
+        : req.kind === 'boss'
+          ? prog.bossKills
+          : prog.kills;
+    if (curVal >= req.target) return null;
+
+    let tx: number | null = null;
+    let tz: number | null = null;
+    let label = '';
+    let kind: ObjectiveGuide['kind'] = 'mob';
+
+    if (inTargetZone) {
+      if (req.kind === 'explore') return null;
+      let bestDist = Infinity;
+      for (const entry of this.mobRigs.values()) {
+        const m = entry.state;
+        if (!m.alive) continue;
+        if (req.kind === 'boss') {
+          const isBoss = m.archetype === 'boss' || Boolean(m.isSuperBoss);
+          if (!isBoss) continue;
+        }
+        const d = Math.hypot(entry.rig.group.position.x - pPos.x, entry.rig.group.position.z - pPos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          tx = entry.rig.group.position.x;
+          tz = entry.rig.group.position.z;
+          label = req.kind === 'boss' ? req.bossName ?? m.name : req.subZoneName;
+          kind = req.kind === 'boss' ? 'boss' : 'mob';
+        }
+      }
+      // Fallback to nearest mob if boss hasn't spawned right now
+      if (tx === null) {
+        return null;
+      }
+    } else if (currentSub && targetSub && currentSub.regionId === targetSub.regionId) {
+      const nextHopId = this.findNextSubZoneHop(currentSub.id, targetSub.id);
+      if (nextHopId) {
+        const portalEntry = this.portalRigs.find((p) => p.portal.targetSubZoneId === nextHopId);
+        if (portalEntry) {
+          tx = portalEntry.group.position.x;
+          tz = portalEntry.group.position.z;
+          label = SUB_ZONE_MAP[nextHopId]?.name ?? portalEntry.portal.label;
+          kind = 'portal';
+        }
+      }
+    } else {
+      const zone = ZONES[player.zoneId];
+      if (zone?.spaceshipPos) {
+        tx = zone.spaceshipPos.x;
+        tz = zone.spaceshipPos.z;
+        label = `Nave → ${req.regionName}`;
+        kind = 'spaceship';
+      }
+    }
+
+    if (tx === null || tz === null) return null;
+    const dx = tx - pPos.x;
+    const dz = tz - pPos.z;
+    const distanceM = Math.round(Math.hypot(dx, dz));
+    const fwdX = -Math.sin(this.cameraYaw);
+    const fwdZ = -Math.cos(this.cameraYaw);
+    const rightX = Math.cos(this.cameraYaw);
+    const rightZ = -Math.sin(this.cameraYaw);
+    const fwdDot = dx * fwdX + dz * fwdZ;
+    const rightDot = dx * rightX + dz * rightZ;
+    const angleDeg = (Math.atan2(rightDot, fwdDot) * 180) / Math.PI;
+    return { angleDeg, distanceM, label, kind };
   }
 
   private async attemptLootPickup(lootId: string): Promise<void> {
@@ -4940,12 +5362,26 @@ export class DragonBallEngine {
       }
     }
 
+    // Always reset arm scale so stretched Namekiano arms never remain stuck
+    rig.leftArm.scale.setScalar(1);
+    rig.rightArm.scale.setScalar(1);
+
     // Body pose — multi-stage Dragon Ball martial arts choreography (local AND remote!)
     if (remoteEntry && remoteEntry.actionTimer > 0) {
       remoteEntry.actionTimer = Math.max(0, remoteEntry.actionTimer - dt);
       const progress = clamp(1 - remoteEntry.actionTimer / Math.max(0.01, remoteEntry.actionMax), 0, 1);
       const vibe = Math.sin(this.elapsed * 34) * (0.025 + progress * 0.03);
-      if (remoteEntry.actionKind === 'melee') {
+      if (remoteEntry.actionVfx === 'stretch_punch') {
+        const stretch = Math.sin(progress * Math.PI);
+        rig.rightArm.rotation.set(-1.58, 0, 0.06);
+        rig.rightArm.scale.set(1.06, 1 + stretch * 1.65, 1.06);
+        rig.leftArm.rotation.set(0.45 * stretch, 0, -0.38);
+        rig.leftLeg.rotation.set(-0.42 * stretch, 0, 0);
+        rig.rightLeg.rotation.set(0.35 * stretch, 0, 0);
+        rig.body.rotation.set(0.28 * stretch, 0.32 * stretch, 0);
+        rig.body.position.y = 0.88 + stretch * 0.1;
+        rig.body.scale.set(1.04, 0.96, 1.08);
+      } else if (remoteEntry.actionKind === 'melee') {
         const swing = Math.sin(progress * Math.PI);
         const step = remoteEntry.actionComboStep;
         if (step === 0) {
@@ -4998,103 +5434,12 @@ export class DragonBallEngine {
         rig.body.position.y = 0.90 - recoil * 0.08;
         rig.body.scale.set(1.04 + recoil * 0.25, 0.97, 1.07 + thrust * 0.04);
       } else {
-        const cat = remoteEntry.actionCategory;
-        if (cat === 'ultimate_aoe') {
-          const release = progress > 0.72 ? clamp((progress - 0.72) / 0.14, 0, 1) : 0;
-          const lift = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.5) * (1 - release * 0.6);
-          rig.leftArm.rotation.set(-2.95 + release * 1.5, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
-          rig.rightArm.rotation.set(-2.95 + release * 1.5, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
-          rig.leftLeg.rotation.set(-0.22 - lift * 0.14, 0, 0);
-          rig.rightLeg.rotation.set(0.22 + lift * 0.1, 0, 0);
-          rig.body.rotation.set(-0.22 * lift + release * 0.35, 0, 0);
-          rig.body.position.y = 0.96 + lift * 0.52 + vibe;
-          rig.body.scale.set(1.06 + lift * 0.06, 1.02, 1.06 + lift * 0.06);
-        } else if (cat === 'beam' || cat === 'pierce_beam' || cat === 'secret_line' || cat === 'aoe_orb') {
-          const thrust = progress > 0.5 ? clamp((progress - 0.5) / 0.2, 0, 1) : 0;
-          const coil = 1 - thrust;
-          rig.leftArm.rotation.set(-1.55 * thrust - 0.7 * coil, 0.22 * thrust + 0.55 * coil, -0.06 * thrust + 0.25 * coil);
-          rig.rightArm.rotation.set(-1.55 * thrust - 0.55 * coil, -0.22 * thrust - 0.25 * coil, 0.06 * thrust + 0.3 * coil);
-          rig.leftLeg.rotation.set(-0.45 * thrust - 0.3 * coil, 0, 0);
-          rig.rightLeg.rotation.set(0.45 * thrust + 0.3 * coil, 0, 0);
-          rig.body.rotation.set(0.32 * thrust - 0.1 * coil, -0.62 * coil, 0);
-          rig.body.position.y = 0.84 + vibe;
-          rig.body.scale.set(1.08 + thrust * 0.06, 0.94, 1.12);
-        } else if (cat === 'heal' || cat === 'regen_channel' || cat === 'shield' || cat === 'party_buff') {
-          const lift = Math.sin(progress * Math.PI);
-          rig.leftArm.rotation.set(-1.35 - lift * 0.4, 0, -0.68 - lift * 0.18);
-          rig.rightArm.rotation.set(-1.35 - lift * 0.4, 0, 0.68 + lift * 0.18);
-          rig.leftLeg.rotation.set(0.14, 0, 0);
-          rig.rightLeg.rotation.set(-0.14, 0, 0);
-          rig.body.rotation.set(-0.1, Math.sin(progress * Math.PI * 2) * 0.08, 0);
-          rig.body.position.y = 1.02 + lift * 0.38 + vibe;
-          rig.body.scale.setScalar(1.03 + lift * 0.04);
-        } else {
-          const burst = Math.sin(progress * Math.PI);
-          rig.leftArm.rotation.set(-0.85 - burst * 0.6, 0, -1.05 - burst * 0.25);
-          rig.rightArm.rotation.set(-0.85 - burst * 0.6, 0, 1.05 + burst * 0.25);
-          rig.leftLeg.rotation.set(-0.38, 0, 0);
-          rig.rightLeg.rotation.set(0.38, 0, 0);
-          rig.body.rotation.set(-0.18 - burst * 0.1, 0, 0);
-          rig.body.position.y = 0.9 + burst * 0.28 + vibe;
-          rig.body.scale.set(1.12, 0.94, 1.12);
-        }
+        this.applySkillPose(rig, remoteEntry.actionCategory, remoteEntry.actionVfx, progress, vibe, false);
       }
     } else if (isLocal && this.skillLockTimer > 0) {
       const progress = clamp(1 - this.skillLockTimer / Math.max(0.01, this.skillLockMax), 0, 1);
       const vibe = Math.sin(this.elapsed * 34) * (0.025 + progress * 0.03);
-      const cat = this.skillLockCategory;
-      if (cat === 'ultimate_aoe') {
-        // Genkidama: dramatic levitation gathering overhead, then downward release throw!
-        const release = progress > 0.72 ? clamp((progress - 0.72) / 0.14, 0, 1) : 0;
-        const lift = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.5) * (1 - release * 0.6);
-        rig.leftArm.rotation.set(-2.95 + release * 1.5, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
-        rig.rightArm.rotation.set(-2.95 + release * 1.5, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
-        rig.leftLeg.rotation.set(-0.22 - lift * 0.14, 0, 0);
-        rig.rightLeg.rotation.set(0.22 + lift * 0.1, 0, 0);
-        rig.body.rotation.set(-0.22 * lift + release * 0.35, Math.sin(progress * 3) * 0.08 * (1 - release), 0);
-        rig.body.position.y = 0.96 + lift * 0.52 + vibe;
-        rig.body.scale.set(1.06 + lift * 0.06, 1.02, 1.06 + lift * 0.06);
-      } else if (cat === 'beam' || cat === 'pierce_beam' || cat === 'secret_line' || cat === 'aoe_orb') {
-        // Two-stage Kamehameha: coil cleanly at right hip -> thrust straight forward violently!
-        const thrust = progress > 0.72 ? clamp((progress - 0.72) / 0.16, 0, 1) : 0;
-        const coil = 1 - thrust;
-        rig.leftArm.rotation.set(-1.55 * thrust - 0.7 * coil, 0.22 * thrust + 0.55 * coil, -0.06 * thrust + 0.25 * coil);
-        rig.rightArm.rotation.set(-1.55 * thrust - 0.55 * coil, -0.22 * thrust - 0.25 * coil, 0.06 * thrust + 0.3 * coil);
-        rig.leftLeg.rotation.set(-0.45 * thrust - 0.3 * coil, 0, 0);
-        rig.rightLeg.rotation.set(0.45 * thrust + 0.3 * coil, 0, 0);
-        rig.body.rotation.set(0.32 * thrust - 0.1 * coil, -0.62 * coil, 0);
-        rig.body.position.y = 0.84 + vibe;
-        rig.body.scale.set(1.08 + thrust * 0.06, 0.94, 1.12);
-      } else if (cat === 'heal' || cat === 'regen_channel' || cat === 'shield' || cat === 'party_buff') {
-        // Rising tranquil meditation / barrier release pose
-        const lift = Math.sin(progress * Math.PI);
-        rig.leftArm.rotation.set(-1.35 - lift * 0.4, 0, -0.68 - lift * 0.18);
-        rig.rightArm.rotation.set(-1.35 - lift * 0.4, 0, 0.68 + lift * 0.18);
-        rig.leftLeg.rotation.set(0.14, 0, 0);
-        rig.rightLeg.rotation.set(-0.14, 0, 0);
-        rig.body.rotation.set(-0.1, Math.sin(progress * Math.PI * 2) * 0.08, 0);
-        rig.body.position.y = 1.02 + lift * 0.38 + vibe;
-        rig.body.scale.setScalar(1.03 + lift * 0.04);
-      } else if (cat === 'melee') {
-        const swing = Math.sin(progress * Math.PI);
-        rig.rightArm.rotation.set(-swing * 2.25, 0, 0.15);
-        rig.leftArm.rotation.set(0.45 * swing, 0, -0.3);
-        rig.leftLeg.rotation.set(-0.45 * swing, 0, 0);
-        rig.rightLeg.rotation.set(0.32 * swing, 0, 0);
-        rig.body.rotation.set(swing * 0.34, swing * 0.72, 0);
-        rig.body.position.y = 0.92 + swing * 0.22;
-        rig.body.scale.set(1.1, 0.94, 1.14);
-      } else {
-        // Explosive AoE stun / transform / barrage / self_destruct flare
-        const burst = Math.sin(progress * Math.PI);
-        rig.leftArm.rotation.set(-0.85 - burst * 0.6, 0, -1.05 - burst * 0.25);
-        rig.rightArm.rotation.set(-0.85 - burst * 0.6, 0, 1.05 + burst * 0.25);
-        rig.leftLeg.rotation.set(-0.38, 0, 0);
-        rig.rightLeg.rotation.set(0.38, 0, 0);
-        rig.body.rotation.set(-0.18 - burst * 0.1, 0, 0);
-        rig.body.position.y = 0.9 + burst * 0.28 + vibe;
-        rig.body.scale.set(1.12, 0.94, 1.12);
-      }
+      this.applySkillPose(rig, this.skillLockCategory, this.skillLockVfx, progress, vibe, true);
     } else if (this.attackAnimTimer > 0 && isLocal) {
       this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
       const progress = clamp(1 - this.attackAnimTimer / Math.max(0.01, this.attackAnimMax), 0, 1);
@@ -5274,6 +5619,173 @@ export class DragonBallEngine {
       rig.leftLeg.rotation.set(0, 0, 0);
       rig.rightLeg.rotation.set(0, 0, 0);
       rig.body.scale.setScalar(1);
+    }
+  }
+
+  private applySkillPose(
+    rig: FighterRig,
+    cat: string,
+    vfx: string,
+    progress: number,
+    vibe: number,
+    isLocal: boolean,
+  ): void {
+    const beamCut = isLocal ? 0.72 : 0.5;
+    if (vfx === 'stretch_punch') {
+      // Namekiano: Estiramiento de Brazos (deep forward lunge + elongated arm)
+      const stretch = Math.sin(progress * Math.PI);
+      rig.rightArm.rotation.set(-1.58, 0, 0.06);
+      rig.rightArm.scale.set(1.06, 1 + stretch * 1.65, 1.06);
+      rig.leftArm.rotation.set(0.45 * stretch, 0, -0.38);
+      rig.leftLeg.rotation.set(-0.42 * stretch, 0, 0);
+      rig.rightLeg.rotation.set(0.35 * stretch, 0, 0);
+      rig.body.rotation.set(0.28 * stretch, 0.32 * stretch, 0);
+      rig.body.position.y = 0.88 + stretch * 0.1;
+      rig.body.scale.set(1.04, 0.96, 1.08);
+    } else if (vfx === 'kienzan') {
+      // Terrícola: Kienzan — right hand raised high overhead spinning disc -> whip throw
+      const throwT = progress > 0.55 ? clamp((progress - 0.55) / 0.25, 0, 1) : 0;
+      const hold = 1 - throwT;
+      rig.rightArm.rotation.set(-2.85 * hold - 1.55 * throwT, -0.35 * throwT, 0.25 * hold);
+      rig.leftArm.rotation.set(-0.45 * hold + 0.35 * throwT, 0, -0.48);
+      rig.leftLeg.rotation.set(-0.28, 0, 0);
+      rig.rightLeg.rotation.set(0.32, 0, 0);
+      rig.body.rotation.set(-0.14 * hold + 0.26 * throwT, -0.38 * hold + 0.62 * throwT, 0);
+      rig.body.position.y = 0.94 + vibe * 0.6;
+      rig.body.scale.set(1.03, 1.0, 1.05);
+    } else if (vfx === 'tri_beam') {
+      // Terrícola: Kikoho (Tri-Rayo) — elbows flared framing triangle hands in front of face
+      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      rig.leftArm.rotation.set(-1.72 - fire * 0.18, 0.62, -0.42);
+      rig.rightArm.rotation.set(-1.72 - fire * 0.18, -0.62, 0.42);
+      rig.leftLeg.rotation.set(-0.48, 0, -0.18);
+      rig.rightLeg.rotation.set(0.42, 0, 0.18);
+      rig.body.rotation.set(0.18 * fire - 0.08 * (1 - fire), 0, 0);
+      rig.body.position.y = 1.02 + Math.sin(progress * Math.PI) * 0.42 + vibe;
+      rig.body.scale.set(1.08 + fire * 0.08, 0.96, 1.1);
+    } else if (vfx === 'big_bang') {
+      // Saiyajin: Bomba Big Bang — proud calm single-palm forward stance -> blast recoil
+      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
+      rig.rightArm.rotation.set(-1.58 + fire * 0.22, -0.05, 0.08);
+      rig.leftArm.rotation.set(0.32, 0, -0.42);
+      rig.leftLeg.rotation.set(-0.22, 0, -0.12);
+      rig.rightLeg.rotation.set(0.28, 0, 0.12);
+      rig.body.rotation.set(-0.08 * fire + 0.12 * (1 - fire), 0.36, 0);
+      rig.body.position.y = 0.92 + vibe * 0.7;
+      rig.body.scale.set(1.06 + fire * 0.06, 0.98, 1.08);
+    } else if (vfx === 'masenko_beam') {
+      // Namekiano: Masenko — both hands raised above forehead -> fierce double-palm push
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
+      const coil = 1 - thrust;
+      rig.leftArm.rotation.set(-2.55 * coil - 1.52 * thrust, 0.26, -0.18);
+      rig.rightArm.rotation.set(-2.55 * coil - 1.52 * thrust, -0.26, 0.18);
+      rig.leftLeg.rotation.set(-0.36, 0, 0);
+      rig.rightLeg.rotation.set(0.38, 0, 0);
+      rig.body.rotation.set(-0.18 * coil + 0.34 * thrust, 0, 0);
+      rig.body.position.y = 0.88 + vibe;
+      rig.body.scale.set(1.06, 0.96, 1.08);
+    } else if (vfx === 'spiral_beam') {
+      // Namekiano: Makankosappo — fingers raised to temple -> piercing right-arm thrust
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      const coil = 1 - thrust;
+      rig.rightArm.rotation.set(-2.15 * coil - 1.62 * thrust, -0.25 * coil, 0.16);
+      rig.leftArm.rotation.set(-0.55 * coil + 0.48 * thrust, 0, -0.45);
+      rig.leftLeg.rotation.set(-0.32, 0, -0.12);
+      rig.rightLeg.rotation.set(0.36, 0, 0.12);
+      rig.body.rotation.set(0.06 * coil + 0.26 * thrust, -0.28 * coil + 0.42 * thrust, 0);
+      rig.body.position.y = 0.9 + vibe;
+      rig.body.scale.set(1.05, 0.98, 1.06);
+    } else if (vfx === 'galick_beam') {
+      // Saiyajin: Ráfaga Galick — dramatic twisted high-side coil -> roaring purple surge
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      const coil = 1 - thrust;
+      rig.leftArm.rotation.set(-1.15 * coil - 1.56 * thrust, 0.55 * coil + 0.18 * thrust, 0.35 * coil);
+      rig.rightArm.rotation.set(-1.25 * coil - 1.56 * thrust, 0.45 * coil - 0.18 * thrust, 0.32 * coil);
+      rig.leftLeg.rotation.set(-0.46, 0, -0.14);
+      rig.rightLeg.rotation.set(0.46, 0, 0.14);
+      rig.body.rotation.set(-0.18 * coil + 0.38 * thrust, -0.78 * coil, 0.12 * coil);
+      rig.body.position.y = 0.82 + vibe;
+      rig.body.scale.set(1.1 + thrust * 0.08, 0.92, 1.12);
+    } else if (vfx === 'solar_flare') {
+      // Terrícola: Taiyoken — hands snapped beside eyes/temples, radiant flare
+      const flare = Math.sin(progress * Math.PI);
+      rig.leftArm.rotation.set(-2.05, 0.52, -0.28);
+      rig.rightArm.rotation.set(-2.05, -0.52, 0.28);
+      rig.leftLeg.rotation.set(-0.22, 0, -0.12);
+      rig.rightLeg.rotation.set(0.22, 0, 0.12);
+      rig.body.rotation.set(-0.18 * flare, 0, 0);
+      rig.body.position.y = 0.96 + flare * 0.18 + vibe;
+      rig.body.scale.set(1.06 + flare * 0.06, 1.0, 1.06);
+    } else if (vfx === 'light_grenade') {
+      // Namekiano: Granadas de Luz — arms crossed over chest -> wide sweeping toss
+      const open = progress > 0.45 ? clamp((progress - 0.45) / 0.35, 0, 1) : 0;
+      const cross = 1 - open;
+      rig.leftArm.rotation.set(-1.35 * cross - 1.48 * open, 0.65 * cross - 0.25 * open, -0.35 - open * 0.55);
+      rig.rightArm.rotation.set(-1.35 * cross - 1.48 * open, -0.65 * cross + 0.25 * open, 0.35 + open * 0.55);
+      rig.leftLeg.rotation.set(-0.28, 0, 0);
+      rig.rightLeg.rotation.set(0.32, 0, 0);
+      rig.body.rotation.set(-0.14 * cross + 0.24 * open, 0, 0);
+      rig.body.position.y = 0.94 + Math.sin(progress * Math.PI) * 0.22 + vibe;
+      rig.body.scale.set(1.06, 0.97, 1.08);
+    } else if (vfx === 'explosive_wave') {
+      // Saiyajin: Onda Explosiva — crouched roaring outward burst
+      const burst = Math.sin(progress * Math.PI);
+      rig.leftArm.rotation.set(-0.6 - burst * 0.5, 0, -1.25 - burst * 0.32);
+      rig.rightArm.rotation.set(-0.6 - burst * 0.5, 0, 1.25 + burst * 0.32);
+      rig.leftLeg.rotation.set(-0.46, 0, -0.26);
+      rig.rightLeg.rotation.set(0.46, 0, 0.26);
+      rig.body.rotation.set(-0.26 * burst, 0, 0);
+      rig.body.position.y = 0.8 + burst * 0.26 + vibe * 1.4;
+      rig.body.scale.set(1.16, 0.9, 1.16);
+    } else if (cat === 'ultimate_aoe') {
+      // Genkidama: dramatic levitation gathering overhead, then downward release throw
+      const release = progress > 0.72 ? clamp((progress - 0.72) / 0.14, 0, 1) : 0;
+      const lift = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.5) * (1 - release * 0.6);
+      rig.leftArm.rotation.set(-2.95 + release * 1.5, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
+      rig.rightArm.rotation.set(-2.95 + release * 1.5, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
+      rig.leftLeg.rotation.set(-0.22 - lift * 0.14, 0, 0);
+      rig.rightLeg.rotation.set(0.22 + lift * 0.1, 0, 0);
+      rig.body.rotation.set(-0.22 * lift + release * 0.35, Math.sin(progress * 3) * 0.08 * (1 - release), 0);
+      rig.body.position.y = 0.96 + lift * 0.52 + vibe;
+      rig.body.scale.set(1.06 + lift * 0.06, 1.02, 1.06 + lift * 0.06);
+    } else if (cat === 'beam' || cat === 'pierce_beam' || cat === 'secret_line' || cat === 'aoe_orb') {
+      // Classic Kamehameha: coil cleanly at right hip -> thrust straight forward
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
+      const coil = 1 - thrust;
+      rig.leftArm.rotation.set(-1.55 * thrust - 0.7 * coil, 0.22 * thrust + 0.55 * coil, -0.06 * thrust + 0.25 * coil);
+      rig.rightArm.rotation.set(-1.55 * thrust - 0.55 * coil, -0.22 * thrust - 0.25 * coil, 0.06 * thrust + 0.3 * coil);
+      rig.leftLeg.rotation.set(-0.45 * thrust - 0.3 * coil, 0, 0);
+      rig.rightLeg.rotation.set(0.45 * thrust + 0.3 * coil, 0, 0);
+      rig.body.rotation.set(0.32 * thrust - 0.1 * coil, -0.62 * coil, 0);
+      rig.body.position.y = 0.84 + vibe;
+      rig.body.scale.set(1.08 + thrust * 0.06, 0.94, 1.12);
+    } else if (cat === 'heal' || cat === 'regen_channel' || cat === 'shield' || cat === 'party_buff') {
+      const lift = Math.sin(progress * Math.PI);
+      rig.leftArm.rotation.set(-1.35 - lift * 0.4, 0, -0.68 - lift * 0.18);
+      rig.rightArm.rotation.set(-1.35 - lift * 0.4, 0, 0.68 + lift * 0.18);
+      rig.leftLeg.rotation.set(0.14, 0, 0);
+      rig.rightLeg.rotation.set(-0.14, 0, 0);
+      rig.body.rotation.set(-0.1, Math.sin(progress * Math.PI * 2) * 0.08, 0);
+      rig.body.position.y = 1.02 + lift * 0.38 + vibe;
+      rig.body.scale.setScalar(1.03 + lift * 0.04);
+    } else if (cat === 'melee') {
+      const swing = Math.sin(progress * Math.PI);
+      rig.rightArm.rotation.set(-swing * 2.25, 0, 0.15);
+      rig.leftArm.rotation.set(0.45 * swing, 0, -0.3);
+      rig.leftLeg.rotation.set(-0.45 * swing, 0, 0);
+      rig.rightLeg.rotation.set(0.32 * swing, 0, 0);
+      rig.body.rotation.set(swing * 0.34, swing * 0.72, 0);
+      rig.body.position.y = 0.92 + swing * 0.22;
+      rig.body.scale.set(1.1, 0.94, 1.14);
+    } else {
+      const burst = Math.sin(progress * Math.PI);
+      rig.leftArm.rotation.set(-0.85 - burst * 0.6, 0, -1.05 - burst * 0.25);
+      rig.rightArm.rotation.set(-0.85 - burst * 0.6, 0, 1.05 + burst * 0.25);
+      rig.leftLeg.rotation.set(-0.38, 0, 0);
+      rig.rightLeg.rotation.set(0.38, 0, 0);
+      rig.body.rotation.set(-0.18 - burst * 0.1, 0, 0);
+      rig.body.position.y = 0.9 + burst * 0.28 + vibe;
+      rig.body.scale.set(1.12, 0.94, 1.12);
     }
   }
 

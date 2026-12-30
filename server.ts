@@ -411,6 +411,16 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/raid-futuro/enter', (req, res) => {
+    const { playerId, difficulty } = req.body as {
+      playerId?: string;
+      difficulty?: import('./src/shared/types.ts').RaidDifficultyId;
+    };
+    if (!playerId) return void res.status(400).json({ ok: false });
+    const result = gameServer.enterFutureRaid(playerId, difficulty ?? 'normal');
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   app.post('/api/excursion/leave', (req, res) => {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false });
@@ -518,6 +528,13 @@ async function bootstrap() {
     const { playerId, bookId } = req.body as { playerId?: string; bookId?: string };
     if (!playerId || !bookId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
     const result = gameServer.learnSkillBook(playerId, bookId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/skills/finish-book-instant', (req, res) => {
+    const { playerId, skillId } = req.body as { playerId?: string; skillId?: string };
+    if (!playerId || !skillId) return void res.status(400).json({ ok: false, reason: 'Datos incompletos.' });
+    const result = gameServer.finishSkillBookInstant(playerId, skillId);
     res.status(result.ok ? 200 : 400).json(result);
   });
 

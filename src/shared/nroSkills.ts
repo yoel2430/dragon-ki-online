@@ -43,7 +43,15 @@ export type NroVfxKind =
   | 'transform'
   | 'self_destruct'
   | 'rage_whistle'
-  | 'vegeta_barrage';
+  | 'vegeta_barrage'
+  | 'kienzan'
+  | 'light_grenade'
+  | 'tri_beam'
+  | 'stretch_punch'
+  | 'explosive_wave'
+  | 'galick_beam'
+  | 'masenko_beam'
+  | 'big_bang';
 
 export interface NroSkillDef {
   id: string;
@@ -87,6 +95,52 @@ export const SKILL_LEVEL_SM_GATES: Record<number, number> = {
   6: 150_000_000,
   7: 1_500_000_000,
 };
+
+// Tiempo de estudio en segundos al consumir un libro de habilidad (Nv.1 es instantáneo)
+export const SKILL_LEARN_DURATION_SEC: Record<number, number> = {
+  1: 0,
+  2: 120, // 2 min
+  3: 300, // 5 min
+  4: 900, // 15 min
+  5: 1800, // 30 min
+  6: 3600, // 1 h
+  7: 7200, // 2 h
+};
+
+// Costo base en cristales para saltar instantáneamente el aprendizaje de un libro
+export const SKILL_LEARN_INSTANT_GEMS: Record<number, number> = {
+  1: 0,
+  2: 2,
+  3: 4,
+  4: 8,
+  5: 15,
+  6: 25,
+  7: 40,
+};
+
+export function getSkillLearnDurationMs(targetLevel: number): number {
+  const sec = SKILL_LEARN_DURATION_SEC[targetLevel] ?? 0;
+  return Math.max(0, sec * 1000);
+}
+
+export function calcInstantLearnCrystalCost(targetLevel: number, remainingMs: number): number {
+  if (targetLevel <= 1 || remainingMs <= 0) return 0;
+  const baseGems = SKILL_LEARN_INSTANT_GEMS[targetLevel] ?? 2;
+  const totalMs = Math.max(1000, getSkillLearnDurationMs(targetLevel));
+  const ratio = Math.min(1, Math.max(0, remainingMs / totalMs));
+  return Math.max(1, Math.ceil(baseGems * ratio));
+}
+
+export function formatStudyCountdown(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  if (totalSec <= 0) return '¡Listo!';
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m.toString().padStart(2, '0')}m`;
+  if (m > 0) return `${m}:${s.toString().padStart(2, '0')}`;
+  return `${s}s`;
+}
 
 export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
   terricola: [
@@ -179,21 +233,21 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'ter_5_genkidama',
       slot: 5,
       race: 'terricola',
-      name: 'Genkidama',
-      nroName: 'Quả Cầu Kênh Khí',
-      shortDesc: 'Esfera gigante de energía en área con daño masivo y aturdimiento.',
+      name: 'Kikoho (Tri-Rayo)',
+      nroName: 'Tri-Rayo Definitivo',
+      shortDesc: 'Rayo triangular devastador que inmoviliza al objetivo (consume Ki y 5% HP).',
       category: 'ultimate_aoe',
-      vfxKind: 'genkidama',
-      color: '#38bdf8',
+      vfxKind: 'tri_beam',
+      color: '#f59e0b',
       secondaryColor: '#fef08a',
-      range: 36,
-      aoeRadius: 18,
-      castTimeSec: 2.5,
-      baseMultPct: 320,
-      perLvMultPct: 50,
-      baseCooldownSec: 45,
-      minCooldownSec: 35,
-      kiCostPctMax: 0.18,
+      range: 34,
+      aoeRadius: 15,
+      castTimeSec: 1.4,
+      baseMultPct: 330,
+      perLvMultPct: 52,
+      baseCooldownSec: 36,
+      minCooldownSec: 26,
+      kiCostPctMax: 0.16,
       baseDurationSec: 2.5,
       perLvDurationSec: 0.35,
     },
@@ -243,22 +297,23 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'ter_8_dodonpa',
       slot: 8,
       race: 'terricola',
-      name: 'Dodonpa (Laze)',
-      nroName: 'Chưởng Kame / Laze',
-      shortDesc: 'Rayo instantáneo de precisión con +25% probabilidad crítica.',
+      name: 'Kienzan (Disco Destructor)',
+      nroName: 'Disco Cortante',
+      shortDesc: 'Disco de Ki teledirigido: +45% crítico e ignora 60% DEF/escudos.',
       category: 'precision',
-      vfxKind: 'dodonpa',
-      color: '#f97316',
-      secondaryColor: '#fef08a',
+      vfxKind: 'kienzan',
+      color: '#facc15',
+      secondaryColor: '#ffffff',
       range: 36,
-      castTimeSec: 0,
-      baseMultPct: 165,
-      perLvMultPct: 22,
-      baseCooldownSec: 6,
-      minCooldownSec: 4.5,
-      kiCostFixed: 42,
+      castTimeSec: 0.35,
+      baseMultPct: 185,
+      perLvMultPct: 26,
+      baseCooldownSec: 6.5,
+      minCooldownSec: 4.8,
+      kiCostFixed: 40,
       kiCostFixedPerLv: 6,
-      bonusCritPct: 25,
+      bonusCritPct: 45,
+      ignoreDefRatio: 0.6,
     },
     {
       id: 'ter_9_super_kame',
@@ -288,19 +343,19 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'nam_1_demon',
       slot: 1,
       race: 'namekiano',
-      name: 'Golpe Demoníaco',
-      nroName: 'Đấm Demon',
-      shortDesc: 'Golpe rápido verde/púrpura que genera +2% Ki al impactar.',
+      name: 'Estiramiento de Brazos',
+      nroName: 'Golpe Elástico Namek',
+      shortDesc: 'Brazo extensible de rango medio que aturde brevemente y recupera +2% Ki.',
       category: 'melee',
-      vfxKind: 'melee',
+      vfxKind: 'stretch_punch',
       color: '#22c55e',
       secondaryColor: '#c084fc',
-      range: 5.8,
+      range: 14.5,
       castTimeSec: 0,
-      baseMultPct: 95,
-      perLvMultPct: 9.2,
-      baseCooldownSec: 0.8,
-      minCooldownSec: 0.62,
+      baseMultPct: 105,
+      perLvMultPct: 11,
+      baseCooldownSec: 1.0,
+      minCooldownSec: 0.72,
       kiCostFixed: 0,
       defaultUnlocked: true,
     },
@@ -310,9 +365,9 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       race: 'namekiano',
       name: 'Masenko',
       nroName: 'Masenko',
-      shortDesc: 'Ráfaga veloz amarillo/verde desde la frente (145%–285%).',
+      shortDesc: 'Ráfaga veloz amarillo/verde lanzada desde la frente (145%–285%).',
       category: 'beam',
-      vfxKind: 'beam',
+      vfxKind: 'masenko_beam',
       color: '#facc15',
       secondaryColor: '#4ade80',
       range: 34,
@@ -348,19 +403,20 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'nam_4_rafaga',
       slot: 4,
       race: 'namekiano',
-      name: 'Ráfaga Continua',
-      nroName: 'Liên Hoàn',
-      shortDesc: 'Dispara 6 esferas de Ki verde consecutivas ideales contra escudos.',
+      name: 'Granadas de Luz',
+      nroName: 'Aliento Explosivo',
+      shortDesc: '6 esferas de Ki verde rodean al objetivo y explotan al unísono.',
       category: 'barrage',
-      vfxKind: 'barrage',
+      vfxKind: 'light_grenade',
       color: '#10b981',
-      secondaryColor: '#86efac',
+      secondaryColor: '#fef08a',
       range: 30,
-      castTimeSec: 0,
-      baseMultPct: 42,
-      perLvMultPct: 6,
-      baseCooldownSec: 4.0,
-      minCooldownSec: 3.1,
+      aoeRadius: 11,
+      castTimeSec: 0.35,
+      baseMultPct: 48,
+      perLvMultPct: 7.5,
+      baseCooldownSec: 4.5,
+      minCooldownSec: 3.3,
       kiCostFixed: 44,
       kiCostFixedPerLv: 7,
       hitCount: 6,
@@ -478,18 +534,18 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'sai_1_galick',
       slot: 1,
       race: 'saiyan',
-      name: 'Golpe Galick',
-      nroName: 'Đấm Galick',
-      shortDesc: 'Puñetazo brutal púrpura/rojo con daño crítico 2.5×.',
+      name: 'Golpe Meteoro',
+      nroName: 'Embestida Saiyajin',
+      shortDesc: 'Embestida veloz con combo brutal y crítico 2.5× que lanza al enemigo.',
       category: 'melee',
       vfxKind: 'melee',
       color: '#c084fc',
       secondaryColor: '#f43f5e',
-      range: 5.8,
+      range: 10.5,
       castTimeSec: 0,
-      baseMultPct: 105,
-      perLvMultPct: 11.7,
-      baseCooldownSec: 0.8,
+      baseMultPct: 112,
+      perLvMultPct: 12.5,
+      baseCooldownSec: 0.85,
       minCooldownSec: 0.62,
       kiCostFixed: 8,
       kiCostFixedPerLv: 1,
@@ -500,18 +556,18 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'sai_2_atomico',
       slot: 2,
       race: 'saiyan',
-      name: 'Ataque Atómico',
-      nroName: 'Antomic / Cañón Galick',
-      shortDesc: 'Esfera púrpura explosiva en área al impactar (155%–310%).',
-      category: 'aoe_orb',
-      vfxKind: 'atomic_orb',
+      name: 'Ráfaga Galick',
+      nroName: 'Cañón Galick',
+      shortDesc: 'Haz de energía púrpura de alto impacto y empuje (155%–310%).',
+      category: 'beam',
+      vfxKind: 'galick_beam',
       color: '#a855f7',
-      secondaryColor: '#fb7185',
-      range: 32,
-      aoeRadius: 10,
-      castTimeSec: 0.2,
+      secondaryColor: '#f472b6',
+      range: 34,
+      aoeRadius: 9,
+      castTimeSec: 0.45,
       baseMultPct: 155,
-      perLvMultPct: 25.8,
+      perLvMultPct: 26,
       baseCooldownSec: 3.0,
       minCooldownSec: 2.3,
       kiCostFixed: 40,
@@ -521,29 +577,31 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'sai_3_regeneracion',
       slot: 3,
       race: 'saiyan',
-      name: 'Regeneración',
-      nroName: 'Tái Tạo Năng Lượng',
-      shortDesc: 'Recupera HP/Ki 4s y garantiza golpe crítico en tus próximos 3 ataques.',
-      category: 'regen_channel',
-      vfxKind: 'regen',
+      name: 'Onda Explosiva',
+      nroName: 'Explosión de Ki',
+      shortDesc: 'Libera Ki alrededor para repeler y aturdir enemigos cercanos (1.5s–3.5s).',
+      category: 'aoe_stun',
+      vfxKind: 'explosive_wave',
       color: '#facc15',
-      secondaryColor: '#4ade80',
-      range: 0,
+      secondaryColor: '#f97316',
+      range: 15,
+      aoeRadius: 15,
       castTimeSec: 0,
-      baseMultPct: 28,
-      perLvMultPct: 6,
-      baseCooldownSec: 20,
-      minCooldownSec: 15,
-      kiCostFixed: 0,
-      baseDurationSec: 4,
-      perLvDurationSec: 0,
+      baseMultPct: 135,
+      perLvMultPct: 22,
+      baseCooldownSec: 16,
+      minCooldownSec: 11,
+      kiCostFixed: 38,
+      kiCostFixedPerLv: 6,
+      baseDurationSec: 1.5,
+      perLvDurationSec: 0.34,
     },
     {
       id: 'sai_4_transformacion',
       slot: 4,
       race: 'saiyan',
       name: 'Super Saiyajin / Ozaru',
-      nroName: 'Biến Khỉ / Siêu Xayda',
+      nroName: 'Transformación Legendaria',
       shortDesc: 'Duplica HP (2×) y multiplica daño (1.2×–2.1×) por 60s–120s.',
       category: 'transform',
       vfxKind: 'transform',
@@ -563,21 +621,23 @@ export const NRO_SKILLS_BY_RACE: Record<RaceId, NroSkillDef[]> = {
       id: 'sai_5_autodestruccion',
       slot: 5,
       race: 'saiyan',
-      name: 'Autodestrucción',
-      nroName: 'Tự Sát',
-      shortDesc: 'Explosión colosal (150%–360% de HP Máx) en área. Te deja en 1 HP.',
-      category: 'self_destruct',
-      vfxKind: 'self_destruct',
-      color: '#f97316',
+      name: 'Bomba Big Bang',
+      nroName: 'Big Bang Definitiva',
+      shortDesc: 'Esfera masiva de Ki con daño en área devastador y aturdimiento.',
+      category: 'ultimate_aoe',
+      vfxKind: 'big_bang',
+      color: '#38bdf8',
       secondaryColor: '#fef08a',
-      range: 20,
-      aoeRadius: 20,
-      castTimeSec: 1.0,
-      baseMultPct: 150,
-      perLvMultPct: 35,
-      baseCooldownSec: 60,
-      minCooldownSec: 44,
+      range: 34,
+      aoeRadius: 18,
+      castTimeSec: 1.35,
+      baseMultPct: 340,
+      perLvMultPct: 55,
+      baseCooldownSec: 38,
+      minCooldownSec: 28,
       kiCostPctMax: 0.2,
+      baseDurationSec: 2.0,
+      perLvDurationSec: 0.35,
     },
     {
       id: 'sai_6_silbato',
@@ -725,19 +785,28 @@ export function getBookRarityForLevel(targetLevel: number, isSecret?: boolean): 
   borderClass: string;
   textClass: string;
 } {
-  if (isSecret || targetLevel >= 7) {
-    return { label: 'Mítico', colorHex: '#facc15', borderClass: 'border-yellow-400/90', textClass: 'text-yellow-300' };
+  if (isSecret) {
+    return { label: 'Angel', colorHex: '#fef08a', borderClass: 'border-yellow-200', textClass: 'text-yellow-100' };
+  }
+  if (targetLevel >= 7) {
+    return { label: 'God', colorHex: '#e879f9', borderClass: 'border-fuchsia-400/95', textClass: 'text-fuchsia-200' };
   }
   if (targetLevel === 6) {
-    return { label: 'Legendario', colorHex: '#c084fc', borderClass: 'border-purple-400/85', textClass: 'text-purple-300' };
+    return { label: 'Mítica', colorHex: '#f43f5e', borderClass: 'border-rose-400/90', textClass: 'text-rose-300' };
   }
   if (targetLevel === 5) {
-    return { label: 'Épico', colorHex: '#38bdf8', borderClass: 'border-sky-400/85', textClass: 'text-sky-300' };
+    return { label: 'Legendaria', colorHex: '#f59e0b', borderClass: 'border-amber-400/90', textClass: 'text-amber-300' };
   }
-  if (targetLevel >= 3) {
-    return { label: 'Raro', colorHex: '#4ade80', borderClass: 'border-emerald-400/80', textClass: 'text-emerald-300' };
+  if (targetLevel === 4) {
+    return { label: 'Épica', colorHex: '#a855f7', borderClass: 'border-purple-400/85', textClass: 'text-purple-300' };
   }
-  return { label: 'Común', colorHex: '#e2e8f0', borderClass: 'border-slate-400/70', textClass: 'text-slate-200' };
+  if (targetLevel === 3) {
+    return { label: 'Rara', colorHex: '#38bdf8', borderClass: 'border-sky-400/80', textClass: 'text-sky-300' };
+  }
+  if (targetLevel === 2) {
+    return { label: 'Poco Común', colorHex: '#22c55e', borderClass: 'border-emerald-400/75', textClass: 'text-emerald-300' };
+  }
+  return { label: 'Común', colorHex: '#94a3b8', borderClass: 'border-slate-500/60', textClass: 'text-slate-300' };
 }
 
 export interface SkillBookDef {

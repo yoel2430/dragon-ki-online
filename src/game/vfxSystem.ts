@@ -107,9 +107,29 @@ interface DebrisEffect {
 const _tmpVec = new THREE.Vector3();
 const _upVec = new THREE.Vector3(0, 1, 0);
 
+interface DiscEffect {
+  group: THREE.Group;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  progress: number;
+  duration: number;
+  color: string;
+  trailTimer: number;
+}
+
+interface StretchBeamEffect {
+  group: THREE.Group;
+  mat: THREE.MeshBasicMaterial;
+  fistMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  length: number;
+}
+
 /**
  * Modular anime-style Three.js VFX manager with pooled base geometries,
- * automatic disposal, and strict concurrent caps for smooth performance.
+ * soft radial glow sprites for realistic Ki energy, automatic disposal,
+ * and strict concurrent caps for smooth performance.
  */
 export class CombatVfxSystem {
   private scene: THREE.Scene;
@@ -122,6 +142,10 @@ export class CombatVfxSystem {
   private sparkGeo = new THREE.ConeGeometry(0.085, 0.65, 5);
   private debrisGeo = new THREE.DodecahedronGeometry(0.16, 0);
   private cylinderOpenGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 14, 1, true);
+  private discGeo = new THREE.CylinderGeometry(1.0, 1.0, 0.08, 28);
+  private triangleBeamGeo = new THREE.CylinderGeometry(0.7, 1.85, 1.0, 3, 1, true);
+  private triangleRingGeo = new THREE.RingGeometry(0.75, 1.0, 3);
+  private glowTex: THREE.CanvasTexture;
 
   private slashes: SlashArcEffect[] = [];
   private shockwaves: ShockwaveEffect[] = [];
@@ -134,6 +158,8 @@ export class CombatVfxSystem {
   private swirls: SwirlEffect[] = [];
   private lightnings: LightningEffect[] = [];
   private debris: DebrisEffect[] = [];
+  private discs: DiscEffect[] = [];
+  private stretches: StretchBeamEffect[] = [];
 
   // Shared debris material
   private debrisMat = new THREE.MeshStandardMaterial({
@@ -153,6 +179,39 @@ export class CombatVfxSystem {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.sparkGeo.rotateX(Math.PI / 2);
+    this.glowTex = this.createGlowTexture();
+  }
+
+  private createGlowTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    grad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    grad.addColorStop(0.24, 'rgba(255,255,255,0.72)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+    grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private makeGlowSprite(color: string, scale: number, opacity = 0.85): THREE.Sprite {
+    const mat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(scale, scale, 1);
+    return sp;
   }
 
   private addMat(color: string, opacity = 0.9, doubleSide = false): THREE.MeshBasicMaterial {
@@ -376,11 +435,16 @@ export class CombatVfxSystem {
     core.position.z = dist * 0.5;
     group.add(core);
 
-    // Muzzle charge sphere right at caster's hands
+    // Muzzle charge sphere + volumetric radial flare sprite right at caster's hands
     const muzzleMat = this.addMat('#ffffff', 0.95);
     const muzzle = new THREE.Mesh(this.sphereGeo, muzzleMat);
     muzzle.scale.setScalar(thickness * 1.48);
     group.add(muzzle);
+    const muzzleGlow = this.makeGlowSprite(color, thickness * 5.2, 0.85);
+    group.add(muzzleGlow);
+    const tipGlow = this.makeGlowSprite(color, thickness * 4.8, 0.78);
+    tipGlow.position.z = dist;
+    group.add(tipGlow);
 
     // Animated spiraling energy rings running down the beam
     const ringCount = opts?.rings ?? 4;
@@ -398,13 +462,30 @@ export class CombatVfxSystem {
     this.scene.add(group);
     this.beams.push({ group, coreMat, outerMat, rings, muzzle, muzzleMat, length: dist, life: maxLife, maxLife, thickness });
 
+    // Subtle ionized dust sparks along the beam path
+    const steps = Math.min(6, Math.max(2, Math.floor(dist / 5)));
+    for (let i = 1; i <= steps; i++) {
+      const frac = i / (steps + 1);
+      this.spawnImpactSparks(
+        {
+          x: s.x + (e.x - s.x) * frac,
+          y: s.y + (e.y - s.y) * frac,
+          z: s.z + (e.z - s.z) * frac,
+        },
+        i % 2 === 0 ? ringColor : color,
+        3,
+        6.5,
+        0,
+      );
+    }
+
     // Target flare dome & ground shockwave ring at impact point
     this.spawnExplosionDome(target, color, thickness * 5.2, 0.42);
     this.spawnShockwaveRing(target, ringColor, { startScale: 0.5, endScale: thickness * 7.2, duration: 0.44 });
-    this.spawnImpactSparks(target, color, 14, 14);
+    this.spawnImpactSparks(target, color, 16, 15);
   }
 
-  /** Glowing multi-layered Ki projectile orb with comet wake sparks & explosion impact. */
+  /** Glowing multi-layered Ki projectile orb with volumetric sprite glow & comet wake sparks. */
   spawnEnergyOrb(
     origin: Vec3,
     target: Vec3,
@@ -423,9 +504,10 @@ export class CombatVfxSystem {
     core.scale.setScalar(r * 0.58);
     const shell = new THREE.Mesh(this.sphereGeo, this.addMat(color, 0.72));
     shell.scale.setScalar(r);
-    const halo = new THREE.Mesh(this.sphereGeo, this.addMat(color, 0.28));
-    halo.scale.setScalar(r * 1.72);
-    group.add(core, shell, halo);
+    const halo = new THREE.Mesh(this.sphereGeo, this.addMat(color, 0.25));
+    halo.scale.setScalar(r * 1.65);
+    const glow = this.makeGlowSprite(color, r * 4.4, 0.8);
+    group.add(core, shell, halo, glow);
 
     this.scene.add(group);
     this.orbs.push({
@@ -439,6 +521,145 @@ export class CombatVfxSystem {
       trailTimer: 0,
       onImpact: opts?.onImpact,
     });
+  }
+
+  /** Spinning golden Kienzan razor disc that homes cleanly into the target with spark trail. */
+  spawnKienzanDisc(origin: Vec3, target: Vec3, color = '#facc15'): void {
+    const group = new THREE.Group();
+    group.position.set(origin.x, origin.y, origin.z);
+    const blade = new THREE.Mesh(this.discGeo, this.addMat(color, 0.88, true));
+    blade.scale.set(1.55, 1, 1.55);
+    const inner = new THREE.Mesh(this.discGeo, this.addMat('#ffffff', 0.96, true));
+    inner.scale.set(0.95, 1.15, 0.95);
+    const rim = new THREE.Mesh(this.torusThinGeo, this.addMat('#fef08a', 0.95));
+    rim.rotation.x = Math.PI / 2;
+    rim.scale.setScalar(1.52);
+    const glow = this.makeGlowSprite(color, 4.2, 0.72);
+    group.add(blade, inner, rim, glow);
+
+    this.scene.add(group);
+    this.discs.push({
+      group,
+      start: new THREE.Vector3(origin.x, origin.y, origin.z),
+      end: new THREE.Vector3(target.x, target.y, target.z),
+      progress: 0,
+      duration: 0.34,
+      color,
+      trailTimer: 0,
+    });
+  }
+
+  /** Namekian Light Grenade ring: 6 emerald orbs materialize around the target and implode together! */
+  spawnLightGrenadeRing(target: Vec3, color = '#10b981'): void {
+    const count = 6;
+    const ringR = 5.4;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const orbStart = {
+        x: target.x + Math.cos(ang) * ringR,
+        y: target.y + 2.2 + (i % 2) * 0.6,
+        z: target.z + Math.sin(ang) * ringR,
+      };
+      this.spawnEnergyOrb(orbStart, { x: target.x, y: target.y + 1.0, z: target.z }, color, {
+        radius: 0.44,
+        duration: 0.36,
+        onImpact: i === 0
+          ? (pos) => {
+              const p = { x: pos.x, y: pos.y, z: pos.z };
+              this.spawnExplosionDome(p, color, 10.5, 0.5);
+              this.spawnShockwaveRing(p, '#fef08a', { startScale: 0.6, endScale: 11.5, duration: 0.42 });
+              this.spawnImpactSparks(p, '#bbf7d0', 22, 16);
+            }
+          : undefined,
+      });
+    }
+  }
+
+  /** Iconic triangular Kikoho / Tri-Beam cannon blast with triangular crater shockwave. */
+  spawnTriBeamBlast(origin: Vec3, target: Vec3, color = '#f59e0b'): void {
+    const s = new THREE.Vector3(origin.x, origin.y + 0.6, origin.z);
+    const e = new THREE.Vector3(target.x, target.y, target.z);
+    const dist = Math.max(2, s.distanceTo(e));
+
+    const group = new THREE.Group();
+    group.position.copy(s);
+    group.lookAt(e);
+
+    const outerMat = this.addMat(color, 0.72, true);
+    const outer = new THREE.Mesh(this.triangleBeamGeo, outerMat);
+    outer.rotation.x = Math.PI / 2;
+    outer.scale.set(1.4, dist, 1.4);
+    outer.position.z = dist * 0.5;
+    group.add(outer);
+
+    const coreMat = this.addMat('#ffffff', 0.94, true);
+    const core = new THREE.Mesh(this.triangleBeamGeo, coreMat);
+    core.rotation.x = Math.PI / 2;
+    core.scale.set(0.68, dist, 0.68);
+    core.position.z = dist * 0.5;
+    group.add(core);
+
+    const muzzleMat = this.addMat('#fef08a', 0.92);
+    const muzzle = new THREE.Mesh(this.triangleRingGeo, muzzleMat);
+    muzzle.scale.setScalar(2.4);
+    group.add(muzzle);
+    group.add(this.makeGlowSprite(color, 7.2, 0.85));
+
+    this.scene.add(group);
+    this.beams.push({ group, coreMat, outerMat, rings: [], muzzle, muzzleMat, length: dist, life: 0.68, maxLife: 0.68, thickness: 1.4 });
+
+    // Massive triangular ground crater impact
+    const craterMat = this.addMat(color, 0.9, true);
+    const crater = new THREE.Mesh(this.triangleRingGeo, craterMat);
+    crater.rotation.x = -Math.PI / 2;
+    crater.position.set(target.x, target.y + 0.14, target.z);
+    crater.scale.setScalar(2.2);
+    this.scene.add(crater);
+    this.shockwaves.push({ mesh: crater, mat: craterMat, life: 0.65, maxLife: 0.65, startScale: 1.2, endScale: 12.5 });
+
+    this.spawnExplosionDome(target, color, 14, 0.62);
+    this.spawnDebrisBurst(target, 14, 3.2);
+    this.spawnLightningStrike(target, '#fef08a', 3.0, 3);
+    this.spawnImpactSparks(target, '#fef08a', 22, 18);
+  }
+
+  /** Namekian elastic stretch-arm punch streak reaching medium distance with stun impact. */
+  spawnStretchPunchEffect(origin: Vec3, target: Vec3, color = '#22c55e'): void {
+    const s = new THREE.Vector3(origin.x, origin.y + 1.25, origin.z);
+    const e = new THREE.Vector3(target.x, target.y + 1.2, target.z);
+    const dist = Math.max(1.2, s.distanceTo(e));
+
+    const group = new THREE.Group();
+    group.position.copy(s);
+    group.lookAt(e);
+
+    const mat = this.addMat(color, 0.9, false);
+    const arm = new THREE.Mesh(this.cylinderOpenGeo, mat);
+    arm.rotation.x = Math.PI / 2;
+    arm.scale.set(0.24, dist, 0.24);
+    arm.position.z = dist * 0.5;
+    group.add(arm);
+
+    const fistMat = this.addMat('#bbf7d0', 0.95);
+    const fist = new THREE.Mesh(this.sphereGeo, fistMat);
+    fist.scale.setScalar(0.55);
+    fist.position.z = dist;
+    group.add(fist);
+
+    this.scene.add(group);
+    this.stretches.push({ group, mat, fistMat, life: 0.28, maxLife: 0.28, length: dist });
+    this.spawnShockwaveRing(target, color, { startScale: 0.4, endScale: 3.4, duration: 0.3, vertical: true, yaw: Math.atan2(e.x - s.x, e.z - s.z), heightOffset: 1.2 });
+    this.spawnImpactSparks(target, '#c084fc', 10, 12, 1.2);
+  }
+
+  /** Saiyan Explosive Wave: violent double-shell Ki repulsion bursting outward around the fighter. */
+  spawnExplosiveWave(origin: Vec3, color = '#facc15'): void {
+    this.spawnExplosionDome(origin, color, 14.5, 0.52);
+    this.spawnShockwaveRing(origin, '#ffffff', { startScale: 0.8, endScale: 16, duration: 0.42 });
+    this.spawnShockwaveRing(origin, '#f97316', { startScale: 0.6, endScale: 12.5, duration: 0.5, heightOffset: 0.8 });
+    this.spawnLightningStrike(origin, color, 2.8, 3);
+    this.spawnDebrisBurst(origin, 12, 2.8);
+    this.spawnImpactSparks(origin, color, 22, 18);
   }
 
   /** Multi-concurrent explosive blast dome with pure-white inner flash and shockwave rings. */
@@ -797,7 +1018,7 @@ export class CombatVfxSystem {
       if (o.progress >= 1) {
         const endPos = { x: o.end.x, y: o.end.y, z: o.end.z };
         o.group.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) obj.material.dispose();
+          if ((obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) && obj.material instanceof THREE.Material) obj.material.dispose();
         });
         this.scene.remove(o.group);
         this.orbs.splice(i, 1);
@@ -914,6 +1135,64 @@ export class CombatVfxSystem {
         db.mesh.scale.setScalar(f * 0.9);
       }
     }
+
+    // 12. Spinning Kienzan razor discs
+    for (let i = this.discs.length - 1; i >= 0; i--) {
+      const dc = this.discs[i];
+      dc.progress += dt / dc.duration;
+      if (dc.progress >= 1) {
+        const endPos = { x: dc.end.x, y: dc.end.y, z: dc.end.z };
+        dc.group.traverse((o) => {
+          if ((o instanceof THREE.Mesh || o instanceof THREE.Sprite) && o.material instanceof THREE.Material) {
+            o.material.dispose();
+          }
+        });
+        this.scene.remove(dc.group);
+        this.discs.splice(i, 1);
+        this.spawnSlashArc(endPos, Math.random() * Math.PI * 2, dc.color, {
+          heightOffset: 0.2,
+          startScale: 1.0,
+          endScale: 3.8,
+          duration: 0.3,
+          spinSpeed: 16,
+          forwardOffset: 0,
+        });
+        this.spawnShockwaveRing(endPos, '#ffffff', { startScale: 0.6, endScale: 4.5, duration: 0.28, heightOffset: 0.1 });
+        this.spawnImpactSparks(endPos, dc.color, 18, 16, 0.2);
+      } else {
+        dc.group.position.lerpVectors(dc.start, dc.end, dc.progress);
+        dc.group.rotation.y += dt * 26;
+        dc.trailTimer -= dt;
+        if (dc.trailTimer <= 0) {
+          dc.trailTimer = 0.032;
+          this.spawnImpactSparks(
+            { x: dc.group.position.x, y: dc.group.position.y, z: dc.group.position.z },
+            dc.color,
+            2,
+            3.2,
+            0,
+          );
+        }
+      }
+    }
+
+    // 13. Namekian elastic stretch-arm punches
+    for (let i = this.stretches.length - 1; i >= 0; i--) {
+      const st = this.stretches[i];
+      st.life -= dt;
+      if (st.life <= 0) {
+        this.scene.remove(st.group);
+        st.mat.dispose();
+        st.fistMat.dispose();
+        this.stretches.splice(i, 1);
+      } else {
+        const f = st.life / st.maxLife;
+        const reach = f > 0.5 ? 1 - (f - 0.5) * 0.6 : f * 2;
+        st.group.scale.set(1, 1, Math.max(0.15, reach));
+        st.mat.opacity = f * 0.9;
+        st.fistMat.opacity = f * 0.95;
+      }
+    }
   }
 
   /** Remove and dispose all active VFX (called on zone switch / destroy). */
@@ -950,7 +1229,7 @@ export class CombatVfxSystem {
     this.beams = [];
     for (const o of this.orbs) {
       o.group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) obj.material.dispose();
+        if ((obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) && obj.material instanceof THREE.Material) obj.material.dispose();
       });
       this.scene.remove(o.group);
     }
@@ -979,6 +1258,21 @@ export class CombatVfxSystem {
     this.lightnings = [];
     for (const db of this.debris) this.scene.remove(db.mesh);
     this.debris = [];
+    for (const dc of this.discs) {
+      dc.group.traverse((o) => {
+        if ((o instanceof THREE.Mesh || o instanceof THREE.Sprite) && o.material instanceof THREE.Material) {
+          o.material.dispose();
+        }
+      });
+      this.scene.remove(dc.group);
+    }
+    this.discs = [];
+    for (const st of this.stretches) {
+      this.scene.remove(st.group);
+      st.mat.dispose();
+      st.fistMat.dispose();
+    }
+    this.stretches = [];
   }
 
   dispose(): void {
@@ -990,6 +1284,10 @@ export class CombatVfxSystem {
     this.sparkGeo.dispose();
     this.debrisGeo.dispose();
     this.cylinderOpenGeo.dispose();
+    this.discGeo.dispose();
+    this.triangleBeamGeo.dispose();
+    this.triangleRingGeo.dispose();
+    this.glowTex.dispose();
     this.debrisMat.dispose();
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RARITY_CONFIG } from '../shared/gameConfig.ts';
+import { RARITY_CONFIG, RARITY_ORDER } from '../shared/gameConfig.ts';
 import type {
   AppearanceConfig,
   EquipmentRarity,
@@ -18,14 +18,6 @@ interface CharacterPaperdoll3DProps {
   equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
   name: string;
 }
-
-const RARITY_ORDER: Record<EquipmentRarity, number> = {
-  comun: 0,
-  raro: 1,
-  epico: 2,
-  legendario: 3,
-  activado: 4,
-};
 
 function getHighestEquippedRarity(
   equipped: EquippedState,
@@ -145,12 +137,13 @@ export function CharacterPaperdoll3D({
     applyAppearanceToRig(rig, race, appearance, equipped, equipmentMeta);
     rig.shadow.visible = false;
     rig.auraGroup.visible = highestRarity !== 'comun';
-    rig.auraMatInner.opacity = highestRarity === 'activado' ? 0.28 : 0.16;
-    rig.auraMatOuter.opacity = highestRarity === 'activado' ? 0.14 : 0.08;
+    const rOrder = RARITY_ORDER[highestRarity];
+    rig.auraMatInner.opacity = rOrder >= 7 ? 0.36 : rOrder >= 6 ? 0.32 : rOrder >= 5 ? 0.26 : 0.16;
+    rig.auraMatOuter.opacity = rOrder >= 7 ? 0.2 : rOrder >= 6 ? 0.17 : rOrder >= 5 ? 0.13 : 0.08;
     rig.auraMatInner.color.set(highestColor);
     rig.auraMatOuter.color.set(highestColor);
     rig.auraRingMat.color.set(highestColor);
-    rig.lightningGroup.visible = highestRarity === 'legendario' || highestRarity === 'activado';
+    rig.lightningGroup.visible = rOrder >= 4;
     scene.add(rig.group);
 
     // Resize observer
@@ -223,9 +216,10 @@ export function CharacterPaperdoll3D({
       rig.auraMatInner.color.set(highestColor);
       rig.auraMatOuter.color.set(highestColor);
       rig.auraRingMat.color.set(highestColor);
-      rig.auraMatInner.opacity = highestRarity === 'activado' ? 0.28 : 0.16;
-      rig.auraMatOuter.opacity = highestRarity === 'activado' ? 0.14 : 0.08;
-      rig.lightningGroup.visible = highestRarity === 'legendario' || highestRarity === 'activado';
+      const rOrder = RARITY_ORDER[highestRarity];
+      rig.auraMatInner.opacity = rOrder >= 7 ? 0.36 : rOrder >= 6 ? 0.32 : rOrder >= 5 ? 0.26 : 0.16;
+      rig.auraMatOuter.opacity = rOrder >= 7 ? 0.2 : rOrder >= 6 ? 0.17 : rOrder >= 5 ? 0.13 : 0.08;
+      rig.lightningGroup.visible = rOrder >= 4;
     }
     if (pedestalMatRef.current) {
       pedestalMatRef.current.color.set(highestColor);

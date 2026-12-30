@@ -30,10 +30,13 @@ export interface SubZoneDefinition {
 
 export interface RarityOdds {
   comun: number;
+  poco_comun: number;
   raro: number;
   epico: number;
   legendario: number;
-  activado: number;
+  mitico: number;
+  god: number;
+  angel: number;
 }
 
 export interface RegionalBossDefinition {
@@ -91,17 +94,95 @@ export function getStoryQuestRequirement(q: ExtendedQuestDef): {
   kind: 'explore' | 'kills' | 'boss';
   target: number;
   label: string;
+  bossName?: string;
+  subZoneName: string;
+  regionName: string;
 } {
+  const sz = SUB_ZONE_MAP[q.subZoneId];
+  const reg = WORLD_REGIONS.find((r) => r.id === q.regionId);
+  const bossDef = sz?.regionalBossId ? REGIONAL_BOSS_MAP[sz.regionalBossId] : undefined;
+  const subZoneName = sz?.name ?? q.subZoneId;
+  const regionName = reg?.name ?? q.regionId;
   if (q.objectiveType === 'boss') {
-    return { kind: 'boss', target: 1, label: 'Derrota 1 Jefe' };
+    const bossName = bossDef?.name;
+    return {
+      kind: 'boss',
+      target: 1,
+      label: bossName
+        ? `Derrota al Jefe ${bossName} en ${subZoneName}`
+        : `Derrota 1 Jefe en ${subZoneName}`,
+      bossName,
+      subZoneName,
+      regionName,
+    };
   }
   if (q.objectiveType === 'wave') {
-    return { kind: 'kills', target: 5, label: 'Derrota 5 enemigos' };
+    return {
+      kind: 'kills',
+      target: 5,
+      label: `Derrota 5 enemigos (${subZoneName})`,
+      subZoneName,
+      regionName,
+    };
   }
   if (q.objectiveType === 'collect') {
-    return { kind: 'kills', target: 4, label: 'Derrota 4 enemigos para reunir esencia' };
+    return {
+      kind: 'kills',
+      target: 4,
+      label: `Derrota 4 enemigos para reunir esencia (${subZoneName})`,
+      subZoneName,
+      regionName,
+    };
   }
-  return { kind: 'explore', target: 1, label: 'Viaja a la zona indicada' };
+  return {
+    kind: 'explore',
+    target: 1,
+    label: `Viaja a ${subZoneName} (${regionName})`,
+    subZoneName,
+    regionName,
+  };
+}
+
+export function getRegionUnlockGuide(regionId: RegionId): {
+  questNumber: number;
+  bossName: string;
+  subZoneId: string;
+  subZoneName: string;
+  regionName: string;
+  requiredPL: number;
+  unlocksLabel: string;
+} | null {
+  const build = (
+    questNumber: number,
+    fallbackBoss: string,
+    subZoneId: string,
+    requiredPL: number,
+    unlocksRegionId: RegionId,
+  ) => {
+    const sz = SUB_ZONE_MAP[subZoneId];
+    const bossDef = sz?.regionalBossId ? REGIONAL_BOSS_MAP[sz.regionalBossId] : undefined;
+    const bossReg = sz ? WORLD_REGIONS.find((r) => r.id === sz.regionId) : undefined;
+    const targetReg = WORLD_REGIONS.find((r) => r.id === unlocksRegionId);
+    return {
+      questNumber,
+      bossName: bossDef?.name ?? fallbackBoss,
+      subZoneId,
+      subZoneName: sz?.name ?? subZoneId,
+      regionName: bossReg?.name ?? sz?.regionId ?? 'Tierra',
+      requiredPL,
+      unlocksLabel: targetReg?.name ?? unlocksRegionId,
+    };
+  };
+  if (regionId === 'namek') {
+    return build(10, 'Raditz', 'torre_karin', 620, 'namek');
+  }
+  if (regionId === 'espacio') {
+    return build(17, 'Freezer', 'namek_crater', 1350, 'espacio');
+  }
+  if (regionId === 'divino') {
+    return build(22, 'Cell', 'cinturon_asteroides', 2200, 'divino');
+  }
+  return null;
 }
 
 export const AI_OPTIMIZATION_CONSTANTS = {
@@ -490,7 +571,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 5,
     rewardStones: 1,
     dropItems: ['traje_entrenamiento', 'pantalones_entrenamiento', 'guantes_ki'],
-    rarityOdds: { comun: 62, raro: 28, epico: 8, legendario: 1.5, activado: 0.5 },
+    rarityOdds: { comun: 42, poco_comun: 30, raro: 18, epico: 7, legendario: 2.3, mitico: 0.55, god: 0.13, angel: 0.02 },
     dropChancePct: 38,
     keyDropChancePct: 5,
   },
@@ -507,7 +588,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 7,
     rewardStones: 2,
     dropItems: ['guantes_ki', 'botas_gravedad', 'traje_entrenamiento'],
-    rarityOdds: { comun: 54, raro: 31, epico: 11, legendario: 3, activado: 1 },
+    rarityOdds: { comun: 36, poco_comun: 30, raro: 20, epico: 9, legendario: 3.6, mitico: 1.1, god: 0.25, angel: 0.05 },
     dropChancePct: 42,
     keyDropChancePct: 6,
   },
@@ -525,7 +606,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardStones: 3,
     unlocksRegionId: 'namek',
     dropItems: ['armadura_saiyan', 'scouter_tactico', 'botas_gravedad'],
-    rarityOdds: { comun: 46, raro: 34, epico: 14, legendario: 4.5, activado: 1.5 },
+    rarityOdds: { comun: 30, poco_comun: 29, raro: 22, epico: 11.5, legendario: 5.0, mitico: 1.9, god: 0.5, angel: 0.1 },
     dropChancePct: 48,
     keyDropChancePct: 6,
   },
@@ -542,7 +623,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 13,
     rewardStones: 3,
     dropItems: ['armadura_saiyan', 'pantalones_entrenamiento', 'guantes_ki'],
-    rarityOdds: { comun: 40, raro: 34, epico: 18, legendario: 6, activado: 2 },
+    rarityOdds: { comun: 24, poco_comun: 27, raro: 24, epico: 14, legendario: 7.0, mitico: 2.9, god: 0.9, angel: 0.2 },
     dropChancePct: 52,
     keyDropChancePct: 6,
   },
@@ -559,7 +640,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 15,
     rewardStones: 4,
     dropItems: ['scouter_tactico', 'botas_gravedad', 'armadura_saiyan'],
-    rarityOdds: { comun: 34, raro: 34, epico: 22, legendario: 7.5, activado: 2.5 },
+    rarityOdds: { comun: 19, poco_comun: 25, raro: 25, epico: 16.5, legendario: 9.0, mitico: 3.8, god: 1.35, angel: 0.35 },
     dropChancePct: 56,
     keyDropChancePct: 7,
   },
@@ -577,7 +658,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardStones: 6,
     unlocksRegionId: 'espacio',
     dropItems: ALL_EQUIP_ITEMS,
-    rarityOdds: { comun: 26, raro: 32, epico: 27, legendario: 11, activado: 4 },
+    rarityOdds: { comun: 13, poco_comun: 21, raro: 25, epico: 19.5, legendario: 12.5, mitico: 6.0, god: 2.35, angel: 0.65 },
     dropChancePct: 65,
     keyDropChancePct: 8,
   },
@@ -594,7 +675,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 22,
     rewardStones: 6,
     dropItems: ['scouter_tactico', 'radar_dragon', 'guantes_ki', 'botas_gravedad'],
-    rarityOdds: { comun: 22, raro: 30, epico: 30, legendario: 13, activado: 5 },
+    rarityOdds: { comun: 10, poco_comun: 18, raro: 24, epico: 22, legendario: 15, mitico: 7.2, god: 2.9, angel: 0.9 },
     dropChancePct: 68,
     keyDropChancePct: 8,
   },
@@ -611,7 +692,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardPotential: 24,
     rewardStones: 7,
     dropItems: ALL_EQUIP_ITEMS,
-    rarityOdds: { comun: 18, raro: 28, epico: 33, legendario: 15, activado: 6 },
+    rarityOdds: { comun: 7, poco_comun: 14, raro: 23, epico: 24, legendario: 17.5, mitico: 9.3, god: 3.9, angel: 1.3 },
     dropChancePct: 70,
     keyDropChancePct: 8,
   },
@@ -629,7 +710,7 @@ export const REGIONAL_BOSSES: RegionalBossDefinition[] = [
     rewardStones: 10,
     unlocksRegionId: 'divino',
     dropItems: ALL_EQUIP_ITEMS,
-    rarityOdds: { comun: 12, raro: 24, epico: 36, legendario: 20, activado: 8 },
+    rarityOdds: { comun: 4, poco_comun: 10, raro: 19, epico: 25, legendario: 21, mitico: 12.5, god: 6.2, angel: 2.3 },
     dropChancePct: 75,
     keyDropChancePct: 9,
   },
@@ -642,18 +723,35 @@ export const REGIONAL_BOSS_MAP: Record<string, RegionalBossDefinition> = Object.
 export const LOOT_TABLE_CONFIG = {
   normalMobDropChancePct: 9,
   getOddsForTier(tier: number): RarityOdds {
-    if (tier >= 13) return { comun: 24, raro: 32, epico: 26, legendario: 13, activado: 5 };
-    if (tier >= 9) return { comun: 36, raro: 34, epico: 20, legendario: 8, activado: 2 };
-    if (tier >= 5) return { comun: 50, raro: 32, epico: 14, legendario: 3.5, activado: 0.5 };
-    return { comun: 68, raro: 24, epico: 6.5, legendario: 1.2, activado: 0.3 };
+    if (tier >= 13) {
+      return { comun: 12, poco_comun: 20, raro: 25, epico: 21, legendario: 12.5, mitico: 6.2, god: 2.5, angel: 0.8 };
+    }
+    if (tier >= 9) {
+      return { comun: 22, poco_comun: 26, raro: 24, epico: 15.5, legendario: 7.8, mitico: 3.4, god: 1.05, angel: 0.25 };
+    }
+    if (tier >= 5) {
+      return { comun: 34, poco_comun: 29, raro: 21, epico: 10.5, legendario: 3.9, mitico: 1.25, god: 0.3, angel: 0.05 };
+    }
+    return { comun: 49, poco_comun: 28, raro: 14.5, epico: 5.8, legendario: 1.9, mitico: 0.65, god: 0.13, angel: 0.02 };
   },
   rollRarity(odds: RarityOdds, rng: () => number = Math.random): EquipmentRarity {
-    const total = odds.comun + odds.raro + odds.epico + odds.legendario + odds.activado;
+    const total =
+      odds.comun +
+      odds.poco_comun +
+      odds.raro +
+      odds.epico +
+      odds.legendario +
+      odds.mitico +
+      odds.god +
+      odds.angel;
     let roll = rng() * total;
-    if ((roll -= odds.activado) < 0) return 'activado';
+    if ((roll -= odds.angel) < 0) return 'angel';
+    if ((roll -= odds.god) < 0) return 'god';
+    if ((roll -= odds.mitico) < 0) return 'mitico';
     if ((roll -= odds.legendario) < 0) return 'legendario';
     if ((roll -= odds.epico) < 0) return 'epico';
     if ((roll -= odds.raro) < 0) return 'raro';
+    if ((roll -= odds.poco_comun) < 0) return 'poco_comun';
     return 'comun';
   },
   rollEquipment(
@@ -669,28 +767,40 @@ export const LOOT_TABLE_CONFIG = {
     );
     const scale = 1 + Math.max(0, tier - 1) * 0.14;
     const rarityBonus =
-      rarity === 'activado'
-        ? 2.1
-        : rarity === 'legendario'
-          ? 1.75
-          : rarity === 'epico'
-            ? 1.4
-            : rarity === 'raro'
-              ? 1.15
-              : 1.0;
+      rarity === 'angel'
+        ? 3.1
+        : rarity === 'god'
+          ? 2.55
+          : rarity === 'mitico'
+            ? 2.1
+            : rarity === 'legendario'
+              ? 1.75
+              : rarity === 'epico'
+                ? 1.45
+                : rarity === 'raro'
+                  ? 1.24
+                  : rarity === 'poco_comun'
+                    ? 1.1
+                    : 1.0;
 
     const subStats: EquipmentSubStats = {
       bonusAtk: Math.max(2, Math.round((3 + rng() * 5) * scale * rarityBonus)),
       bonusDef: Math.max(2, Math.round((2 + rng() * 4) * scale * rarityBonus)),
       bonusHp: Math.max(15, Math.round((22 + rng() * 30) * scale * rarityBonus)),
     };
-    if (rarity === 'epico' || rarity === 'legendario' || rarity === 'activado') {
-      subStats.critDamagePct = Math.round((6 + rng() * 14) * rarityBonus * 0.6);
-      subStats.lifestealPct = Math.round((2 + rng() * 6) * rarityBonus * 0.55);
+    if (
+      rarity === 'epico' ||
+      rarity === 'legendario' ||
+      rarity === 'mitico' ||
+      rarity === 'god' ||
+      rarity === 'angel'
+    ) {
+      subStats.critDamagePct = Math.round((6 + rng() * 14) * rarityBonus * 0.58);
+      subStats.lifestealPct = Math.round((2 + rng() * 6) * rarityBonus * 0.5);
     }
-    if (rarity === 'legendario' || rarity === 'activado') {
-      subStats.maxKiPct = Math.round((5 + rng() * 10) * rarityBonus * 0.55);
-      subStats.reflectPct = Math.round((3 + rng() * 7) * rarityBonus * 0.5);
+    if (rarity === 'legendario' || rarity === 'mitico' || rarity === 'god' || rarity === 'angel') {
+      subStats.maxKiPct = Math.round((5 + rng() * 10) * rarityBonus * 0.52);
+      subStats.reflectPct = Math.round((3 + rng() * 7) * rarityBonus * 0.45);
     }
 
     return {

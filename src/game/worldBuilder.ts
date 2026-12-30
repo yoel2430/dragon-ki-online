@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getGroundHeight } from '../shared/gameConfig.ts';
 import type { ZoneConfig } from '../shared/types.ts';
-import { createTerrainTexture } from './textures.ts';
+import { createTerrainTexture, getContactShadowTexture } from './textures.ts';
 import {
   AREA_THEME_OVERRIDES,
   buildAreaLandmarks,
@@ -27,10 +27,12 @@ export function buildZoneWorld(
   const disposables: Array<{ dispose: () => void }> = [];
   const animatedProps: AnimatedWorldProp[] = [];
   const theme = subZoneId ? AREA_THEME_OVERRIDES[subZoneId] : undefined;
-  const effSkyTop = theme?.skyTop ?? zone.skyTop;
-  const effSkyHorizon = theme?.skyHorizon ?? zone.skyHorizon;
-  const effGroundPrimary = theme?.groundPrimary ?? zone.groundPrimary;
-  const effGroundSecondary = theme?.groundSecondary ?? zone.groundSecondary;
+  const calmSky = (hex: string, satDelta: number, lightDelta: number) =>
+    `#${new THREE.Color(hex).offsetHSL(0, satDelta, lightDelta).getHexString()}`;
+  const effSkyTop = calmSky(theme?.skyTop ?? zone.skyTop, -0.14, -0.05);
+  const effSkyHorizon = calmSky(theme?.skyHorizon ?? zone.skyHorizon, -0.18, -0.08);
+  const effGroundPrimary = calmSky(theme?.groundPrimary ?? zone.groundPrimary, -0.16, -0.07);
+  const effGroundSecondary = calmSky(theme?.groundSecondary ?? zone.groundSecondary, -0.14, -0.06);
   const effWaterColor = theme?.waterColor ?? zone.waterColor;
 
   // 1. Stylized Dragon Ball Anime Sky Dome (3-stop gradient + sun halo / twin suns / starfield)
@@ -80,21 +82,21 @@ export function buildZoneWorld(
         vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.45, h));
         col = mix(col, topColor, smoothstep(0.35, 1.0, h));
 
-        // Soft glowing horizon mist band
+        // Soft atmospheric horizon mist band (reduced glare)
         float band = exp(-abs(d.y - 0.02) * 14.0);
-        col = mix(col, horizonColor * 1.15, band * 0.45);
+        col = mix(col, horizonColor * 1.04, band * 0.28);
 
-        // Main stylized sun + volumetric halo
+        // Main stylized sun + subtle atmospheric halo
         float sunDot = max(dot(d, sunDir), 0.0);
-        col += sunColor * pow(sunDot, 10.0) * 0.28;
-        col += sunColor * smoothstep(0.991, 0.9965, sunDot) * 0.95;
+        col += sunColor * pow(sunDot, 12.0) * 0.16;
+        col += sunColor * smoothstep(0.992, 0.997, sunDot) * 0.72;
 
         // Twin suns on Namek
         if (isTwinSun > 0.5) {
           vec3 sun2 = normalize(vec3(-0.35, 0.52, -0.78));
           float s2 = max(dot(d, sun2), 0.0);
-          col += vec3(0.75, 1.0, 0.85) * pow(s2, 14.0) * 0.24;
-          col += vec3(0.92, 1.0, 0.95) * smoothstep(0.9935, 0.9978, s2) * 0.85;
+          col += vec3(0.75, 0.95, 0.85) * pow(s2, 16.0) * 0.14;
+          col += vec3(0.9, 0.96, 0.92) * smoothstep(0.994, 0.998, s2) * 0.62;
         }
 
         // Cosmic starfield & subtle nebula shimmer on Space / Divine zones
@@ -120,9 +122,9 @@ export function buildZoneWorld(
   const cloudGroup = new THREE.Group();
   const cloudGeo = new THREE.SphereGeometry(1, 10, 8);
   const cloudMat = new THREE.MeshBasicMaterial({
-    color: isCosmic ? '#c4b5fd' : isNamek ? '#d1fae5' : '#fffbeb',
+    color: isCosmic ? '#b8a9e0' : isNamek ? '#c7dfd5' : '#edeae2',
     transparent: true,
-    opacity: isCosmic ? 0.24 : 0.72,
+    opacity: isCosmic ? 0.2 : 0.56,
     depthWrite: false,
   });
   const cloudCount = 16;
@@ -178,9 +180,9 @@ export function buildZoneWorld(
   if (zone.id === 'habitacion_tiempo') {
     const floorGeo = new THREE.PlaneGeometry(340, 340);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
-      roughness: 0.32,
-      metalness: 0.08,
+      color: '#dce3ec',
+      roughness: 0.48,
+      metalness: 0.05,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
@@ -319,6 +321,8 @@ export function buildZoneWorld(
         ? '#3b0764'
         : zone.id === 'cuartel_patrulla_roja'
           ? '#3f1d24'
+          : zone.id === 'raid_futuro'
+            ? '#1e293b'
           : zone.id === 'planeta_namek'
             ? '#0f766e'
             : zone.id === 'planeta_yardrat'
@@ -412,7 +416,19 @@ export function buildZoneWorld(
     const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount);
     trunks.castShadow = true;
     canopies.castShadow = true;
-    const baseLeaf = new THREE.Color(canopyMat.color.getHex());
+    const baseLeaf = new THREE.Color(canopyMat.color.getHex()).offsetHSL(0, -0.16, -0.06);
+    canopyMat.color.copy(baseLeaf);
+
+    // Lightweight single-draw-call contact shadow discs beneath every tree
+    const treeShadowGeo = new THREE.PlaneGeometry(5.6, 5.6);
+    treeShadowGeo.rotateX(-Math.PI / 2);
+    const treeShadowMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.46,
+    });
+    const treeShadows = new THREE.InstancedMesh(treeShadowGeo, treeShadowMat, treeCount);
 
     let placed = 0;
     for (let i = 0; i < 60 && placed < treeCount; i++) {
@@ -438,16 +454,24 @@ export function buildZoneWorld(
       canopies.setMatrixAt(placed, dummy.matrix);
       canopies.setColorAt(
         placed,
-        baseLeaf.clone().multiplyScalar(0.88 + ((i * 7) % 10) * 0.03),
+        baseLeaf.clone().multiplyScalar(0.84 + ((i * 7) % 10) * 0.03),
       );
+
+      dummy.position.set(x + 0.45, gy + 0.05, z + 0.35);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(s * (effectiveTreeShape === 'bamboo' ? 0.65 : 1.0));
+      dummy.updateMatrix();
+      treeShadows.setMatrixAt(placed, dummy.matrix);
       placed += 1;
     }
     trunks.count = placed;
     canopies.count = placed;
+    treeShadows.count = placed;
     trunks.computeBoundingSphere();
     canopies.computeBoundingSphere();
-    group.add(trunks, canopies);
-    disposables.push(trunkGeo, trunkMat, canopyGeo, canopyMat);
+    treeShadows.computeBoundingSphere();
+    group.add(trunks, canopies, treeShadows);
+    disposables.push(trunkGeo, trunkMat, canopyGeo, canopyMat, treeShadowGeo, treeShadowMat);
   } else if (zone.id === 'cuartel_patrulla_roja') {
     // Red Ribbon armored steel bunkers & blast columns with crimson bands
     const steelGeo = new THREE.BoxGeometry(2.6, 8.8, 2.6);
@@ -481,6 +505,40 @@ export function buildZoneWorld(
     bands.computeBoundingSphere();
     group.add(cols, bands);
     disposables.push(steelGeo, steelMat, bandGeo, bandMat);
+  } else if (zone.id === 'raid_futuro') {
+    // Future Time-Rift battle arena: dark titanium monoliths & glowing cyan/gold energy bands
+    const towerGeo = new THREE.BoxGeometry(2.8, 12.5, 2.8);
+    const towerMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.38, metalness: 0.72 });
+    const trimGeo = new THREE.BoxGeometry(3.05, 0.55, 3.05);
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+      metalness: 0.4,
+    });
+    const towers = new THREE.InstancedMesh(towerGeo, towerMat, 12);
+    const trims = new THREE.InstancedMesh(trimGeo, trimMat, 12);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const x = Math.cos(ang) * 38;
+      const z = Math.sin(ang) * 38;
+      const hScale = 0.75 + (i % 3) * 0.3;
+      dummy.position.set(x, 6.25 * hScale, z);
+      dummy.rotation.set(0, -ang, 0);
+      dummy.scale.set(1, hScale, 1);
+      dummy.updateMatrix();
+      towers.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x, 7.6 * hScale, z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trims.setMatrixAt(i, dummy.matrix);
+    }
+    towers.computeBoundingSphere();
+    trims.computeBoundingSphere();
+    group.add(towers, trims);
+    disposables.push(towerGeo, towerMat, trimGeo, trimMat);
   } else {
     // Wasteland Tournament Pillars
     const pGeo = new THREE.CylinderGeometry(1.1, 1.4, 8.5, 8);
@@ -648,6 +706,56 @@ export function buildZoneWorld(
       group.add(spire);
     }
     disposables.push(pillarGeo, pillarMat);
+  } else if (zone.id === 'raid_futuro') {
+    const outerRingGeo = new THREE.RingGeometry(zone.radius - 4.4, zone.radius - 2.6, 56);
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.08;
+    group.add(outerRing);
+    disposables.push(outerRingGeo, outerRingMat);
+
+    const midRingGeo = new THREE.RingGeometry(18.2, 19.2, 48);
+    const midRingMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.56,
+    });
+    const midRing = new THREE.Mesh(midRingGeo, midRingMat);
+    midRing.rotation.x = -Math.PI / 2;
+    midRing.position.y = 0.09;
+    group.add(midRing);
+    disposables.push(midRingGeo, midRingMat);
+
+    const deckGeo = new THREE.CylinderGeometry(20, 21.2, 0.22, 32);
+    const deckMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.42, metalness: 0.72 });
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    deck.position.set(0, 0.02, -4);
+    deck.receiveShadow = true;
+    group.add(deck);
+    disposables.push(deckGeo, deckMat);
+
+    const crackGeo = new THREE.OctahedronGeometry(2.1, 0);
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const shard = new THREE.Mesh(crackGeo, crackMat);
+      shard.scale.set(0.6, 3.6, 0.6);
+      shard.position.set(Math.cos(a) * 28, 7.5 + (i % 2) * 3, Math.sin(a) * 28);
+      group.add(shard);
+    }
+    disposables.push(crackGeo, crackMat);
   } else if (zone.id === 'cuartel_patrulla_roja') {
     const outerRingGeo = new THREE.RingGeometry(zone.radius - 4.4, zone.radius - 2.6, 48);
     const outerRingMat = new THREE.MeshBasicMaterial({

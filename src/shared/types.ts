@@ -12,7 +12,8 @@ export type ZoneId =
   | 'planeta_bills'
   | 'excursion_dimensional'
   | 'cuartel_patrulla_roja'
-  | 'habitacion_tiempo';
+  | 'habitacion_tiempo'
+  | 'raid_futuro';
 
 export type StatKey = 'maxHp' | 'maxKi' | 'attack' | 'defense' | 'critChance';
 
@@ -39,9 +40,23 @@ export type ItemId =
   | 'armadura_divina_yardrat'
   | 'guantes_espirales'
   | 'botas_teletransporte'
-  | 'visera_estelar';
+  | 'visera_estelar'
+  | 'llave_raid_futuro'
+  | 'esencia_hakai'
+  | 'pluma_celestial'
+  | 'armadura_dios_destruccion'
+  | 'halo_angelical_celestial'
+  | 'grebas_angelicales';
 
-export type EquipmentRarity = 'comun' | 'raro' | 'epico' | 'legendario' | 'activado';
+export type EquipmentRarity =
+  | 'comun'
+  | 'poco_comun'
+  | 'raro'
+  | 'epico'
+  | 'legendario'
+  | 'mitico'
+  | 'god'
+  | 'angel';
 
 export interface EquipmentSubStats {
   critDamagePct?: number;
@@ -67,6 +82,13 @@ export interface OwnedSkillBook {
   skillId: string;
   targetLevel: number;
   count: number;
+}
+
+export interface PendingSkillLearn {
+  skillId: string;
+  targetLevel: number;
+  startedAt: number;
+  endsAt: number;
 }
 
 export interface PlayerBuffState {
@@ -490,6 +512,7 @@ export interface PlayerState {
   bestExcursionPhase?: number;
   skillLevels?: Record<string, number>;
   skillBooks?: OwnedSkillBook[];
+  learningSkills?: PendingSkillLearn[];
   scrollFragments?: number;
   safeguardStones?: number;
   starGems?: Partial<Record<'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white', number>>;
@@ -651,7 +674,7 @@ export interface LootDrop {
   protectedUntil?: number;
   rolledMeta?: EquipmentRollData;
   excursionOwnerId?: string;
-  rarityTier?: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+  rarityTier?: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'god' | 'angel';
   bookId?: string;
   gemColor?: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | 'white';
   isScrollFragment?: boolean;
@@ -976,6 +999,11 @@ export type WsServerMessage =
   | {
       type: 'chat_history';
       messages: ChatMessage[];
+    }
+  | {
+      type: 'raid_summary';
+      playerId: string;
+      summary: RaidRunSummary;
     };
 
 export type WorldEventId =
@@ -1061,11 +1089,45 @@ export interface DungeonState {
   lastMessage?: string;
 }
 
+export type RaidDifficultyId = 'normal' | 'dificil' | 'extremo' | 'divino';
+
+export interface RaidLootEntry {
+  label: string;
+  rarity: EquipmentRarity;
+  count: number;
+  isMaterial?: boolean;
+}
+
+export interface RaidRunSummary {
+  difficulty: RaidDifficultyId;
+  difficultyLabel: string;
+  completed: boolean;
+  zonesCleared: number;
+  totalZones: number;
+  bossesDefeated: number;
+  totalZeniEarned: number;
+  totalPlEarned: number;
+  totalGemsEarned: number;
+  lootItems: RaidLootEntry[];
+  materials: RaidLootEntry[];
+  returnCountdownEndsAt?: number;
+  returnedAt?: number;
+}
+
 export interface ExcursionRunState {
   active: boolean;
-  mode?: 'excursion' | 'red_ribbon';
+  mode?: 'excursion' | 'red_ribbon' | 'raid_futuro';
   id: string;
   phase: number;
+  totalZones?: number;
+  raidDifficulty?: RaidDifficultyId;
+  raidDifficultyLabel?: string;
+  isMiniBoss?: boolean;
+  bossesDefeated?: number;
+  completed?: boolean;
+  returnCountdownEndsAt?: number;
+  raidLoot?: RaidLootEntry[];
+  raidMaterials?: RaidLootEntry[];
   enemiesRemaining: number;
   enemiesTotal: number;
   isBossPhase: boolean;

@@ -26,6 +26,9 @@ import {
   NRO_SKILL_MAP,
   SCROLL_FRAGMENTS_FOR_SKILL9,
   SKILL_LEVEL_SM_GATES,
+  calcInstantLearnCrystalCost,
+  formatStudyCountdown,
+  getSkillLearnDurationMs,
   SKILL_MAX_LEVEL,
   STAR_GEM_CATALOG,
   STAR_GEM_IDS,
@@ -77,7 +80,15 @@ import {
   POWER_LIMIT_TIERS,
   QUEST_CHAIN,
   RACE_CONFIGS,
+  RAID_DIFFICULTIES,
+  RAID_DURATION_MS,
+  RAID_KEY_SUPER_BOSS_DROP_PCT,
+  RAID_KEY_WORLD_BOSS_DROP_PCT,
+  RAID_RETURN_COUNTDOWN_MS,
+  RAID_TOTAL_ZONES,
   RARITY_CONFIG,
+  RARITY_ORDER,
+  normalizeRarity,
   RED_RIBBON_CONSTANTS,
   SENZU_LEVEL_TABLE,
   SENZU_MAX_LEVEL,
@@ -85,6 +96,7 @@ import {
   STAR_UPGRADE_TABLE,
   SUPER_BOSS_CONSTANTS,
   SUPER_BOSS_IDS,
+  TRUNKS_FUTURE_POS,
   WISH_CATALOG,
   WORLD_EVENT_CONSTANTS,
   ZONES,
@@ -95,6 +107,7 @@ import {
   getExcursionOddsForPhase,
   getGroundHeight,
   getPowerLimitForTier,
+  getRaidOddsForZoneAndDifficulty,
   getRedRibbonOddsForPhase,
   getSenzuHealAmounts,
   getSkillsForRace,
@@ -110,6 +123,8 @@ import {
   REGIONAL_BOSS_MAP,
   REPEATABLE_BOUNTIES,
   SUB_ZONE_MAP,
+  WORLD_REGIONS,
+  getRegionUnlockGuide,
   getStoryQuestRequirement,
   type RegionId,
 } from '../src/shared/worldExpansion.ts';
@@ -137,6 +152,9 @@ import type {
   PartyState,
   PlayerState,
   RaceId,
+  RaidDifficultyId,
+  RaidLootEntry,
+  RaidRunSummary,
   RemotePlayerSnapshot,
   SkillSlot,
   StatKey,
@@ -238,7 +256,11 @@ export class AuthoritativeGameServer {
   }
 
   private isPrivateRunZone(zoneId: ZoneId): boolean {
-    return zoneId === 'excursion_dimensional' || zoneId === 'cuartel_patrulla_roja';
+    return (
+      zoneId === 'excursion_dimensional' ||
+      zoneId === 'cuartel_patrulla_roja' ||
+      zoneId === 'raid_futuro'
+    );
   }
 
   constructor() {
@@ -943,9 +965,17 @@ export class AuthoritativeGameServer {
             ? input.savedState.equipped.accessory
             : undefined,
       },
-      equipmentMeta: input.savedState?.equipmentMeta
-        ? JSON.parse(JSON.stringify(input.savedState.equipmentMeta))
-        : {},
+      equipmentMeta: (() => {
+        if (!input.savedState?.equipmentMeta) return {};
+        const parsed = JSON.parse(JSON.stringify(input.savedState.equipmentMeta)) as Record<
+          string,
+          { rarity?: unknown; stars?: number; subStats?: Record<string, number> }
+        >;
+        for (const meta of Object.values(parsed)) {
+          if (meta) meta.rarity = normalizeRarity(meta.rarity);
+        }
+        return parsed as PlayerState['equipmentMeta'];
+      })(),
       dailyActivities: this.ensureDailyActivities(input.savedState?.dailyActivities),
       senzuLevel: clamp(Math.round(input.savedState?.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL),
       activeAmulets: this.sanitizeActiveAmulets(input.savedState?.activeAmulets),
@@ -997,6 +1027,24 @@ export class AuthoritativeGameServer {
               skillId: b.skillId,
               targetLevel: clamp(Math.round(b.targetLevel), 1, SKILL_MAX_LEVEL),
               count: clamp(Math.round(b.count), 1, 99),
+            }))
+        : [],
+      learningSkills: Array.isArray(input.savedState?.learningSkills)
+        ? input.savedState.learningSkills
+            .filter(
+              (l) =>
+                l &&
+                typeof l.skillId === 'string' &&
+                typeof l.targetLevel === 'number' &&
+                l.targetLevel >= 2 &&
+                l.targetLevel <= SKILL_MAX_LEVEL &&
+                typeof l.endsAt === 'number',
+            )
+            .map((l) => ({
+              skillId: l.skillId,
+              targetLevel: clamp(Math.round(l.targetLevel), 2, SKILL_MAX_LEVEL),
+              startedAt: typeof l.startedAt === 'number' ? l.startedAt : Date.now(),
+              endsAt: l.endsAt,
             }))
         : [],
       activeBuffs: {},
@@ -1229,6 +1277,7 @@ export class AuthoritativeGameServer {
         : {},
       skillLevels: p.skillLevels ? { ...p.skillLevels } : {},
       skillBooks: p.skillBooks ? p.skillBooks.map((b) => ({ ...b })) : [],
+      learningSkills: p.learningSkills ? p.learningSkills.map((l) => ({ ...l })) : [],
       scrollFragments: Math.max(0, Math.round(p.scrollFragments ?? 0)),
       safeguardStones: Math.max(0, Math.round(p.safeguardStones ?? 0)),
       starGems: p.starGems ? { ...p.starGems } : {},
@@ -1736,7 +1785,9 @@ export class AuthoritativeGameServer {
         return baseFail(`${skill.name} en enfriamiento (${rem}s).`);
       }
 
-      const kiCost = calcSkillKiCost(skill, level, player.stats.maxKi);
+      const rawKiCost = calcSkillKiCost(skill, level, player.stats.maxKi);
+      // Pasiva Terrícola (Maestría Marcial): -15% costo de Ki en habilidades
+      const kiCost = player.race === 'terricola' ? Math.max(1, Math.round(rawKiCost * 0.85)) : rawKiCost;
       if (!player.activeBuffs) player.activeBuffs = {};
 
       // Toggle off transformation cleanly if already active
@@ -1780,6 +1831,23 @@ export class AuthoritativeGameServer {
       const durSec = calcSkillDurationSec(skill, level);
 
       player.stats.ki = Math.max(0, player.stats.ki - kiCost);
+      // Pasiva Namekiano (Regeneración Celular): recupera +5% HP máx al usar habilidades de Ki
+      if (player.race === 'namekiano' && skill.category !== 'melee' && player.stats.hp > 0 && player.stats.hp < player.stats.maxHp) {
+        const regenHp = Math.max(1, Math.round(player.stats.maxHp * 0.05));
+        player.stats.hp = Math.min(player.stats.maxHp, player.stats.hp + regenHp);
+        damageEvents.push({
+          sourceId: player.id,
+          targetId: player.id,
+          targetKind: 'player',
+          rawDamage: regenHp,
+          mitigatedDamage: regenHp,
+          isCrit: false,
+          label: `+${regenHp} HP (CEL)`,
+          position: { ...player.position, y: player.position.y + 2.5 },
+          color: '#4ade80',
+          timestamp: now,
+        });
+      }
       player.cooldowns[slot] = now + cdMs;
       player.isCharging = false;
 
@@ -1840,14 +1908,27 @@ export class AuthoritativeGameServer {
           const dx = hitMob.position.x - player.position.x;
           const dz = hitMob.position.z - player.position.z;
           const len = Math.hypot(dx, dz) || 1;
-          if (step === 3 && hitMob.archetype !== 'boss') {
+          if (skill.id === 'nam_1_demon') {
+            // Estiramiento de Brazos: aturde brevemente y atrae al enemigo hacia el Namekiano
+            hitMob.stunnedUntil = Math.max(hitMob.stunnedUntil ?? 0, now + 900);
+            hitMob.aiState = 'stunned';
+            if (hitMob.archetype !== 'boss' && len > 3.5) {
+              const pull = Math.min(3.0, len - 2.8);
+              hitMob.position.x -= (dx / len) * pull;
+              hitMob.position.z -= (dz / len) * pull;
+            }
+          } else if (skill.id === 'sai_1_galick' && hitMob.archetype !== 'boss') {
+            // Golpe Meteoro: embestida que lanza al enemigo hacia atrás
+            hitMob.position.x += (dx / len) * 2.6;
+            hitMob.position.z += (dz / len) * 2.6;
+          } else if (step === 3 && hitMob.archetype !== 'boss') {
             hitMob.position.x += (dx / len) * 2.0;
             hitMob.position.z += (dz / len) * 2.0;
           }
           this.broadcastToZone(player.zoneId, { type: 'mob_updated', mob: hitMob });
           this.emitPlayerCombatVfx(
             player,
-            'melee',
+            skill.vfxKind,
             { ...player.position, y: player.position.y + 1.3 },
             { ...hitMob.position, y: hitMob.position.y + 1.2 },
             skill.color,
@@ -1864,7 +1945,7 @@ export class AuthoritativeGameServer {
             potentialGained: totalPotential,
             comboStep: step,
             hitstopMs: step === 3 || res.event.isCrit ? 52 : 26,
-            vfx: 'melee',
+            vfx: skill.vfxKind,
             vfxOrigin: { ...player.position, y: player.position.y + 1.3 },
             vfxTarget: { ...hitMob.position, y: hitMob.position.y + 1.2 },
             vfxColor: skill.color,
@@ -1873,15 +1954,17 @@ export class AuthoritativeGameServer {
             skillId: skill.id,
           };
         }
+        const missReach = skill.id === 'nam_1_demon' ? Math.min(11, skill.range * 0.78) : 2.8;
+        const missTarget = {
+          x: player.position.x + Math.sin(player.rotationY) * missReach,
+          y: player.position.y + 1.2,
+          z: player.position.z + Math.cos(player.rotationY) * missReach,
+        };
         this.emitPlayerCombatVfx(
           player,
-          'melee',
+          skill.vfxKind,
           { ...player.position, y: player.position.y + 1.3 },
-          {
-            x: player.position.x + Math.sin(player.rotationY) * 2.8,
-            y: player.position.y + 1.2,
-            z: player.position.z + Math.cos(player.rotationY) * 2.8,
-          },
+          missTarget,
           skill.color,
           { secondaryColor: skill.secondaryColor, castCategory: 'melee', castTimeMs, comboStep: step },
         );
@@ -1893,8 +1976,9 @@ export class AuthoritativeGameServer {
           powerLevelGained: 0,
           potentialGained: 0,
           comboStep: step,
-          vfx: 'melee',
+          vfx: skill.vfxKind,
           vfxOrigin: { ...player.position, y: player.position.y + 1.3 },
+          vfxTarget: missTarget,
           vfxColor: skill.color,
           vfxSecondaryColor: skill.secondaryColor,
           castTimeMs,
@@ -2323,6 +2407,11 @@ export class AuthoritativeGameServer {
                   y: player.position.y,
                   z: player.position.z + dir.z * Math.min(18, skill.range),
                 };
+        // Kikoho (Tri-Rayo): consume 5% de HP máx además de Ki (mínimo 1 HP)
+        if (skill.id === 'ter_5_genkidama') {
+          const hpCost = Math.round(player.stats.maxHp * 0.05);
+          player.stats.hp = Math.max(1, player.stats.hp - hpCost);
+        }
         const radius = skill.aoeRadius ?? 14;
         const inRange = mobs.filter((m) => m.alive && distance3D(center, m.position) <= radius + m.scale);
         for (const m of inRange) {
@@ -2330,17 +2419,29 @@ export class AuthoritativeGameServer {
             m.stunnedUntil = now + (durSec || 3) * 1000;
             m.aiState = 'stunned';
           }
+          // Onda Explosiva (Saiyajin): repele radialmente a los enemigos cercanos
+          if (skill.id === 'sai_3_regeneracion' && m.archetype !== 'boss') {
+            const dx = m.position.x - player.position.x;
+            const dz = m.position.z - player.position.z;
+            const len = Math.hypot(dx, dz) || 1;
+            m.position.x += (dx / len) * 5.2;
+            m.position.z += (dz / len) * 5.2;
+          }
           if (skill.category === 'vortex') {
             m.sealedUntil = now + (durSec || 4) * 1000;
             m.stunnedUntil = now + (durSec || 4) * 1000;
             m.aiState = 'stunned';
           }
           const lbl =
-            skill.category === 'aoe_stun'
-              ? 'ATURDIDO'
-              : skill.category === 'vortex'
-                ? 'SELLADO'
-                : skill.name.toUpperCase();
+            skill.id === 'sai_3_regeneracion'
+              ? 'REPELIDO'
+              : skill.id === 'ter_5_genkidama'
+                ? 'INMOVILIZADO'
+                : skill.category === 'aoe_stun'
+                  ? 'ATURDIDO'
+                  : skill.category === 'vortex'
+                    ? 'SELLADO'
+                    : skill.name.toUpperCase();
           const res = this.applyDamageToMob(player, m, mult, now, lbl);
           damageEvents.push(res.event);
           lootSpawned.push(...res.loot);
@@ -2937,38 +3038,59 @@ export class AuthoritativeGameServer {
 
       if (isExcursionMob && exc) {
         const isRR = exc.mode === 'red_ribbon';
+        const isRaid = exc.mode === 'raid_futuro';
+        const raidDiffCfg = isRaid ? RAID_DIFFICULTIES[exc.raidDifficulty ?? 'normal'] : null;
         const isPhaseBoss = tpl.archetype === 'boss';
+        const isFinalRaidBoss = isRaid && exc.phase >= RAID_TOTAL_ZONES && isPhaseBoss;
         if (isRR) {
           const bonusZeni = Math.round(zeniAmt * (RED_RIBBON_CONSTANTS.ZENI_MULT - 1));
           if (bonusZeni > 0) {
             player.zeni += bonusZeni;
             exc.totalZeniEarned += bonusZeni;
           }
+        } else if (isRaid && raidDiffCfg) {
+          const bonusZeni = Math.round(zeniAmt * (raidDiffCfg.zeniMult - 1));
+          if (bonusZeni > 0) {
+            player.zeni += bonusZeni;
+            exc.totalZeniEarned += bonusZeni;
+          }
         }
         if (isPhaseBoss) {
-          const gemBonus =
-            (isRR ? RED_RIBBON_CONSTANTS.BOSS_GEMS_BASE : 2) +
-            Math.floor(exc.phase / 6);
+          if (isRaid) {
+            exc.bossesDefeated = (exc.bossesDefeated ?? 0) + 1;
+          }
+          const gemBonus = isRaid && raidDiffCfg
+            ? raidDiffCfg.bossGems * (isFinalRaidBoss ? 2 : 1)
+            : (isRR ? RED_RIBBON_CONSTANTS.BOSS_GEMS_BASE : 2) + Math.floor(exc.phase / 6);
           this.addPlayerGems(player, gemBonus);
           exc.totalGemsEarned = (exc.totalGemsEarned ?? 0) + gemBonus;
           this.pushSelfSync(
             player,
-            `¡Jefe ${isRR ? 'RR ' : ''}de Fase ${exc.phase} vencido! +${gemBonus} Cristales Divinos.`,
+            isRaid
+              ? `¡${isFinalRaidBoss ? 'Jefe Final' : 'Mini-Jefe'} Zona ${exc.phase}/${RAID_TOTAL_ZONES} derrotado! +${gemBonus} Cristales Divinos.`
+              : `¡Jefe ${isRR ? 'RR ' : ''}de Fase ${exc.phase} vencido! +${gemBonus} Cristales Divinos.`,
           );
         }
         const equipChance = isPhaseBoss
           ? 100
-          : isRR
-            ? Math.min(72, RED_RIBBON_CONSTANTS.NORMAL_EQUIP_DROP_BASE_PCT + exc.phase * 4.5)
-            : Math.min(58, 22 + exc.phase * 4);
+          : isRaid
+            ? Math.min(82, 42 + exc.phase * 4)
+            : isRR
+              ? Math.min(72, RED_RIBBON_CONSTANTS.NORMAL_EQUIP_DROP_BASE_PCT + exc.phase * 4.5)
+              : Math.min(58, 22 + exc.phase * 4);
         if (Math.random() * 100 < equipChance) {
-          const odds = isRR
-            ? getRedRibbonOddsForPhase(exc.phase)
-            : getExcursionOddsForPhase(exc.phase);
+          const odds = isRaid
+            ? getRaidOddsForZoneAndDifficulty(exc.phase, exc.raidDifficulty ?? 'normal')
+            : isRR
+              ? getRedRibbonOddsForPhase(exc.phase)
+              : getExcursionOddsForPhase(exc.phase);
           const rolled = LOOT_TABLE_CONFIG.rollEquipment(
-            Math.min(18, (isRR ? 6 : 4) + exc.phase),
+            isRaid ? Math.min(24, 12 + exc.phase) : Math.min(18, (isRR ? 6 : 4) + exc.phase),
             odds,
           );
+          if (isFinalRaidBoss && RARITY_ORDER[rolled.meta.rarity] < RARITY_ORDER.legendario) {
+            rolled.meta.rarity = exc.raidDifficulty === 'divino' ? 'angel' : 'legendario';
+          }
           const eqDrop: LootDrop = {
             id: `loot_${crypto.randomBytes(4).toString('hex')}`,
             zoneId: player.zoneId,
@@ -2984,21 +3106,71 @@ export class AuthoritativeGameServer {
             rolledMeta: rolled.meta,
             excursionOwnerId: player.id,
             rarityTier:
-              rolled.meta.rarity === 'legendario'
-                ? 'legendary'
-                : rolled.meta.rarity === 'epico'
-                  ? 'epic'
-                  : rolled.meta.rarity === 'raro'
-                    ? 'rare'
-                    : 'common',
+              rolled.meta.rarity === 'angel'
+                ? 'angel'
+                : rolled.meta.rarity === 'god'
+                  ? 'god'
+                  : rolled.meta.rarity === 'mitico'
+                    ? 'mythic'
+                    : rolled.meta.rarity === 'legendario'
+                      ? 'legendary'
+                      : rolled.meta.rarity === 'epico'
+                        ? 'epic'
+                        : rolled.meta.rarity === 'raro'
+                          ? 'rare'
+                          : rolled.meta.rarity === 'poco_comun'
+                            ? 'uncommon'
+                            : 'common',
           };
           zoneLoot.push(eqDrop);
           loot.push(eqDrop);
         }
+        // Exclusive Raid del Futuro God & Angel crafting material drops for Uranai Baba
+        if (isRaid && raidDiffCfg) {
+          const dropRaidMat = (matId: ItemId, amount: number, rarity: LootDrop['rarityTier']) => {
+            const mDef = ITEM_CATALOG[matId];
+            const matDrop: LootDrop = {
+              id: `loot_${crypto.randomBytes(4).toString('hex')}`,
+              zoneId: player.zoneId,
+              kind: matId,
+              label: amount > 1 ? `${mDef.name} ×${amount}` : mDef.name,
+              amount,
+              position: {
+                x: mob.position.x + (Math.random() - 0.5) * 3.6,
+                y: mob.position.y + 0.72,
+                z: mob.position.z + (Math.random() - 0.5) * 3.6,
+              },
+              createdAt: now,
+              excursionOwnerId: player.id,
+              rarityTier: rarity,
+            };
+            zoneLoot.push(matDrop);
+            loot.push(matDrop);
+          };
+          if (isFinalRaidBoss) {
+            dropRaidMat('esencia_hakai', raidDiffCfg.hakaiBonus * 2, 'god');
+            dropRaidMat('pluma_celestial', raidDiffCfg.featherBossGuaranteed, 'angel');
+            dropRaidMat('nucleo_supremo', Math.max(2, raidDiffCfg.hakaiBonus), 'god');
+          } else if (isPhaseBoss) {
+            dropRaidMat('esencia_hakai', raidDiffCfg.hakaiBonus, 'god');
+            if (Math.random() * 100 < raidDiffCfg.featherChancePct) {
+              dropRaidMat('pluma_celestial', 1, 'angel');
+            }
+          } else {
+            if (Math.random() * 100 < (exc.phase >= 6 ? 26 : 14)) {
+              dropRaidMat('esencia_hakai', 1, 'god');
+            }
+            if (exc.phase >= 7 && Math.random() * 100 < raidDiffCfg.featherChancePct * 0.22) {
+              dropRaidMat('pluma_celestial', 1, 'angel');
+            }
+          }
+        }
         if (isPhaseBoss) {
-          const stoneAmt = isRR
-            ? RED_RIBBON_CONSTANTS.BOSS_STONES_BONUS + Math.floor(exc.phase / 2)
-            : 1 + Math.floor(exc.phase / 3);
+          const stoneAmt = isRaid && raidDiffCfg
+            ? 2 + Math.floor(exc.phase / 2) + raidDiffCfg.hakaiBonus
+            : isRR
+              ? RED_RIBBON_CONSTANTS.BOSS_STONES_BONUS + Math.floor(exc.phase / 2)
+              : 1 + Math.floor(exc.phase / 3);
           const stoneDrop: LootDrop = {
             id: `loot_${crypto.randomBytes(4).toString('hex')}`,
             zoneId: player.zoneId,
@@ -3016,25 +3188,27 @@ export class AuthoritativeGameServer {
           zoneLoot.push(stoneDrop);
           loot.push(stoneDrop);
 
-          const ballChance = isRR
-            ? Math.min(45, RED_RIBBON_CONSTANTS.BOSS_DRAGON_BALL_BASE_PCT + exc.phase * 3)
-            : Math.min(35, 6 + exc.phase * 2.5);
-          if (Math.random() * 100 < ballChance) {
-            this.grantRandomMissingDragonBall(
-              player,
-              `${isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} Fase ${exc.phase}`,
-            );
-          }
-          const keyChance = isRR
-            ? RED_RIBBON_CONSTANTS.BOSS_KEY_DROP_PCT
-            : EXCURSION_CONSTANTS.EXCURSION_BOSS_KEY_DROP_PCT;
-          if (Math.random() * 100 < keyChance) {
-            this.addInventoryItem(player, 'llave_excursion', 1, false);
-            exc.dropsEarned.push('Llave de Excursión');
-            this.pushSelfSync(
-              player,
-              `¡El Jefe de Fase ${exc.phase} soltó 1 Llave de Excursión!`,
-            );
+          if (!isRaid) {
+            const ballChance = isRR
+              ? Math.min(45, RED_RIBBON_CONSTANTS.BOSS_DRAGON_BALL_BASE_PCT + exc.phase * 3)
+              : Math.min(35, 6 + exc.phase * 2.5);
+            if (Math.random() * 100 < ballChance) {
+              this.grantRandomMissingDragonBall(
+                player,
+                `${isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} Fase ${exc.phase}`,
+              );
+            }
+            const keyChance = isRR
+              ? RED_RIBBON_CONSTANTS.BOSS_KEY_DROP_PCT
+              : EXCURSION_CONSTANTS.EXCURSION_BOSS_KEY_DROP_PCT;
+            if (Math.random() * 100 < keyChance) {
+              this.addInventoryItem(player, 'llave_excursion', 1, false);
+              exc.dropsEarned.push('Llave de Excursión');
+              this.pushSelfSync(
+                player,
+                `¡El Jefe de Fase ${exc.phase} soltó 1 Llave de Excursión!`,
+              );
+            }
           }
         }
         // Decrement private run phase enemy counter
@@ -3043,19 +3217,7 @@ export class AuthoritativeGameServer {
           const idx = zoneMobs.findIndex((m) => m.instanceId === mob.instanceId);
           if (idx !== -1) zoneMobs.splice(idx, 1);
         }
-        exc.enemiesRemaining = Math.max(
-          0,
-          (this.mobsByZone.get(player.zoneId) ?? []).filter(
-            (m) => m.excursionOwnerId === player.id && m.alive,
-          ).length,
-        );
-        if (exc.enemiesRemaining === 0) {
-          exc.nextPhaseAt = now + EXCURSION_CONSTANTS.PHASE_BREATHER_MS;
-          exc.lastMessage = `¡Fase ${exc.phase} superada! Preparando Fase ${exc.phase + 1}...`;
-          this.pushExcursionUpdate(player, exc.lastMessage);
-        } else {
-          this.pushExcursionUpdate(player);
-        }
+        this.onPrivateRunPhaseCleared(player, now);
       } else {
         // Rebalanced open-world drops
         if (Math.random() * 100 < LOOT_TABLE_CONFIG.normalMobDropChancePct) {
@@ -3074,6 +3236,22 @@ export class AuthoritativeGameServer {
             },
             createdAt: now,
             rolledMeta: rolled.meta,
+            rarityTier:
+              rolled.meta.rarity === 'angel'
+                ? 'angel'
+                : rolled.meta.rarity === 'god'
+                  ? 'god'
+                  : rolled.meta.rarity === 'mitico'
+                    ? 'mythic'
+                    : rolled.meta.rarity === 'legendario'
+                      ? 'legendary'
+                      : rolled.meta.rarity === 'epico'
+                        ? 'epic'
+                        : rolled.meta.rarity === 'raro'
+                          ? 'rare'
+                          : rolled.meta.rarity === 'poco_comun'
+                            ? 'uncommon'
+                            : 'common',
           };
           zoneLoot.push(eqDrop);
           loot.push(eqDrop);
@@ -3123,7 +3301,7 @@ export class AuthoritativeGameServer {
           { id: 'esencia_ki', amount: 4, rarityTier: 'rare' },
           { id: 'aleacion_galactica', amount: 3, rarityTier: 'epic' },
           { id: 'fragmento_estelar', amount: 1 + (Math.random() < 0.55 ? 1 : 0), rarityTier: 'legendary' },
-          { id: 'nucleo_supremo', amount: 1 + (Math.random() < 0.45 ? 1 : 0), rarityTier: 'mythic' },
+          { id: 'nucleo_supremo', amount: 1 + (Math.random() < 0.45 ? 1 : 0), rarityTier: 'god' },
         );
       } else if (tpl.archetype === 'boss') {
         matDropList.push(
@@ -3134,7 +3312,7 @@ export class AuthoritativeGameServer {
           matDropList.push({ id: 'fragmento_estelar', amount: 1, rarityTier: 'legendary' });
         }
         if (Math.random() < 0.30) {
-          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'mythic' });
+          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'god' });
         }
       } else if (tpl.archetype === 'elite') {
         matDropList.push({ id: 'esencia_ki', amount: 1 + (Math.random() < 0.5 ? 1 : 0), rarityTier: 'rare' });
@@ -3142,7 +3320,7 @@ export class AuthoritativeGameServer {
           matDropList.push({ id: 'aleacion_galactica', amount: 1, rarityTier: 'epic' });
         }
         if (Math.random() < 0.07) {
-          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'mythic' });
+          matDropList.push({ id: 'nucleo_supremo', amount: 1, rarityTier: 'god' });
         }
       } else {
         if (Math.random() < 0.24) {
@@ -3159,6 +3337,39 @@ export class AuthoritativeGameServer {
         );
         if (Math.random() < 0.35) {
           matDropList.push({ id: 'fragmento_estelar', amount: 1, rarityTier: 'legendary' });
+        }
+      }
+      const ownerLockUntil = now + SUPER_BOSS_CONSTANTS.LOOT_PROTECT_MS;
+      const dropOwnerId = protectedOwnerId ?? player.id;
+      const dropOwnerName = protectedOwnerName ?? player.name;
+      // Legendary Future Raid Key drop on open-world bosses (low probability!)
+      if (!isExcursionMob && (tpl.archetype === 'boss' || tpl.isSuperBoss)) {
+        const raidKeyPct = tpl.isSuperBoss ? RAID_KEY_SUPER_BOSS_DROP_PCT : RAID_KEY_WORLD_BOSS_DROP_PCT;
+        if (Math.random() * 100 < raidKeyPct) {
+          const keyDrop: LootDrop = {
+            id: `loot_${crypto.randomBytes(4).toString('hex')}`,
+            zoneId: player.zoneId,
+            kind: 'llave_raid_futuro',
+            label: 'Llave Temporal del Futuro [Legendaria]',
+            amount: 1,
+            position: {
+              x: mob.position.x + (Math.random() - 0.5) * 3.0,
+              y: mob.position.y + 0.72,
+              z: mob.position.z + (Math.random() - 0.5) * 3.0,
+            },
+            createdAt: now,
+            ownerId: dropOwnerId,
+            ownerName: dropOwnerName,
+            protectedUntil: ownerLockUntil,
+            rarityTier: 'legendary',
+          };
+          zoneLoot.push(keyDrop);
+          loot.push(keyDrop);
+          this.broadcastToZone(player.zoneId, {
+            type: 'global_announcement',
+            message: `¡DROP LEGENDARIO! ${player.name} obtuvo una [Llave Temporal del Futuro]!`,
+            tone: 'dragon',
+          });
         }
       }
       for (const mDrop of matDropList) {
@@ -3186,11 +3397,6 @@ export class AuthoritativeGameServer {
       }
 
       // NRO Loot Enhancements: Skill Books (Lv.5-7), Scroll Fragments, Safeguard Stones & Star Gems
-      const ownerLockUntil = protectedOwnerId
-        ? now + SUPER_BOSS_CONSTANTS.LOOT_PROTECT_MS
-        : now + SUPER_BOSS_CONSTANTS.LOOT_PROTECT_MS;
-      const dropOwnerId = protectedOwnerId ?? player.id;
-      const dropOwnerName = protectedOwnerName ?? player.name;
       const isBossLike = tpl.archetype === 'boss' || Boolean(tpl.isSuperBoss);
       const isEliteLike = tpl.archetype === 'elite';
 
@@ -3209,7 +3415,13 @@ export class AuthoritativeGameServer {
           const bId = makeBookId(pickedSkill.id, bookLv);
           const rar = getBookRarityForLevel(bookLv, pickedSkill.isSecret);
           const rarityTier: LootDrop['rarityTier'] =
-            bookLv >= 7 ? 'mythic' : bookLv === 6 ? 'legendary' : 'epic';
+            pickedSkill.isSecret
+              ? 'angel'
+              : bookLv >= 7
+                ? 'god'
+                : bookLv === 6
+                  ? 'mythic'
+                  : 'legendary';
           const bookDrop: LootDrop = {
             id: `loot_${crypto.randomBytes(4).toString('hex')}`,
             zoneId: player.zoneId,
@@ -3231,10 +3443,10 @@ export class AuthoritativeGameServer {
           };
           zoneLoot.push(bookDrop);
           loot.push(bookDrop);
-          if (rarityTier === 'mythic') {
+          if (rarityTier === 'mythic' || rarityTier === 'god' || rarityTier === 'angel') {
             this.broadcastToZone(player.zoneId, {
               type: 'global_announcement',
-              message: `¡DROP MÍTICO! ${player.name} hizo caer [${bookDrop.label}] (${rar.label})!`,
+              message: `¡DROP ${rar.label.toUpperCase()}! ${player.name} hizo caer [${bookDrop.label}] (${rar.label})!`,
               tone: 'dragon',
             });
           }
@@ -3573,8 +3785,7 @@ export class AuthoritativeGameServer {
       } else if (highTierRoll) {
         // Boss/Super Boss drop can upgrade rarity if higher than current
         const candidate = rollEquipmentMeta(undefined, true);
-        const order = { comun: 0, raro: 1, epico: 2, legendario: 3, activado: 4 };
-        if (order[candidate.rarity] > order[cur.rarity]) {
+        if (RARITY_ORDER[candidate.rarity] > RARITY_ORDER[cur.rarity]) {
           player.equipmentMeta[itemId] = { ...candidate, stars: cur.stars };
         }
       }
@@ -3594,8 +3805,7 @@ export class AuthoritativeGameServer {
       player.equipmentMeta[itemId] = { ...candidate, subStats: { ...candidate.subStats } };
       return;
     }
-    const order = { comun: 0, raro: 1, epico: 2, legendario: 3, activado: 4 };
-    if (order[candidate.rarity] > order[cur.rarity]) {
+    if (RARITY_ORDER[candidate.rarity] > RARITY_ORDER[cur.rarity]) {
       player.equipmentMeta[itemId] = {
         ...candidate,
         stars: cur.stars,
@@ -3888,10 +4098,13 @@ export class AuthoritativeGameServer {
       } else if (wid === 'mythic_gear') {
         const rolled = LOOT_TABLE_CONFIG.rollEquipment(14, {
           comun: 0,
-          raro: 10,
-          epico: 30,
-          legendario: 60,
-          activado: 0,
+          poco_comun: 0,
+          raro: 6,
+          epico: 18,
+          legendario: 34,
+          mitico: 26,
+          god: 12,
+          angel: 4,
         });
         rolled.meta.enhanceLevel = 4;
         this.applyRolledEquipmentMeta(player, rolled.itemId, rolled.meta);
@@ -3979,10 +4192,23 @@ export class AuthoritativeGameServer {
     }
 
     const oldZone = player.zoneId;
+    const targetRegion = this.getPlanetRegionForZone(targetZoneId);
+    const unlockedRegions = player.unlockedRegions ?? ['tierra'];
+    if (
+      !this.isPrivateRunZone(targetZoneId) &&
+      targetRegion !== 'tierra' &&
+      !unlockedRegions.includes(targetRegion)
+    ) {
+      const guide = getRegionUnlockGuide(targetRegion);
+      const reqMsg = guide
+        ? `🔒 ${guide.unlocksLabel} bloqueado: derrota al Jefe ${guide.bossName} en ${guide.subZoneName} (${guide.regionName}) · Misión #${guide.questNumber} (Req. ${guide.requiredPL.toLocaleString('es-ES')} PL).`
+        : 'Debes avanzar en las misiones principales para desbloquear este planeta.';
+      return { ok: false, reason: reqMsg };
+    }
     const crossingPlanet =
       !this.isPrivateRunZone(oldZone) &&
       !this.isPrivateRunZone(targetZoneId) &&
-      this.getPlanetRegionForZone(oldZone) !== this.getPlanetRegionForZone(targetZoneId);
+      this.getPlanetRegionForZone(oldZone) !== targetRegion;
     if (crossingPlanet && !this.isNearSpaceship(player)) {
       return {
         ok: false,
@@ -4007,6 +4233,7 @@ export class AuthoritativeGameServer {
       planeta_bills: 'trono_divino',
       excursion_dimensional: 'aldea_aru',
       cuartel_patrulla_roja: 'aldea_aru',
+      raid_futuro: 'yardrat_templo',
       habitacion_tiempo: 'torre_karin',
     };
     if (this.isPrivateRunZone(oldZone) && !this.isPrivateRunZone(targetZoneId)) {
@@ -4015,12 +4242,6 @@ export class AuthoritativeGameServer {
     }
     this.playerTowerDeck.delete(playerId);
     player.currentSubZoneId = defaultSubZoneByZone[targetZoneId];
-    const szDest = SUB_ZONE_MAP[player.currentSubZoneId];
-    if (szDest) {
-      const unlocked = new Set(player.unlockedRegions ?? ['tierra']);
-      unlocked.add(szDest.regionId);
-      player.unlockedRegions = [...unlocked];
-    }
     const spawn = targetZone.spawnPoint;
     const groundY = getGroundHeight(spawn.x, spawn.z, targetZoneId);
     player.position = { x: spawn.x, y: groundY, z: spawn.z };
@@ -4254,6 +4475,36 @@ export class AuthoritativeGameServer {
         });
       }
 
+      // Auto-complete skill book studies whose timer has expired
+      if (player.learningSkills && player.learningSkills.length > 0) {
+        const finished = player.learningSkills.filter((l) => now >= l.endsAt);
+        if (finished.length > 0) {
+          player.learningSkills = player.learningSkills.filter((l) => now < l.endsAt);
+          if (!player.skillLevels) player.skillLevels = {};
+          const learnedLabels: string[] = [];
+          for (const entry of finished) {
+            const sk = NRO_SKILL_MAP[entry.skillId];
+            if (!sk || sk.race !== player.race) continue;
+            const cur = getPlayerSkillLevel(player.skillLevels, sk);
+            if (entry.targetLevel > cur) {
+              player.skillLevels[sk.id] = entry.targetLevel;
+              learnedLabels.push(`${sk.name} Nv.${entry.targetLevel}`);
+            }
+          }
+          if (learnedLabels.length > 0) {
+            this.broadcastToZone(player.zoneId, {
+              type: 'combat_vfx',
+              sourceId: player.id,
+              vfx: 'book_learn',
+              origin: { ...player.position, y: player.position.y + 1.2 },
+              target: { ...player.position, y: player.position.y + 1.2 },
+              color: '#facc15',
+            });
+            this.pushSelfSync(player, `¡Terminaste de aprender ${learnedLabels.join(', ')}!`);
+          }
+        }
+      }
+
       // Tick NRO active buffs expiry & Regen tick
       if (player.activeBuffs) {
         let needsRecalc = false;
@@ -4419,21 +4670,24 @@ export class AuthoritativeGameServer {
       }
     }
 
-    // 1c. Habitación del Tiempo AFK training tick (sin combate: PL, Potencial, Zeni y drop raro)
+    // 1c. Habitación del Tiempo AFK training tick (sin combate ni drops de equipo: PL, Potencial y Zeni moderados)
     for (const p of this.players.values()) {
       if (p.zoneId !== 'habitacion_tiempo' || p.isDead || p.stats.hp <= 0) continue;
       const nextAt = this.nextTimeChamberTickAt.get(p.id) ?? 0;
       if (now < nextAt) continue;
-      this.nextTimeChamberTickAt.set(p.id, now + 6000);
+      this.nextTimeChamberTickAt.set(p.id, now + 10000);
 
       const effectiveStage = clamp(
         Math.floor(Math.log10(Math.max(100, p.powerLevel)) * 2.2) + (p.powerLimitTier ?? 0),
         1,
         20,
       );
-      const rawPlGain = Math.max(15, Math.round(p.powerLevel * 0.004 + 20));
+      const rawPlGain = Math.max(
+        8,
+        Math.round(Math.min(p.powerLevel * 0.0015, 250 + effectiveStage * 80) + 10),
+      );
       const gainedPl = this.addPlayerPower(p, rawPlGain);
-      const gainedPt = Math.random() < 0.35 ? 2 : 1;
+      const gainedPt = 1;
       const gainedZeni = Math.max(40, Math.round(45 + effectiveStage * 12));
       p.potentialPoints += gainedPt;
       p.zeni += gainedZeni;
@@ -4441,20 +4695,7 @@ export class AuthoritativeGameServer {
       p.stats.ki = p.stats.maxKi;
 
       let specialMsg: string | undefined;
-      if (Math.random() < 0.018) {
-        const tier = clamp(effectiveStage + 1, 2, 20);
-        const rolled = LOOT_TABLE_CONFIG.rollEquipment(tier, {
-          comun: 0,
-          raro: 68,
-          epico: 26,
-          legendario: 5,
-          activado: 1,
-        });
-        this.addInventoryItem(p, rolled.itemId, 1, false);
-        this.applyRolledEquipmentMeta(p, rolled.itemId, rolled.meta);
-        const itemName = ITEM_CATALOG[rolled.itemId]?.name ?? rolled.itemId;
-        specialMsg = `¡Hallazgo raro en la Habitación del Tiempo! Obtuviste ${itemName} [${rolled.meta.rarity.toUpperCase()}].`;
-      } else if (Math.random() < 0.045) {
+      if (Math.random() < 0.025) {
         this.addInventoryItem(p, 'esencia_ki', 1, false);
         specialMsg = 'La meditación condensó +1 Esencia de Ki.';
       }
@@ -4477,8 +4718,8 @@ export class AuthoritativeGameServer {
       }
     }
 
-    // 2. Update mobs AI per active zone (including instanced excursion_dimensional & cuartel_patrulla_roja)
-    const activeSimZones: ZoneId[] = [...ZONE_ORDER, 'excursion_dimensional', 'cuartel_patrulla_roja'];
+    // 2. Update mobs AI per active zone (including instanced excursion_dimensional, cuartel_patrulla_roja & raid_futuro)
+    const activeSimZones: ZoneId[] = [...ZONE_ORDER, 'excursion_dimensional', 'cuartel_patrulla_roja', 'raid_futuro'];
     for (const zoneId of activeSimZones) {
       const isExcursionZone = this.isPrivateRunZone(zoneId);
       const mobs = this.mobsByZone.get(zoneId) ?? [];
@@ -4486,18 +4727,71 @@ export class AuthoritativeGameServer {
         (p) => p.zoneId === zoneId && !p.isDead && p.stats.hp > 0,
       );
 
-      // Private run (Excursión / Cuartel Patrulla Roja) phase progression & timer expiry
+      // Private run (Excursión / Cuartel Patrulla Roja / Raid del Futuro) phase progression & timer expiry
       if (isExcursionZone) {
         for (const p of [...this.players.values()]) {
           if (p.zoneId !== zoneId || !p.excursion?.active) continue;
-          const runMode = p.excursion.mode ?? (zoneId === 'cuartel_patrulla_roja' ? 'red_ribbon' : 'excursion');
+          const runMode =
+            p.excursion.mode ??
+            (zoneId === 'raid_futuro'
+              ? 'raid_futuro'
+              : zoneId === 'cuartel_patrulla_roja'
+                ? 'red_ribbon'
+                : 'excursion');
+          if (p.excursion.completed && p.excursion.returnCountdownEndsAt) {
+            if (now >= p.excursion.returnCountdownEndsAt) {
+              const summary = this.buildRaidSummary(p.excursion, now);
+              const left = this.leaveExcursion(
+                p.id,
+                '¡Raid del Futuro completada! Has regresado con Trunks del Futuro en Templo Pybara.',
+              );
+              if (left.ok) {
+                for (const c of this.sockets) {
+                  if (c.playerId === p.id) {
+                    this.sendToClient(c, {
+                      type: 'zone_state',
+                      zoneId: left.player?.zoneId ?? 'planeta_yardrat',
+                      mobs: left.mobs ?? [],
+                      loot: left.loot ?? [],
+                      dragonBalls: left.dragonBalls ?? [],
+                      players: left.players ?? [],
+                    });
+                    if (summary) {
+                      this.sendToClient(c, {
+                        type: 'raid_summary',
+                        playerId: p.id,
+                        summary: { ...summary, returnedAt: now },
+                      });
+                    }
+                  }
+                }
+              }
+            }
+            continue;
+          }
           if (now >= p.excursion.endsAt) {
-            this.leaveExcursion(
+            const left = this.leaveExcursion(
               p.id,
-              runMode === 'red_ribbon'
-                ? '¡Se agotó el tiempo en el Cuartel Patrulla Roja! Botín asegurado.'
-                : '¡Se agotó el tiempo de la Excursión Dimensional! Botín asegurado.',
+              runMode === 'raid_futuro'
+                ? '¡Se agotó el tiempo en la Raid del Futuro! Botín asegurado.'
+                : runMode === 'red_ribbon'
+                  ? '¡Se agotó el tiempo en el Cuartel Patrulla Roja! Botín asegurado.'
+                  : '¡Se agotó el tiempo de la Excursión Dimensional! Botín asegurado.',
             );
+            if (runMode === 'raid_futuro' && left.ok) {
+              for (const c of this.sockets) {
+                if (c.playerId === p.id) {
+                  this.sendToClient(c, {
+                    type: 'zone_state',
+                    zoneId: left.player?.zoneId ?? 'planeta_yardrat',
+                    mobs: left.mobs ?? [],
+                    loot: left.loot ?? [],
+                    dragonBalls: left.dragonBalls ?? [],
+                    players: left.players ?? [],
+                  });
+                }
+              }
+            }
             continue;
           }
           if (p.excursion.nextPhaseAt && now >= p.excursion.nextPhaseAt) {
@@ -4506,17 +4800,30 @@ export class AuthoritativeGameServer {
             p.excursion.phase = nextPhase;
             p.excursion.highestPhase = Math.max(p.excursion.highestPhase, nextPhase);
             p.bestExcursionPhase = Math.max(p.bestExcursionPhase ?? 0, nextPhase);
-            // Breather heal (+25% HP & KI)
-            p.stats.hp = Math.min(p.stats.maxHp, p.stats.hp + Math.round(p.stats.maxHp * 0.25));
-            p.stats.ki = Math.min(p.stats.maxKi, p.stats.ki + Math.round(p.stats.maxKi * 0.35));
+            // Breather heal (+25% HP & KI, +35% inside Raid del Futuro)
+            const healPct = runMode === 'raid_futuro' ? 0.35 : 0.25;
+            p.stats.hp = Math.min(p.stats.maxHp, p.stats.hp + Math.round(p.stats.maxHp * healPct));
+            p.stats.ki = Math.min(p.stats.maxKi, p.stats.ki + Math.round(p.stats.maxKi * 0.45));
             const spawned = this.spawnExcursionPhaseMobs(p, nextPhase, runMode);
             p.excursion.enemiesTotal = spawned.length;
             p.excursion.enemiesRemaining = spawned.length;
-            p.excursion.isBossPhase = nextPhase % 3 === 0;
-            p.excursion.bossName = p.excursion.isBossPhase ? spawned[0]?.name : undefined;
-            p.excursion.lastMessage = p.excursion.isBossPhase
-              ? `¡Fase ${nextPhase} (JEFE)! ¡Derrota a ${p.excursion.bossName}!`
-              : `¡Fase ${nextPhase} iniciada! Enemigos más fuertes y mejores drops.`;
+            if (runMode === 'raid_futuro') {
+              p.excursion.isBossPhase = nextPhase === 10 || nextPhase === 3 || nextPhase === 5 || nextPhase === 7 || nextPhase === 9;
+              p.excursion.isMiniBoss = p.excursion.isBossPhase && nextPhase < 10;
+              p.excursion.bossName = p.excursion.isBossPhase ? spawned[0]?.name : undefined;
+              p.excursion.lastMessage =
+                nextPhase === 10
+                  ? `¡ZONA FINAL 10/10! ¡Derrota a ${p.excursion.bossName}!`
+                  : p.excursion.isMiniBoss
+                    ? `¡Zona ${nextPhase}/10 (MINI-JEFE)! ¡Derrota a ${p.excursion.bossName}!`
+                    : `¡Zona ${nextPhase}/10 iniciada! Enemigos más poderosos.`;
+            } else {
+              p.excursion.isBossPhase = nextPhase % 3 === 0;
+              p.excursion.bossName = p.excursion.isBossPhase ? spawned[0]?.name : undefined;
+              p.excursion.lastMessage = p.excursion.isBossPhase
+                ? `¡Fase ${nextPhase} (JEFE)! ¡Derrota a ${p.excursion.bossName}!`
+                : `¡Fase ${nextPhase} iniciada! Enemigos más fuertes y mejores drops.`;
+            }
             this.pushExcursionUpdate(p, p.excursion.lastMessage);
             this.pushSelfSync(p);
           }
@@ -5244,17 +5551,7 @@ export class AuthoritativeGameServer {
             const idx = zMobs.findIndex((m) => m.instanceId === targetMob.instanceId);
             if (idx !== -1) zMobs.splice(idx, 1);
           }
-          player.excursion.enemiesRemaining = Math.max(
-            0,
-            (this.mobsByZone.get(player.zoneId) ?? []).filter(
-              (m) => m.excursionOwnerId === player.id && m.alive,
-            ).length,
-          );
-          if (player.excursion.enemiesRemaining === 0) {
-            player.excursion.nextPhaseAt = now + EXCURSION_CONSTANTS.PHASE_BREATHER_MS;
-            player.excursion.lastMessage = `¡Fase ${player.excursion.phase} superada! Preparando Fase ${player.excursion.phase + 1}...`;
-          }
-          this.pushExcursionUpdate(player, player.excursion.enemiesRemaining === 0 ? player.excursion.lastMessage : undefined);
+          this.onPrivateRunPhaseCleared(player, now);
         }
       }
       if (this.isPrivateRunZone(player.zoneId)) {
@@ -7089,12 +7386,10 @@ export class AuthoritativeGameServer {
 
     const unlocked = player.unlockedRegions ?? ['tierra'];
     if (!unlocked.includes(sz.regionId) && sz.regionId !== 'tierra') {
-      const reqMsg =
-        sz.regionId === 'namek'
-          ? 'Avanza en las misiones principales para desbloquear el Planeta Namek.'
-          : sz.regionId === 'espacio'
-            ? 'Avanza en las misiones principales para desbloquear Yardrat y el Espacio.'
-            : 'Avanza en las misiones principales para abrir el Reino Divino.';
+      const guide = getRegionUnlockGuide(sz.regionId);
+      const reqMsg = guide
+        ? `🔒 ${guide.unlocksLabel} bloqueado: derrota al Jefe ${guide.bossName} en ${guide.subZoneName} (${guide.regionName}) · Misión #${guide.questNumber} (Req. ${guide.requiredPL.toLocaleString('es-ES')} PL).`
+        : 'Avanza en las misiones principales para desbloquear este planeta.';
       return { ok: false, reason: reqMsg };
     }
 
@@ -7188,6 +7483,27 @@ export class AuthoritativeGameServer {
     player.storyQuestProgress.kills += 1;
     if (isBoss) {
       player.storyQuestProgress.bossKills += 1;
+      const sz = SUB_ZONE_MAP[player.currentSubZoneId ?? ''];
+      if (sz?.regionalBossId) {
+        const list = new Set(player.defeatedRegionalBosses ?? []);
+        list.add(sz.regionalBossId);
+        player.defeatedRegionalBosses = [...list];
+        const boss = REGIONAL_BOSS_MAP[sz.regionalBossId];
+        if (boss?.unlocksRegionId) {
+          const regs = new Set(player.unlockedRegions ?? ['tierra']);
+          if (!regs.has(boss.unlocksRegionId)) {
+            regs.add(boss.unlocksRegionId);
+            player.unlockedRegions = [...regs];
+            const targetRegName =
+              WORLD_REGIONS.find((r) => r.id === boss.unlocksRegionId)?.name ??
+              boss.unlocksRegionId;
+            this.pushSelfSync(
+              player,
+              `¡Desbloqueaste ${targetRegName}! Derrotaste a ${boss.name} en ${sz.name}.`,
+            );
+          }
+        }
+      }
     }
 
     if (player.activeBounty && player.activeBounty.kills < player.activeBounty.targetKills) {
@@ -7402,6 +7718,8 @@ export class AuthoritativeGameServer {
           ...player.excursion,
           returnPos: { ...player.excursion.returnPos },
           dropsEarned: [...player.excursion.dropsEarned],
+          raidLoot: player.excursion.raidLoot ? [...player.excursion.raidLoot] : undefined,
+          raidMaterials: player.excursion.raidMaterials ? [...player.excursion.raidMaterials] : undefined,
         }
       : null;
     for (const c of this.sockets) {
@@ -7413,6 +7731,97 @@ export class AuthoritativeGameServer {
           toast,
         });
       }
+    }
+  }
+
+  private recordRaidLoot(
+    exc: ExcursionRunState,
+    label: string,
+    rarity: RaidLootEntry['rarity'],
+    count: number,
+    isMaterial: boolean,
+  ): void {
+    if (exc.mode !== 'raid_futuro') return;
+    const target = isMaterial ? (exc.raidMaterials ??= []) : (exc.raidLoot ??= []);
+    const existing = target.find((e) => e.label === label && e.rarity === rarity);
+    if (existing) {
+      existing.count += count;
+    } else {
+      target.push({ label, rarity, count, isMaterial });
+    }
+  }
+
+  private buildRaidSummary(exc: ExcursionRunState, now: number): RaidRunSummary | null {
+    if (exc.mode !== 'raid_futuro') return null;
+    const diff = exc.raidDifficulty ?? 'normal';
+    const cfg = RAID_DIFFICULTIES[diff];
+    return {
+      difficulty: diff,
+      difficultyLabel: cfg.label,
+      completed: Boolean(exc.completed),
+      zonesCleared: exc.completed ? RAID_TOTAL_ZONES : Math.max(0, exc.highestPhase - 1),
+      totalZones: RAID_TOTAL_ZONES,
+      bossesDefeated: exc.bossesDefeated ?? 0,
+      totalZeniEarned: exc.totalZeniEarned,
+      totalPlEarned: exc.totalPlEarned,
+      totalGemsEarned: exc.totalGemsEarned ?? 0,
+      lootItems: [...(exc.raidLoot ?? [])],
+      materials: [...(exc.raidMaterials ?? [])],
+      returnCountdownEndsAt: exc.returnCountdownEndsAt ?? now,
+    };
+  }
+
+  private onPrivateRunPhaseCleared(player: PlayerState, now: number): void {
+    const exc = player.excursion;
+    if (!exc?.active) return;
+    exc.enemiesRemaining = Math.max(
+      0,
+      (this.mobsByZone.get(player.zoneId) ?? []).filter(
+        (m) => m.excursionOwnerId === player.id && m.alive,
+      ).length,
+    );
+    if (exc.enemiesRemaining === 0 && !exc.completed) {
+      if (exc.mode === 'raid_futuro' && exc.phase >= RAID_TOTAL_ZONES) {
+        exc.completed = true;
+        exc.nextPhaseAt = undefined;
+        exc.returnCountdownEndsAt = now + RAID_RETURN_COUNTDOWN_MS;
+        exc.lastMessage = `¡RAID COMPLETADA (${RAID_TOTAL_ZONES}/${RAID_TOTAL_ZONES})! Regresando con Trunks del Futuro...`;
+        // Auto-collect any remaining raid loot dropped on the floor for this player
+        const zLoot = this.lootByZone.get(player.zoneId) ?? [];
+        const remainingLoot: LootDrop[] = [];
+        for (const item of zLoot) {
+          if (item.excursionOwnerId === player.id) {
+            this.grantLootDropToPlayer(player, item);
+          } else {
+            remainingLoot.push(item);
+          }
+        }
+        this.lootByZone.set(player.zoneId, remainingLoot);
+        this.pushPrivateZoneLoot(player);
+        const summary = this.buildRaidSummary(exc, now);
+        if (summary) {
+          for (const c of this.sockets) {
+            if (c.playerId === player.id) {
+              this.sendToClient(c, {
+                type: 'raid_summary',
+                playerId: player.id,
+                summary,
+              });
+            }
+          }
+        }
+        this.pushSelfSync(player, exc.lastMessage);
+        this.pushExcursionUpdate(player, exc.lastMessage);
+        return;
+      }
+      exc.nextPhaseAt = now + EXCURSION_CONSTANTS.PHASE_BREATHER_MS;
+      exc.lastMessage =
+        exc.mode === 'raid_futuro'
+          ? `¡Zona ${exc.phase}/${RAID_TOTAL_ZONES} superada! Preparando Zona ${exc.phase + 1}/${RAID_TOTAL_ZONES}...`
+          : `¡Fase ${exc.phase} superada! Preparando Fase ${exc.phase + 1}...`;
+      this.pushExcursionUpdate(player, exc.lastMessage);
+    } else {
+      this.pushExcursionUpdate(player);
     }
   }
 
@@ -7642,20 +8051,7 @@ export class AuthoritativeGameServer {
               const idx = zMobs.findIndex((xm) => xm.instanceId === m.instanceId);
               if (idx !== -1) zMobs.splice(idx, 1);
             }
-            player.excursion.enemiesRemaining = Math.max(
-              0,
-              (this.mobsByZone.get(player.zoneId) ?? []).filter(
-                (xm) => xm.excursionOwnerId === player.id && xm.alive,
-              ).length,
-            );
-            if (player.excursion.enemiesRemaining === 0) {
-              player.excursion.nextPhaseAt = now + EXCURSION_CONSTANTS.PHASE_BREATHER_MS;
-              player.excursion.lastMessage = `¡Fase ${player.excursion.phase} superada! Preparando Fase ${player.excursion.phase + 1}...`;
-            }
-            this.pushExcursionUpdate(
-              player,
-              player.excursion.enemiesRemaining === 0 ? player.excursion.lastMessage : undefined,
-            );
+            this.onPrivateRunPhaseCleared(player, now);
           }
         }
         if (this.isPrivateRunZone(player.zoneId)) {
@@ -7744,7 +8140,7 @@ export class AuthoritativeGameServer {
   }
 
   private clearPlayerExcursionEntities(playerId: string): void {
-    const privateZones: ZoneId[] = ['excursion_dimensional', 'cuartel_patrulla_roja'];
+    const privateZones: ZoneId[] = ['excursion_dimensional', 'cuartel_patrulla_roja', 'raid_futuro'];
     for (const zId of privateZones) {
       const mobs = this.mobsByZone.get(zId) ?? [];
       this.mobsByZone.set(
@@ -7762,16 +8158,25 @@ export class AuthoritativeGameServer {
   private spawnExcursionPhaseMobs(
     player: PlayerState,
     phase: number,
-    mode: 'excursion' | 'red_ribbon' = 'excursion',
+    mode: 'excursion' | 'red_ribbon' | 'raid_futuro' = 'excursion',
   ): MobState[] {
     const now = Date.now();
     const isRR = mode === 'red_ribbon';
-    const targetZone: ZoneId = isRR ? 'cuartel_patrulla_roja' : 'excursion_dimensional';
-    const isBossPhase = phase % 3 === 0;
-    const scale = 1 + (phase - 1) * (isRR ? 0.42 : 0.34);
-    const hpModeMult = isRR ? RED_RIBBON_CONSTANTS.HP_MULT : 1;
-    const atkModeMult = isRR ? RED_RIBBON_CONSTANTS.ATK_MULT : 1;
-    const defModeMult = isRR ? RED_RIBBON_CONSTANTS.DEF_MULT : 1;
+    const isRaid = mode === 'raid_futuro';
+    const raidDiff = isRaid ? (player.excursion?.raidDifficulty ?? 'normal') : 'normal';
+    const raidCfg = isRaid ? RAID_DIFFICULTIES[raidDiff] : null;
+    const targetZone: ZoneId = isRaid
+      ? 'raid_futuro'
+      : isRR
+        ? 'cuartel_patrulla_roja'
+        : 'excursion_dimensional';
+    const isBossPhase = isRaid
+      ? phase === 3 || phase === 5 || phase === 7 || phase === 9 || phase === 10
+      : phase % 3 === 0;
+    const scale = 1 + (phase - 1) * (isRaid ? 0.52 : isRR ? 0.42 : 0.34);
+    const hpModeMult = isRaid && raidCfg ? raidCfg.hpMult : isRR ? RED_RIBBON_CONSTANTS.HP_MULT : 1;
+    const atkModeMult = isRaid && raidCfg ? raidCfg.atkMult : isRR ? RED_RIBBON_CONSTANTS.ATK_MULT : 1;
+    const defModeMult = isRaid && raidCfg ? raidCfg.defMult : isRR ? RED_RIBBON_CONSTANTS.DEF_MULT : 1;
     const created: MobState[] = [];
 
     const existing = (this.mobsByZone.get(targetZone) ?? []).filter(
@@ -7793,19 +8198,36 @@ export class AuthoritativeGameServer {
       { id: 'rr_androide_16', name: 'Androide 16' },
       { id: 'cell_perfecto', name: 'Cell Perfecto RR' },
     ];
+    const raidBossByZone: Record<number, { id: string; name: string; color: string; accent: string }> = {
+      3: { id: 'androide_18_mob', name: 'Mini-Jefe: Androide 17 del Futuro', color: '#0f172a', accent: '#38bdf8' },
+      5: { id: 'rr_androide_16', name: 'Mini-Jefe: Zamasu Sombrío', color: '#059669', accent: '#facc15' },
+      7: { id: 'cell_perfecto', name: 'Mini-Jefe: Cell Bio-Oscuro', color: '#14532d', accent: '#e879f9' },
+      9: { id: 'dios_aprendiz', name: 'Mini-Jefe: Black Goku Rosé', color: '#1f2937', accent: '#f43f5e' },
+      10: { id: 'titan_destruccion', name: 'JEFE FINAL: Zamasu Fusión Divina', color: '#f8fafc', accent: '#e879f9' },
+    };
 
-    const addMob = (templateId: string, angle: number, dist: number, customName?: string, isBoss = false) => {
+    const addMob = (
+      templateId: string,
+      angle: number,
+      dist: number,
+      customName?: string,
+      isBoss = false,
+      customColors?: { primary: string; accent: string },
+    ) => {
       const tpl = MOB_TEMPLATES[templateId] ?? MOB_TEMPLATES.elite;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist - 6;
-      const hp = Math.round(tpl.maxHp * scale * (isBoss ? 1.55 : 0.85) * hpModeMult);
-      const atk = Math.round(tpl.attack * (1 + (phase - 1) * (isRR ? 0.28 : 0.22)) * atkModeMult);
-      const def = Math.round(tpl.defense * (1 + (phase - 1) * (isRR ? 0.2 : 0.16)) * defModeMult);
+      const bossHpMult = isRaid && phase === 10 ? 2.55 : isBoss ? 1.65 : 0.9;
+      const hp = Math.round(tpl.maxHp * scale * bossHpMult * hpModeMult);
+      const atk = Math.round(tpl.attack * (1 + (phase - 1) * (isRaid ? 0.32 : isRR ? 0.28 : 0.22)) * atkModeMult);
+      const def = Math.round(tpl.defense * (1 + (phase - 1) * (isRaid ? 0.22 : isRR ? 0.2 : 0.16)) * defModeMult);
       const mob: MobState = {
-        instanceId: `${isRR ? 'rr' : 'exc'}_${player.id}_${phase}_${crypto.randomBytes(3).toString('hex')}`,
+        instanceId: `${isRaid ? 'rf' : isRR ? 'rr' : 'exc'}_${player.id}_${phase}_${crypto.randomBytes(3).toString('hex')}`,
         templateId: tpl.id,
         zoneId: targetZone,
-        name: customName ?? `${isRR ? tpl.name.replace('Bandido ', 'Soldado ') : tpl.name} (F${phase})`,
+        name:
+          customName ??
+          `${isRaid ? `Guerrero del Futuro` : isRR ? tpl.name.replace('Bandido ', 'Soldado ') : tpl.name} (Z${phase})`,
         archetype: isBoss ? 'boss' : tpl.archetype,
         position: { x, y: 0, z },
         spawnPos: { x, y: 0, z },
@@ -7822,9 +8244,9 @@ export class AuthoritativeGameServer {
         windupUntil: 0,
         stunnedUntil: 0,
         nextAttackAt: now + 1200,
-        scale: isBoss ? Math.min(2.15, tpl.scale * 1.15) : tpl.scale,
-        primaryColor: tpl.primaryColor,
-        accentColor: tpl.accentColor,
+        scale: isBoss ? Math.min(2.45, tpl.scale * (isRaid && phase === 10 ? 1.38 : 1.18)) : tpl.scale,
+        primaryColor: customColors?.primary ?? tpl.primaryColor,
+        accentColor: customColors?.accent ?? tpl.accentColor,
         hitFlashUntil: 0,
         excursionOwnerId: player.id,
         excursionPhase: phase,
@@ -7833,7 +8255,12 @@ export class AuthoritativeGameServer {
     };
 
     if (isBossPhase) {
-      if (isRR) {
+      if (isRaid) {
+        const b = raidBossByZone[phase] ?? raidBossByZone[10];
+        addMob(b.id, -Math.PI / 2, 16, b.name, true, { primary: b.color, accent: b.accent });
+        addMob(phase >= 7 ? 'dios_aprendiz' : 'androide_18_mob', -Math.PI * 0.78, 19);
+        addMob(phase >= 9 ? 'cell_jr' : 'elite', -Math.PI * 0.22, 19);
+      } else if (isRR) {
         const b = rrBossRotation[(Math.floor(phase / 3) - 1) % rrBossRotation.length];
         addMob(b.id, -Math.PI / 2, 16, `${b.name} · F${phase}`, true);
         addMob(phase >= 9 ? 'androide_18_mob' : 'bandit', -Math.PI * 0.75, 19);
@@ -7845,22 +8272,30 @@ export class AuthoritativeGameServer {
         addMob('elite', -Math.PI * 0.25, 19);
       }
     } else {
-      const count = isRR
-        ? Math.min(7, 4 + Math.floor((phase - 1) / 2))
-        : Math.min(6, 3 + Math.floor((phase - 1) / 2));
+      const count = isRaid
+        ? Math.min(7, 4 + Math.floor(phase / 2))
+        : isRR
+          ? Math.min(7, 4 + Math.floor((phase - 1) / 2))
+          : Math.min(6, 3 + Math.floor((phase - 1) / 2));
       for (let i = 0; i < count; i++) {
         const ang = -Math.PI * 0.85 + (i / Math.max(1, count - 1)) * (Math.PI * 0.7);
-        const tplId = isRR
-          ? phase >= 7
-            ? i % 2 === 0 ? 'cell_jr' : 'androide_18_mob'
-            : phase >= 4
-              ? i === 0 ? 'androide_18_mob' : 'soldier'
-              : i === 0 ? 'ogre' : 'bandit'
-          : phase >= 4 || i === 0
-            ? 'elite'
-            : phase >= 2
-              ? 'soldier'
-              : 'bandit';
+        const tplId = isRaid
+          ? phase >= 6
+            ? i % 2 === 0 ? 'dios_aprendiz' : 'cell_jr'
+            : phase >= 3
+              ? i === 0 ? 'androide_18_mob' : 'cell_jr'
+              : i === 0 ? 'elite' : 'soldier'
+          : isRR
+            ? phase >= 7
+              ? i % 2 === 0 ? 'cell_jr' : 'androide_18_mob'
+              : phase >= 4
+                ? i === 0 ? 'androide_18_mob' : 'soldier'
+                : i === 0 ? 'ogre' : 'bandit'
+            : phase >= 4 || i === 0
+              ? 'elite'
+              : phase >= 2
+                ? 'soldier'
+                : 'bandit';
         addMob(tplId, ang, 14 + (i % 2) * 5);
       }
     }
@@ -8055,6 +8490,115 @@ export class AuthoritativeGameServer {
     };
   }
 
+  enterFutureRaid(
+    playerId: string,
+    difficulty: RaidDifficultyId = 'normal',
+  ): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    player?: PlayerState;
+    mobs?: MobState[];
+    loot?: LootDrop[];
+    dragonBalls?: WorldDragonBall[];
+    players?: RemotePlayerSnapshot[];
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isTrading) return { ok: false, reason: 'Finaliza el comercio antes de entrar.' };
+
+    const cfg = RAID_DIFFICULTIES[difficulty] ?? RAID_DIFFICULTIES.normal;
+
+    if (player.excursion?.active && player.zoneId === 'raid_futuro') {
+      return {
+        ok: true,
+        message: `Ya estás en la Raid del Futuro (Zona ${player.excursion.phase}/${RAID_TOTAL_ZONES}).`,
+        player: this.clonePlayer(player),
+        mobs: this.getZoneMobs('raid_futuro', player.id),
+        loot: this.getZoneLoot('raid_futuro', player.id),
+        dragonBalls: [],
+        players: [],
+      };
+    }
+
+    const keySlot = player.inventory.find((i) => i.id === 'llave_raid_futuro' && i.count > 0);
+    if (!keySlot || keySlot.count < cfg.keyCost) {
+      return {
+        ok: false,
+        reason:
+          'Necesitas 1 Llave Temporal del Futuro [Legendaria]. Consíguela derrotando jefes en cualquier mapa.',
+      };
+    }
+
+    keySlot.count -= cfg.keyCost;
+    const oldZone = player.zoneId;
+    const returnPos = {
+      x: TRUNKS_FUTURE_POS.x,
+      y: getGroundHeight(TRUNKS_FUTURE_POS.x, TRUNKS_FUTURE_POS.z + 3.2, 'planeta_yardrat'),
+      z: TRUNKS_FUTURE_POS.z + 3.2,
+    };
+    this.broadcastToZone(oldZone, { type: 'player_left', playerId }, playerId);
+
+    this.clearPlayerExcursionEntities(player.id);
+    player.zoneId = 'raid_futuro';
+    const spawn = ZONES.raid_futuro.spawnPoint;
+    player.position = { x: spawn.x, y: 0, z: spawn.z };
+    player.isFlying = false;
+    player.isCharging = false;
+    player.disciple.position = { x: spawn.x + 3.2, y: 0, z: spawn.z + 0.8 };
+    if (player.disciple.unlocked && Date.now() >= player.disciple.respawnAt) {
+      player.disciple.alive = true;
+    }
+
+    const now = Date.now();
+    player.excursion = {
+      active: true,
+      mode: 'raid_futuro',
+      id: `rf_${crypto.randomBytes(4).toString('hex')}`,
+      phase: 1,
+      totalZones: RAID_TOTAL_ZONES,
+      raidDifficulty: cfg.id,
+      raidDifficultyLabel: cfg.label,
+      isMiniBoss: false,
+      bossesDefeated: 0,
+      completed: false,
+      raidLoot: [],
+      raidMaterials: [],
+      enemiesRemaining: 0,
+      enemiesTotal: 0,
+      isBossPhase: false,
+      returnZoneId: 'planeta_yardrat',
+      returnSubZoneId: 'yardrat_templo',
+      returnPos,
+      startedAt: now,
+      endsAt: now + RAID_DURATION_MS,
+      totalZeniEarned: 0,
+      totalPlEarned: 0,
+      totalGemsEarned: 0,
+      dropsEarned: [],
+      highestPhase: 1,
+      lastMessage: `¡Raid del Futuro (${cfg.label}) iniciada! Supera las 10 zonas.`,
+    };
+    const spawned = this.spawnExcursionPhaseMobs(player, 1, 'raid_futuro');
+    player.excursion.enemiesRemaining = spawned.length;
+    player.excursion.enemiesTotal = spawned.length;
+    this.recordDailyProgress(player, 'activities', 1);
+
+    for (const c of this.sockets) {
+      if (c.playerId === playerId) c.zoneId = 'raid_futuro';
+    }
+
+    return {
+      ok: true,
+      message: `¡Teletransportado al Campo de Batalla del Futuro (${cfg.label})! Zona 1/${RAID_TOTAL_ZONES}.`,
+      player: this.clonePlayer(player),
+      mobs: this.getZoneMobs('raid_futuro', player.id),
+      loot: this.getZoneLoot('raid_futuro', player.id),
+      dragonBalls: [],
+      players: [],
+    };
+  }
+
   leaveExcursion(playerId: string, customMessage?: string): {
     ok: boolean;
     reason?: string;
@@ -8069,14 +8613,29 @@ export class AuthoritativeGameServer {
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     const exc = player.excursion;
     const isRR = exc?.mode === 'red_ribbon' || player.zoneId === 'cuartel_patrulla_roja';
-    const retZone: ZoneId = exc?.returnZoneId && !this.isPrivateRunZone(exc.returnZoneId)
-      ? exc.returnZoneId
-      : 'pueblo_aru';
-    const retSubZone = exc?.returnSubZoneId ?? 'aldea_aru';
-    const retPos = exc?.returnPos ?? ZONES[retZone].spawnPoint;
+    const isRaid = exc?.mode === 'raid_futuro' || player.zoneId === 'raid_futuro';
+    const retZone: ZoneId = isRaid
+      ? 'planeta_yardrat'
+      : exc?.returnZoneId && !this.isPrivateRunZone(exc.returnZoneId)
+        ? exc.returnZoneId
+        : 'pueblo_aru';
+    const retSubZone = isRaid ? 'yardrat_templo' : (exc?.returnSubZoneId ?? 'aldea_aru');
+    const retPos = isRaid
+      ? { x: TRUNKS_FUTURE_POS.x, y: 0, z: TRUNKS_FUTURE_POS.z + 3.2 }
+      : (exc?.returnPos ?? ZONES[retZone].spawnPoint);
     const reachedPhase = exc?.highestPhase ?? 1;
     const earnedZeni = exc?.totalZeniEarned ?? 0;
     const earnedGems = exc?.totalGemsEarned ?? 0;
+
+    // Auto-collect remaining private raid drops if leaving after completion
+    if (isRaid && exc?.completed) {
+      const zLoot = this.lootByZone.get(player.zoneId) ?? [];
+      for (const item of zLoot) {
+        if (item.excursionOwnerId === player.id) {
+          this.grantLootDropToPlayer(player, item);
+        }
+      }
+    }
 
     this.clearPlayerExcursionEntities(player.id);
     player.zoneId = retZone;
@@ -8101,7 +8660,9 @@ export class AuthoritativeGameServer {
 
     const msg =
       customMessage ??
-      `Saliste de ${isRR ? 'Cuartel Patrulla Roja' : 'la Excursión Dimensional'} (Fase máx: ${reachedPhase} · +${earnedZeni.toLocaleString('es-ES')} Zeni${earnedGems > 0 ? ` · +${earnedGems} Cristales` : ''}).`;
+      (isRaid
+        ? `Has regresado con Trunks del Futuro en Templo Pybara (Zona máx: ${reachedPhase}/${RAID_TOTAL_ZONES} · +${earnedZeni.toLocaleString('es-ES')} Zeni${earnedGems > 0 ? ` · +${earnedGems} Cristales` : ''}).`
+        : `Saliste de ${isRR ? 'Cuartel Patrulla Roja' : 'la Excursión Dimensional'} (Fase máx: ${reachedPhase} · +${earnedZeni.toLocaleString('es-ES')} Zeni${earnedGems > 0 ? ` · +${earnedGems} Cristales` : ''}).`);
     this.pushExcursionUpdate(player, msg);
     this.pushSelfSync(player, msg);
 
@@ -8334,6 +8895,29 @@ export class AuthoritativeGameServer {
     }
     if (player.excursion?.active && item.excursionOwnerId === player.id) {
       player.excursion.dropsEarned.push(item.label);
+      if (player.excursion.mode === 'raid_futuro') {
+        const isMat =
+          item.kind === 'esencia_hakai' ||
+          item.kind === 'pluma_celestial' ||
+          item.kind === 'nucleo_supremo' ||
+          item.kind === 'fragmento_estelar' ||
+          item.kind === 'aleacion_galactica' ||
+          item.kind === 'esencia_ki' ||
+          item.kind === 'piedra_mejora';
+        const rarityMap: Record<NonNullable<LootDrop['rarityTier']>, RaidLootEntry['rarity']> = {
+          common: 'comun',
+          uncommon: 'poco_comun',
+          rare: 'raro',
+          epic: 'epico',
+          legendary: 'legendario',
+          mythic: 'mitico',
+          god: 'god',
+          angel: 'angel',
+        };
+        const r: RaidLootEntry['rarity'] =
+          item.rolledMeta?.rarity ?? (item.rarityTier ? rarityMap[item.rarityTier] : 'comun');
+        this.recordRaidLoot(player.excursion, item.label.replace(/\s*×\d+$/, ''), r, item.amount, isMat);
+      }
     }
   }
 
@@ -8448,7 +9032,16 @@ export class AuthoritativeGameServer {
   learnSkillBook(
     playerId: string,
     bookId: string,
-  ): { ok: boolean; reason?: string; message?: string; skillId?: string; newLevel?: number; player?: PlayerState } {
+  ): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    skillId?: string;
+    newLevel?: number;
+    pending?: boolean;
+    endsAt?: number;
+    player?: PlayerState;
+  } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     const parsed = parseBookId(bookId);
@@ -8459,11 +9052,20 @@ export class AuthoritativeGameServer {
       return { ok: false, reason: `Solo la raza ${skill.race} puede aprender ${skill.name}.` };
     }
     if (!player.skillBooks) player.skillBooks = [];
+    if (!player.learningSkills) player.learningSkills = [];
     const owned = player.skillBooks.find((b) => b.bookId === bookId && b.count > 0);
     if (!owned) return { ok: false, reason: 'No posees este libro en tu mochila.' };
     const currentLv = getPlayerSkillLevel(player.skillLevels, skill);
     if (currentLv >= SKILL_MAX_LEVEL) {
       return { ok: false, reason: `${skill.name} ya alcanzó el Nivel máximo (7).` };
+    }
+    const existingStudy = player.learningSkills.find((l) => l.skillId === skill.id);
+    if (existingStudy) {
+      const rem = Math.max(0, existingStudy.endsAt - Date.now());
+      return {
+        ok: false,
+        reason: `Ya estás aprendiendo ${skill.name} Nv.${existingStudy.targetLevel} (${formatStudyCountdown(rem)}). Usa Cristales para terminarlo al instante.`,
+      };
     }
     if (parsed.targetLevel !== currentLv + 1) {
       return {
@@ -8483,21 +9085,112 @@ export class AuthoritativeGameServer {
     if (owned.count <= 0) {
       player.skillBooks = player.skillBooks.filter((b) => b.count > 0);
     }
+
+    // Nivel 1 se aprende al instante; a partir de Nivel 2 requiere tiempo de espera (saltable con Cristales)
+    const durationMs = parsed.targetLevel <= 1 ? 0 : getSkillLearnDurationMs(parsed.targetLevel);
+    if (durationMs <= 0) {
+      if (!player.skillLevels) player.skillLevels = {};
+      player.skillLevels[skill.id] = parsed.targetLevel;
+      this.broadcastToZone(player.zoneId, {
+        type: 'combat_vfx',
+        sourceId: player.id,
+        vfx: 'book_learn',
+        origin: { ...player.position, y: player.position.y + 1.2 },
+        target: { ...player.position, y: player.position.y + 1.2 },
+        color: '#facc15',
+      });
+      return {
+        ok: true,
+        skillId: skill.id,
+        newLevel: parsed.targetLevel,
+        pending: false,
+        message: `¡Aprendiste ${skill.name} Nv.${parsed.targetLevel}!`,
+        player: this.clonePlayer(player),
+      };
+    }
+
+    const now = Date.now();
+    const endsAt = now + durationMs;
+    player.learningSkills.push({
+      skillId: skill.id,
+      targetLevel: parsed.targetLevel,
+      startedAt: now,
+      endsAt,
+    });
+    return {
+      ok: true,
+      skillId: skill.id,
+      newLevel: parsed.targetLevel,
+      pending: true,
+      endsAt,
+      message: `Aprendiendo ${skill.name} Nv.${parsed.targetLevel} (${formatStudyCountdown(durationMs)}). Puedes completarlo al instante con cristales.`,
+      player: this.clonePlayer(player),
+    };
+  }
+
+  finishSkillBookInstant(
+    playerId: string,
+    skillId: string,
+  ): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    skillId?: string;
+    newLevel?: number;
+    gemsSpent?: number;
+    player?: PlayerState;
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (!player.learningSkills || player.learningSkills.length === 0) {
+      return { ok: false, reason: 'No tienes ninguna técnica en aprendizaje.' };
+    }
+    const idx = player.learningSkills.findIndex((l) => l.skillId === skillId);
+    if (idx < 0) return { ok: false, reason: 'Esa técnica no está en estudio.' };
+    const entry = player.learningSkills[idx];
+    const skill = NRO_SKILL_MAP[entry.skillId];
+    if (!skill) {
+      player.learningSkills.splice(idx, 1);
+      return { ok: false, reason: 'Habilidad no encontrada.' };
+    }
+
+    const now = Date.now();
+    const remainingMs = Math.max(0, entry.endsAt - now);
+    const crystalCost = remainingMs > 0 ? calcInstantLearnCrystalCost(entry.targetLevel, remainingMs) : 0;
+    const ownedGems = Math.max(0, player.gems ?? 0);
+    if (crystalCost > 0 && ownedGems < crystalCost) {
+      return {
+        ok: false,
+        reason: `Cristales insuficientes: necesitas ${crystalCost} cristales para aprender al instante (tienes ${ownedGems}).`,
+      };
+    }
+
+    if (crystalCost > 0) {
+      player.gems = ownedGems - crystalCost;
+    }
+    player.learningSkills.splice(idx, 1);
     if (!player.skillLevels) player.skillLevels = {};
-    player.skillLevels[skill.id] = parsed.targetLevel;
+    const curLv = getPlayerSkillLevel(player.skillLevels, skill);
+    if (entry.targetLevel > curLv) {
+      player.skillLevels[skill.id] = entry.targetLevel;
+    }
     this.broadcastToZone(player.zoneId, {
       type: 'combat_vfx',
       sourceId: player.id,
       vfx: 'book_learn',
       origin: { ...player.position, y: player.position.y + 1.2 },
       target: { ...player.position, y: player.position.y + 1.2 },
-      color: '#facc15',
+      color: '#38bdf8',
     });
     return {
       ok: true,
       skillId: skill.id,
-      newLevel: parsed.targetLevel,
-      message: `¡Aprendiste ${skill.name} Nv.${parsed.targetLevel}!`,
+      newLevel: entry.targetLevel,
+      gemsSpent: crystalCost,
+      message:
+        crystalCost > 0
+          ? `¡Aprendizaje instantáneo! ${skill.name} Nv.${entry.targetLevel} desbloqueado (-${crystalCost} cristales).`
+          : `¡Terminaste de aprender ${skill.name} Nv.${entry.targetLevel}!`,
       player: this.clonePlayer(player),
     };
   }
@@ -8817,15 +9510,22 @@ export class AuthoritativeGameServer {
     this.addInventoryItem(player, recipe.resultItemId, 1, true);
     if (!player.equipmentMeta) player.equipmentMeta = {};
     const existing = player.equipmentMeta[recipe.resultItemId];
-    const order: Record<string, number> = { comun: 0, raro: 1, epico: 2, legendario: 3, activado: 4 };
     const rolled = rollEquipmentMeta(recipe.targetRarity, true);
+    const highFloor =
+      recipe.targetRarity === 'angel'
+        ? 3
+        : recipe.targetRarity === 'god'
+          ? 2.2
+          : recipe.targetRarity === 'mitico'
+            ? 1.6
+            : 1;
     rolled.subStats = {
       ...rolled.subStats,
-      critDamagePct: Math.max(rolled.subStats.critDamagePct ?? 0, recipe.targetRarity === 'activado' ? 12 : 8),
-      bonusAtk: Math.max(rolled.subStats.bonusAtk ?? 0, recipe.targetRarity === 'activado' ? 35 : 22),
-      bonusHp: Math.max(rolled.subStats.bonusHp ?? 0, recipe.targetRarity === 'activado' ? 180 : 120),
+      critDamagePct: Math.max(rolled.subStats.critDamagePct ?? 0, Math.round(10 * highFloor)),
+      bonusAtk: Math.max(rolled.subStats.bonusAtk ?? 0, Math.round(28 * highFloor)),
+      bonusHp: Math.max(rolled.subStats.bonusHp ?? 0, Math.round(145 * highFloor)),
     };
-    if (!existing || (order[rolled.rarity] ?? 0) >= (order[existing.rarity] ?? 0)) {
+    if (!existing || RARITY_ORDER[rolled.rarity] >= (RARITY_ORDER[existing.rarity] ?? 0)) {
       player.equipmentMeta[recipe.resultItemId] = {
         ...rolled,
         stars: existing?.stars ?? 0,

@@ -1,4 +1,4 @@
-import { Backpack, Gem, Heart, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
+import { Backpack, Clock, Gem, Heart, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   AMULET_CATALOG,
@@ -18,8 +18,11 @@ import {
   NRO_SKILL_MAP,
   SCROLL_FRAGMENTS_FOR_SKILL9,
   SKILL_LEVEL_SM_GATES,
+  calcInstantLearnCrystalCost,
+  formatStudyCountdown,
   getBookRarityForLevel,
   getPlayerSkillLevel,
+  getSkillLearnDurationMs,
 } from '../shared/nroSkills.ts';
 import type {
   AmuletDurationKey,
@@ -105,11 +108,29 @@ export function InventoryShopModal({
   const [bagCategory, setBagCategory] = useState<'all' | 'equipment' | 'consumable' | 'key'>('all');
   const [slotFilter, setSlotFilter] = useState<EquipmentSlot | null>(null);
 
+  const hasLearningSkills = (player.learningSkills?.length ?? 0) > 0;
   useEffect(() => {
-    if (tab !== 'amulets') return;
-    const t = window.setInterval(() => setNowEpoch(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [tab]);
+    if (tab !== 'amulets' && tab !== 'gems' && !(tab === 'bag' && hasLearningSkills)) return;
+    let alive = true;
+    let offsetMs = 0;
+    void fetch('/api/clock')
+      .then((r) => r.json())
+      .then((data: { ok?: boolean; epochMs?: number; clock?: { epochMs?: number } }) => {
+        const srvMs = typeof data.epochMs === 'number' ? data.epochMs : data.clock?.epochMs;
+        if (alive && typeof srvMs === 'number' && Number.isFinite(srvMs)) {
+          offsetMs = srvMs - Date.now();
+          setNowEpoch(Date.now() + offsetMs);
+        }
+      })
+      .catch(() => {
+        // fallback to local clock if offline
+      });
+    const t = window.setInterval(() => setNowEpoch(Date.now() + offsetMs), 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [tab, hasLearningSkills]);
 
   const ownedItems = player.inventory.filter((i) => i.count > 0 && i.id in ITEM_CATALOG);
   const ownedGear = ownedItems.filter((i) => ITEM_CATALOG[i.id].kind === 'equipment');
@@ -489,6 +510,58 @@ export function InventoryShopModal({
                 </div>
               </div>
 
+              {/* Active Skill Studies (Nv.2+ countdown + instant crystal skip) */}
+              {(player.learningSkills ?? []).length > 0 && (bagCategory === 'all' || bagCategory === 'key') && !slotFilter && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+                    <Clock className="h-3 w-3" />
+                    Aprendiendo Técnicas
+                  </div>
+                  {(player.learningSkills ?? []).map((ls) => {
+                    const sk = NRO_SKILL_MAP[ls.skillId];
+                    const totalMs = Math.max(1000, getSkillLearnDurationMs(ls.targetLevel));
+                    const remainingMs = Math.max(0, ls.endsAt - nowEpoch);
+                    const pct = Math.min(100, Math.max(0, ((totalMs - remainingMs) / totalMs) * 100));
+                    const gemCost = calcInstantLearnCrystalCost(ls.targetLevel, remainingMs);
+                    const canAfford = (player.gems ?? 0) >= gemCost && !upgradeBusy;
+                    return (
+                      <div
+                        key={ls.skillId}
+                        className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-cyan-400/50 bg-cyan-950/35 p-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-display text-xs font-bold text-cyan-200">
+                              {sk?.name ?? ls.skillId} Nv.{ls.targetLevel}
+                            </span>
+                            <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                              {formatStudyCountdown(remainingMs)}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-slate-900">
+                            <div
+                              className="h-full bg-gradient-to-r from-cyan-400 to-sky-300 transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() =>
+                            void callForgeApi('/api/skills/finish-book-instant', { skillId: ls.skillId })
+                          }
+                          className="flex shrink-0 items-center gap-1 rounded-lg bg-cyan-400 px-3 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
+                        >
+                          <Gem className="h-3 w-3" />
+                          {gemCost > 0 ? `Instantáneo (${gemCost})` : 'Completar'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Owned Skill Books */}
               {(player.skillBooks ?? []).length > 0 && (bagCategory === 'all' || bagCategory === 'key') && !slotFilter && (
                 <div className="space-y-1.5">
@@ -500,9 +573,14 @@ export function InventoryShopModal({
                     const rarity = getBookRarityForLevel(ob.targetLevel, sk?.isSecret);
                     const curLv = sk ? getPlayerSkillLevel(player.skillLevels, sk) : 0;
                     const reqSM = SKILL_LEVEL_SM_GATES[ob.targetLevel] ?? 0;
+                    const isStudying = Boolean(
+                      (player.learningSkills ?? []).some((l) => l.skillId === ob.skillId),
+                    );
+                    const durationMs = getSkillLearnDurationMs(ob.targetLevel);
                     const canLearn =
                       Boolean(sk) &&
                       sk.race === player.race &&
+                      !isStudying &&
                       ob.targetLevel === curLv + 1 &&
                       player.powerLevel >= reqSM &&
                       !upgradeBusy;
@@ -524,7 +602,10 @@ export function InventoryShopModal({
                               <span className="font-mono-num text-amber-300">x{ob.count}</span>
                             </div>
                             <div className="text-[10px] text-slate-300">
-                              [{rarity.label}] · Actual: Nv.{curLv} · Req: {formatPowerLevel(reqSM)} PL
+                              [{rarity.label}] · Actual: Nv.{curLv} · Req: {formatPowerLevel(reqSM)} PL ·{' '}
+                              <span className={durationMs > 0 ? 'text-cyan-300' : 'text-emerald-300'}>
+                                {durationMs > 0 ? `Estudio: ${formatStudyCountdown(durationMs)}` : 'Instantáneo'}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -534,7 +615,7 @@ export function InventoryShopModal({
                           onClick={() => void callForgeApi('/api/skills/learn-book', { bookId: ob.bookId })}
                           className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500"
                         >
-                          Aprender
+                          {isStudying ? 'En estudio' : durationMs > 0 ? 'Estudiar' : 'Aprender'}
                         </button>
                       </div>
                     );

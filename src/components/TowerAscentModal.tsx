@@ -115,7 +115,7 @@ export function TowerAscentModal({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-300">
-                Zona de entrenamiento pasivo dentro del Palacio de Kamisama. Gana Poder, Potencial, Zeni y equipo raro muy poco frecuente.
+                Zona de entrenamiento pasivo dentro del Palacio de Kamisama. Gana Poder, Potencial y Zeni de forma moderada (sin drops de equipamiento).
               </p>
             </div>
             <button

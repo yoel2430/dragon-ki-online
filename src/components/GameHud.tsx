@@ -7,7 +7,10 @@ import {
   Heart,
   Lock,
   Magnet,
+  MapPin,
   Moon,
+  Navigation,
+  Settings,
   Shield,
   ShoppingBag,
   Smartphone,
@@ -24,12 +27,12 @@ import {
 import { useEffect, useState } from 'react';
 import { MobileControls } from './MobileControls.tsx';
 import { DAILY_MOB_CRYSTAL_REWARD, getGameClockState } from '../shared/gameClock.ts';
+import { formatKeyShort, type GameSettings } from '../shared/settings.ts';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
   AMULET_CATALOG,
   AMULET_IDS,
   COMBAT_CONSTANTS,
-  QUEST_CHAIN,
   RACE_CONFIGS,
   ZONES,
   formatAmuletRemaining,
@@ -37,10 +40,16 @@ import {
 } from '../shared/gameConfig.ts';
 import {
   calcSkillKiCost,
+  formatStudyCountdown,
   getNroSkillsForRace,
   getPlayerSkillLevel,
 } from '../shared/nroSkills.ts';
-import { SUB_ZONE_MAP, WORLD_REGIONS } from '../shared/worldExpansion.ts';
+import {
+  MAIN_QUEST_CHAIN_26,
+  SUB_ZONE_MAP,
+  WORLD_REGIONS,
+  getStoryQuestRequirement,
+} from '../shared/worldExpansion.ts';
 import type {
   AmuletId,
   FusionRequestState,
@@ -50,7 +59,7 @@ import type {
   SkillSlot,
   WorldEventState,
 } from '../shared/types.ts';
-import type { FloatingText, NearbyPrompt } from '../game/DragonBallEngine.ts';
+import type { FloatingText, NearbyPrompt, ObjectiveGuide } from '../game/DragonBallEngine.ts';
 
 interface GameHudProps {
   player: PlayerState;
@@ -75,6 +84,9 @@ interface GameHudProps {
   onOpenDisciple: () => void;
   onOpenSocial: () => void;
   onOpenClan?: () => void;
+  onOpenMap?: () => void;
+  onOpenSettings: () => void;
+  settings: GameSettings;
   onMelee: () => void;
   onKiBlast: () => void;
   onChargeStart: () => void;
@@ -86,6 +98,7 @@ interface GameHudProps {
   onLeaveExcursion?: () => void;
   worldEvent?: WorldEventState | null;
   radarBalls?: Array<{ dx: number; dz: number; star: number }>;
+  objectiveGuide?: ObjectiveGuide | null;
   pendingFusionRequests?: FusionRequestState[];
   onRespondFusion?: (requestId: string, accept: boolean) => void;
   onCopilotAction?: (action: 'heal' | 'ki' | 'blast') => void;
@@ -121,6 +134,9 @@ export function GameHud({
   onOpenDisciple,
   onOpenSocial,
   onOpenClan,
+  onOpenMap,
+  onOpenSettings,
+  settings,
   onMelee,
   onKiBlast,
   onChargeStart,
@@ -132,6 +148,7 @@ export function GameHud({
   onLeaveExcursion,
   worldEvent,
   radarBalls = [],
+  objectiveGuide = null,
   pendingFusionRequests = [],
   onRespondFusion,
   onCopilotAction,
@@ -143,21 +160,33 @@ export function GameHud({
   const raceCfg = RACE_CONFIGS[player.race];
   const zone = ZONES[player.zoneId];
   const nroSkills = getNroSkillsForRace(player.race);
-  const quest = QUEST_CHAIN[player.questIndex];
   const senzuCount = player.inventory.find((i) => i.id === 'senzu')?.count ?? 0;
   const senzuLevel = Math.min(10, Math.max(1, Math.round(player.senzuLevel ?? 1)));
 
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowEpoch, setNowEpoch] = useState(() => Date.now());
-  const hasAnyAmulet = AMULET_IDS.some(
-    (id) => (player.activeAmulets?.[id] ?? 0) > nowEpoch,
-  );
-  const hasAnyNroBuff = Boolean(
-    (player.activeBuffs?.kaiokenUntil ?? 0) > nowEpoch ||
-      (player.activeBuffs?.shieldUntil ?? 0) > nowEpoch ||
-      (player.activeBuffs?.regenUntil ?? 0) > nowEpoch ||
-      (player.activeBuffs?.furyUntil ?? 0) > nowEpoch ||
-      player.fusion?.active,
-  );
+
+  // Sync game clock offset once with server so every player sees the same live game hour
+  useEffect(() => {
+    let alive = true;
+    void fetch('/api/clock')
+      .then((r) => r.json())
+      .then((data: { ok?: boolean; epochMs?: number; clock?: { epochMs?: number } }) => {
+        const srvMs = typeof data.epochMs === 'number' ? data.epochMs : data.clock?.epochMs;
+        if (alive && typeof srvMs === 'number' && Number.isFinite(srvMs)) {
+          const offset = srvMs - Date.now();
+          setClockOffsetMs(offset);
+          setNowEpoch(Date.now() + offset);
+        }
+      })
+      .catch(() => {
+        // fallback to local clock if offline
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const actionCds = player.actionCooldowns;
   const hasActionCd = Boolean(
     (actionCds?.meleeUntil ?? 0) > nowEpoch ||
@@ -166,13 +195,12 @@ export function GameHud({
       (actionCds?.flightUntil ?? 0) > nowEpoch,
   );
   const hasSkillCd = Object.values(player.cooldowns ?? {}).some((t) => (t ?? 0) > nowEpoch);
-  const hasLiveTimer = hasAnyAmulet || hasAnyNroBuff || Boolean(player.excursion?.active) || hasActionCd || hasSkillCd;
+  // Always keep ticking every 1s so the real-time game clock advances continuously (100ms while cooldowns are active)
   useEffect(() => {
-    if (!hasLiveTimer) return;
     const intervalMs = hasActionCd || hasSkillCd ? 100 : 1000;
-    const t = window.setInterval(() => setNowEpoch(Date.now()), intervalMs);
+    const t = window.setInterval(() => setNowEpoch(Date.now() + clockOffsetMs), intervalMs);
     return () => window.clearInterval(t);
-  }, [hasLiveTimer, hasActionCd, hasSkillCd]);
+  }, [hasActionCd, hasSkillCd, clockOffsetMs]);
 
   const activeAmuletBadges = AMULET_IDS.map((id) => {
     const exp = player.activeAmulets?.[id] ?? 0;
@@ -191,10 +219,15 @@ export function GameHud({
   const kiPct = Math.max(0, Math.min(100, (player.stats.ki / Math.max(1, player.stats.maxKi)) * 100));
   const now = nowEpoch;
 
+  const hudScale = settings.hudScale;
+  const actionBarScale = settings.actionBarScale;
+  const panelOpacity = settings.panelOpacity;
+  const kb = settings.keybinds;
+
   return (
     <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
       {/* Floating projected damage numbers */}
-      {floatingTexts.map((ft) => (
+      {settings.showDamageNumbers && floatingTexts.map((ft) => (
         <div
           key={ft.id}
           className="fixed -translate-x-1/2 -translate-y-1/2 text-center font-display font-bold leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
@@ -213,34 +246,66 @@ export function GameHud({
         </div>
       ))}
 
-      {/* Live Excursion / Cuartel Patrulla Roja Phase Banner */}
+      {/* Live Excursion / Cuartel Patrulla Roja / Raid del Futuro Phase Banner */}
       {player.excursion?.active && (() => {
         const isRR = player.excursion.mode === 'red_ribbon';
+        const isRaid = player.excursion.mode === 'raid_futuro';
+        const totalZ = player.excursion.totalZones ?? 10;
+        const bossBadge = isRaid
+          ? player.excursion.phase >= totalZ
+            ? 'JEFE FINAL'
+            : player.excursion.isMiniBoss
+              ? 'MINI-JEFE'
+              : ''
+          : player.excursion.isBossPhase
+            ? 'JEFE'
+            : '';
+        const borderCls = isRaid
+          ? 'border-cyan-300/80 shadow-[0_0_24px_rgba(56,189,248,0.3)]'
+          : isRR
+            ? 'border-red-400/80'
+            : 'border-purple-400/75';
+        const titleCls = isRaid
+          ? 'text-cyan-200'
+          : isRR
+            ? 'text-red-200'
+            : 'text-purple-200';
+        const titleText = isRaid
+          ? `Raid del Futuro${player.excursion.raidDifficultyLabel ? ` (${player.excursion.raidDifficultyLabel})` : ''} · Zona ${Math.min(totalZ, player.excursion.phase)}/${totalZ}`
+          : `${isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} · Fase ${player.excursion.phase}`;
         return (
           <div
-            className={`pointer-events-auto absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border bg-slate-950/90 px-4 py-2 shadow-2xl backdrop-blur-md ${
-              isRR ? 'border-red-400/80' : 'border-purple-400/75'
-            }`}
+            className={`pointer-events-auto absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xl border bg-slate-950/92 px-4 py-2 shadow-2xl backdrop-blur-md ${borderCls}`}
           >
             <div>
-              <div
-                className={`flex items-center gap-2 font-display text-xs font-bold ${
-                  isRR ? 'text-red-200' : 'text-purple-200'
-                }`}
-              >
-                <span>
-                  {isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} · Fase {player.excursion.phase}
-                  {player.excursion.isBossPhase ? ' (JEFE)' : ''}
-                </span>
+              <div className={`flex flex-wrap items-center gap-2 font-display text-xs font-bold ${titleCls}`}>
+                <span>{titleText}</span>
+                {bossBadge && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      bossBadge === 'JEFE FINAL'
+                        ? 'bg-yellow-400/25 text-yellow-200'
+                        : 'bg-rose-500/30 text-rose-200'
+                    }`}
+                  >
+                    {bossBadge}
+                  </span>
+                )}
                 <span className="font-mono-num text-amber-300">
                   {(() => {
-                    const s = Math.max(0, Math.ceil((player.excursion.endsAt - nowEpoch) / 1000));
+                    const targetTs =
+                      isRaid && player.excursion.returnCountdownEndsAt
+                        ? player.excursion.returnCountdownEndsAt
+                        : player.excursion.endsAt;
+                    const s = Math.max(0, Math.ceil((targetTs - nowEpoch) / 1000));
                     return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
                   })()}
                 </span>
               </div>
               <div className="text-[10px] text-slate-300">
-                Enemigos: {player.excursion.enemiesRemaining}/{player.excursion.enemiesTotal} · Zeni: +{player.excursion.totalZeniEarned.toLocaleString('es-ES')}
+                {isRaid && player.excursion.completed
+                  ? '¡Raid completada! Regresando con Trunks del Futuro...'
+                  : `Enemigos: ${player.excursion.enemiesRemaining}/${player.excursion.enemiesTotal} · Zeni: +${player.excursion.totalZeniEarned.toLocaleString('es-ES')}`}
                 {(player.excursion.totalGemsEarned ?? 0) > 0
                   ? ` · Cristales: +${player.excursion.totalGemsEarned}`
                   : ''}
@@ -251,12 +316,14 @@ export function GameHud({
                 type="button"
                 onClick={onLeaveExcursion}
                 className={`rounded-lg px-3 py-1.5 font-display text-[11px] font-bold ${
-                  isRR
-                    ? 'bg-red-500 text-white hover:bg-red-400'
-                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  isRaid
+                    ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                    : isRR
+                      ? 'bg-red-500 text-white hover:bg-red-400'
+                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                 }`}
               >
-                Retirarse y Cobrar
+                {isRaid ? 'Retirarse' : 'Retirarse y Cobrar'}
               </button>
             )}
           </div>
@@ -296,7 +363,10 @@ export function GameHud({
       )}
 
       {/* TOP-LEFT: Player Status Cluster */}
-      <div className="pointer-events-auto absolute top-4 left-4 w-[278px] rounded-xl hud-surface p-3 shadow-lg">
+      <div
+        className="pointer-events-auto absolute top-4 left-4 w-[278px] origin-top-left rounded-xl hud-surface p-3 shadow-lg"
+        style={{ transform: `scale(${hudScale})`, opacity: panelOpacity }}
+      >
         <div className="flex items-baseline justify-between gap-2">
           <div className="truncate font-display text-base font-bold text-white">
             {player.clanTag && (
@@ -430,7 +500,107 @@ export function GameHud({
             {player.isTrading && <span className="text-rose-300">Comerciando</span>}
           </div>
         )}
+
+        {/* Compact Live Story Objective Tracker */}
+        {settings.showQuestTracker && (() => {
+          const sIdx = Math.min(MAIN_QUEST_CHAIN_26.length, Math.max(0, Math.round(player.storyQuestIndex ?? 0)));
+          const activeStory = MAIN_QUEST_CHAIN_26[sIdx] ?? null;
+          if (!activeStory) return null;
+          const req = getStoryQuestRequirement(activeStory);
+          const prog =
+            player.storyQuestProgress && player.storyQuestProgress.questIndex === sIdx
+              ? player.storyQuestProgress
+              : { questIndex: sIdx, kills: 0, bossKills: 0 };
+          const targetSub = SUB_ZONE_MAP[activeStory.subZoneId];
+          const inZone = Boolean(
+            player.currentSubZoneId === activeStory.subZoneId ||
+              (targetSub && player.zoneId === targetSub.zoneId),
+          );
+          const curVal =
+            req.kind === 'explore'
+              ? inZone
+                ? 1
+                : 0
+              : req.kind === 'boss'
+                ? Math.min(req.target, prog.bossKills)
+                : Math.min(req.target, prog.kills);
+          const ready = player.powerLevel >= activeStory.requiredPL && curVal >= req.target;
+          return (
+            <button
+              type="button"
+              onClick={onOpenMap}
+              className={`mt-2.5 w-full rounded-lg border px-2.5 py-2 text-left transition ${
+                ready
+                  ? 'border-emerald-400/70 bg-emerald-950/50 hover:bg-emerald-900/55'
+                  : 'border-white/10 bg-slate-950/60 hover:border-amber-400/50'
+              }`}
+              title="Abrir Mapa y Misiones de Historia"
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className={`font-display font-bold ${ready ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  #{activeStory.index} {activeStory.title}
+                </span>
+                <span className="shrink-0 font-mono-num font-bold text-white">
+                  {ready ? '¡Entregar!' : `${curVal}/${req.target}`}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10px] text-slate-300">
+                <div className="flex min-w-0 items-center gap-1">
+                  <MapPin className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
+                  <span className="truncate">
+                    {req.bossName ? `${req.bossName} · ` : ''}
+                    {req.subZoneName}
+                  </span>
+                </div>
+                {!ready && objectiveGuide && (
+                  <span
+                    className={`flex shrink-0 items-center gap-0.5 font-mono-num text-[10px] font-semibold ${
+                      objectiveGuide.kind === 'boss'
+                        ? 'text-rose-300'
+                        : objectiveGuide.kind === 'spaceship'
+                          ? 'text-amber-300'
+                          : 'text-cyan-300'
+                    }`}
+                    title={`Dirección: ${objectiveGuide.label}`}
+                  >
+                    <Navigation
+                      className="h-2.5 w-2.5 fill-current transition-transform duration-75"
+                      style={{ transform: `rotate(${Math.round(objectiveGuide.angleDeg)}deg)` }}
+                    />
+                    {objectiveGuide.distanceM}m
+                  </span>
+                )}
+              </div>
+            </button>
+          );
+        })()}
       </div>
+
+      {/* Tiny unobtrusive top-edge compass arrow (only when no banner/target occupies top-center) */}
+      {settings.showQuestTracker &&
+        objectiveGuide &&
+        !targetMob?.alive &&
+        !player.excursion?.active &&
+        !(worldEvent && worldEvent.endsAt > nowEpoch) && (
+          <div className="pointer-events-none absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2 py-0.5 opacity-85 backdrop-blur-[2px]">
+            <Navigation
+              className={`h-3 w-3 shrink-0 fill-current transition-transform duration-75 ${
+                objectiveGuide.kind === 'boss'
+                  ? 'text-rose-300'
+                  : objectiveGuide.kind === 'spaceship'
+                    ? 'text-amber-300'
+                    : 'text-cyan-300'
+              }`}
+              style={{ transform: `rotate(${Math.round(objectiveGuide.angleDeg)}deg)` }}
+            />
+            <span className="max-w-[120px] truncate text-[10px] font-medium text-slate-200">
+              {objectiveGuide.label}
+            </span>
+            <span className="font-mono-num text-[10px] text-amber-200/90">
+              {objectiveGuide.distanceM}m
+            </span>
+          </div>
+        )}
 
       {/* TOP-CENTER: Locked-on Target Bar */}
       {targetMob && targetMob.alive && (
@@ -458,7 +628,10 @@ export function GameHud({
       )}
 
       {/* TOP-RIGHT: Zone Label, 7 Dragon Balls & Minimal Utility Buttons */}
-      <div className="pointer-events-auto absolute top-4 right-4 flex flex-col items-end gap-2">
+      <div
+        className="pointer-events-auto absolute top-4 right-4 flex origin-top-right flex-col items-end gap-2"
+        style={{ transform: `scale(${hudScale})`, opacity: panelOpacity }}
+      >
         <div className="rounded-xl hud-surface px-3.5 py-2 text-right shadow-lg">
           <div className="font-display text-sm font-bold text-white">
             {SUB_ZONE_MAP[player.currentSubZoneId ?? 'aldea_aru']?.name ?? zone.name}
@@ -472,7 +645,7 @@ export function GameHud({
         </div>
 
         {/* Horario del Juego + Recompensa Diaria de 2 Cristales */}
-        {(() => {
+        {settings.showClock && (() => {
           const clk = getGameClockState(nowEpoch);
           const dailyClaimed = Boolean(
             player.dailyActivities?.dateKey === clk.dateKey &&
@@ -613,13 +786,22 @@ export function GameHud({
               type="button"
               onClick={onOpenClan}
               className="flex items-center gap-1.5 rounded-lg hud-surface px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:border-amber-400"
-              title="Panel de Clan (Tecla G)"
+              title={`Panel de Clan (Tecla ${formatKeyShort(kb.clan)})`}
             >
               <Shield className="h-3.5 w-3.5 text-amber-300" />
-              <span>Clan (G)</span>
+              <span>Clan{settings.showKeyHints ? ` (${formatKeyShort(kb.clan)})` : ''}</span>
             </button>
           )}
           <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Abrir ajustes"
+              title="Ajustes (controles, audio, interfaz y cámara)"
+              className="rounded-lg hud-surface p-1.5 text-amber-300 hover:border-amber-400"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={onToggleMute}
@@ -646,6 +828,7 @@ export function GameHud({
         </div>
 
         {/* Circular Dragon Radar */}
+        {settings.showRadar && (
         <div
           className="relative mt-1 flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/70 bg-emerald-950/75 shadow-lg backdrop-blur-sm"
           title="Radar del Dragón"
@@ -667,6 +850,7 @@ export function GameHud({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Pending Fusion Request Floating Banner */}
@@ -798,25 +982,7 @@ export function GameHud({
         </div>
       )}
 
-      {/* BOTTOM-LEFT: Compact Active Quest Tracker */}
-      {quest && (
-        <div className="absolute bottom-24 left-4 w-[250px] rounded-xl hud-surface p-3 shadow-lg">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
-            Misión Principal
-          </div>
-          <div className="mt-0.5 font-display text-sm font-semibold text-white">
-            {quest.title}
-          </div>
-          <div className="mt-1 text-[11px] leading-snug text-slate-300">
-            {player.questReadyToTurnIn
-              ? `Vuelve con ${quest.npcName} para reclamar tu recompensa.`
-              : quest.description}
-          </div>
-          <div className="font-mono-num mt-1.5 text-[11px] font-semibold text-emerald-300">
-            Progreso: {player.questProgress} / {quest.targetCount}
-          </div>
-        </div>
-      )}
+      {/* Quest tracker moved under top-left player card for cleaner layout */}
 
       {/* Nearby Interact Prompt */}
       {nearbyPrompt && (
@@ -852,8 +1018,17 @@ export function GameHud({
           onSkill={onSkill}
         />
       ) : (
-      <div className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[96vw] -translate-x-1/2 items-center gap-1.5 rounded-2xl hud-surface p-2 shadow-2xl">
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2">
+      <div
+        className="pointer-events-auto flex origin-bottom flex-wrap items-center justify-center gap-1.5 rounded-2xl hud-surface p-2 shadow-2xl"
+        style={{
+          transform: `scale(${actionBarScale})`,
+          maxWidth: `calc(96vw / ${actionBarScale})`,
+          opacity: panelOpacity,
+        }}
+      >
         {/* Core Actions */}
+        <div className="flex shrink-0 items-center gap-1.5">
         {(() => {
           const meleeRem = Math.max(0, ((player.actionCooldowns?.meleeUntil ?? 0) - now) / 1000);
           const kiRem = Math.max(0, ((player.actionCooldowns?.kiBlastUntil ?? 0) - now) / 1000);
@@ -866,8 +1041,8 @@ export function GameHud({
                 type="button"
                 onClick={onMelee}
                 disabled={meleeRem > 0}
-                className="relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400 disabled:border-white/10 disabled:opacity-75"
-                title="Golpe cuerpo a cuerpo (J)"
+                className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400 disabled:border-white/10 disabled:opacity-75"
+                title={`Golpe cuerpo a cuerpo (${formatKeyShort(kb.melee)})`}
               >
                 {meleeRem > 0 && (
                   <div
@@ -877,15 +1052,15 @@ export function GameHud({
                 )}
                 <Swords className="relative h-4 w-4 text-orange-400" />
                 <span className="relative mt-0.5 font-mono-num">
-                  {meleeRem > 0 ? `${meleeRem.toFixed(1)}` : 'J'}
+                  {meleeRem > 0 ? `${meleeRem.toFixed(1)}` : settings.showKeyHints ? formatKeyShort(kb.melee) : ''}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={onKiBlast}
                 disabled={kiRem > 0}
-                className="relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-sky-400 disabled:border-sky-900 disabled:opacity-75"
-                title={`Ráfaga Ki (${COMBAT_CONSTANTS.KI_BLAST_COST} KI · ${(COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS / 1000).toFixed(1)}s CD)`}
+                className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-sky-400 disabled:border-sky-900 disabled:opacity-75"
+                title={`Ráfaga Ki (${formatKeyShort(kb.kiBlast)} · ${COMBAT_CONSTANTS.KI_BLAST_COST} KI · ${(COMBAT_CONSTANTS.KI_BLAST_COOLDOWN_MS / 1000).toFixed(1)}s CD)`}
               >
                 {kiRem > 0 && (
                   <div
@@ -895,7 +1070,7 @@ export function GameHud({
                 )}
                 <Zap className="relative h-4 w-4 text-sky-400" />
                 <span className="relative mt-0.5 font-mono-num">
-                  {kiRem > 0 ? `${kiRem.toFixed(1)}` : 'K'}
+                  {kiRem > 0 ? `${kiRem.toFixed(1)}` : settings.showKeyHints ? formatKeyShort(kb.kiBlast) : ''}
                 </span>
               </button>
               <button
@@ -903,14 +1078,14 @@ export function GameHud({
                 onPointerDown={onChargeStart}
                 onPointerUp={onChargeEnd}
                 onPointerLeave={onChargeEnd}
-                className={`relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold transition-colors ${
+                className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold transition-colors ${
                   player.isCharging
                     ? 'border-amber-400 bg-amber-500/25 text-amber-200'
                     : chargeRem > 0
                       ? 'border-white/10 bg-slate-900/80 text-slate-400'
                       : 'border-white/15 bg-slate-900/90 text-white hover:border-amber-400'
                 }`}
-                title="Mantén C para cargar Ki y HP"
+                title={`Mantén ${formatKeyShort(kb.charge)} para cargar Ki y HP`}
               >
                 {chargeRem > 0 && !player.isCharging && (
                   <div
@@ -920,21 +1095,21 @@ export function GameHud({
                 )}
                 <Flame className="relative h-4 w-4 text-amber-400" />
                 <span className="relative mt-0.5 font-mono-num">
-                  {chargeRem > 0 && !player.isCharging ? `${chargeRem.toFixed(1)}` : 'C'}
+                  {chargeRem > 0 && !player.isCharging ? `${chargeRem.toFixed(1)}` : settings.showKeyHints ? formatKeyShort(kb.charge) : ''}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={onToggleFlight}
                 disabled={flightRem > 0}
-                className={`relative flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold ${
+                className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border text-[10px] font-semibold ${
                   player.isFlying
                     ? 'border-sky-400 bg-sky-500/25 text-sky-200'
                     : flightRem > 0
                       ? 'border-white/10 bg-slate-900/80 text-slate-400'
                       : 'border-white/15 bg-slate-900/90 text-white hover:border-sky-400'
                 }`}
-                title="Alternar Vuelo 3D (F)"
+                title={`Alternar Vuelo 3D (${formatKeyShort(kb.flight)})`}
               >
                 {flightRem > 0 && (
                   <div
@@ -944,16 +1119,18 @@ export function GameHud({
                 )}
                 <Feather className="relative h-4 w-4 text-sky-300" />
                 <span className="relative mt-0.5 font-mono-num">
-                  {flightRem > 0 ? `${flightRem.toFixed(1)}` : 'F'}
+                  {flightRem > 0 ? `${flightRem.toFixed(1)}` : settings.showKeyHints ? formatKeyShort(kb.flight) : ''}
                 </span>
               </button>
             </>
           );
         })()}
+        </div>
 
-        <div className="mx-1 h-8 w-px bg-white/15" />
+        <div className="mx-0.5 hidden h-8 w-px shrink-0 bg-white/15 md:block" />
 
         {/* NRO Skill Slots 1-9 */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
         {([1, 2, 3, 4, 5, 6, 7, 8, 9] as SkillSlot[]).map((slot) => {
           const sk = nroSkills.find((s) => s.slot === slot);
           if (!sk) return null;
@@ -963,6 +1140,8 @@ export function GameHud({
           const remSec = Math.max(0, (readyAt - now) / 1000);
           const kiCost = calcSkillKiCost(sk, Math.max(1, lv), player.stats.maxKi);
           const isTransformActive = sk.category === 'transform' && player.transformed;
+          const activeStudy = (player.learningSkills ?? []).find((l) => l.skillId === sk.id);
+          const studyRemMs = activeStudy ? Math.max(0, activeStudy.endsAt - now) : 0;
           return (
             <button
               key={slot}
@@ -972,9 +1151,11 @@ export function GameHud({
               title={
                 locked
                   ? `${sk.name} (BLOQUEADA) — Consigue su Libro en el Maestro${sk.isSecret ? ' o 99 Fragmentos de Pergamino' : ''}`
-                  : `${sk.name} Nv.${lv}: ${sk.shortDesc} (${kiCost} KI)`
+                  : activeStudy
+                    ? `${sk.name} Nv.${lv} (Estudiando Nv.${activeStudy.targetLevel}: ${formatStudyCountdown(studyRemMs)})`
+                    : `${sk.name} Nv.${lv}: ${sk.shortDesc} (${kiCost} KI)`
               }
-              className={`relative flex h-12 w-[54px] flex-col items-center justify-center overflow-hidden rounded-lg border px-1 text-center transition-colors ${
+              className={`relative flex h-12 w-[54px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border px-1 text-center transition-colors ${
                 locked
                   ? 'border-white/10 bg-slate-950/80 text-slate-500'
                   : isTransformActive
@@ -1006,6 +1187,11 @@ export function GameHud({
                   </span>
                 </>
               )}
+              {activeStudy && remSec <= 0.1 && (
+                <div className="font-mono-num absolute inset-x-0 bottom-0 bg-cyan-950/90 text-[7px] font-bold text-cyan-300">
+                  ↑{activeStudy.targetLevel} · {formatStudyCountdown(studyRemMs)}
+                </div>
+              )}
               {remSec > 0.1 && (
                 <div className="font-mono-num absolute inset-0 flex items-center justify-center bg-slate-950/80 text-xs font-bold text-amber-300">
                   {remSec.toFixed(1)}
@@ -1014,16 +1200,17 @@ export function GameHud({
             </button>
           );
         })}
+        </div>
 
-        <div className="mx-1 h-8 w-px bg-white/15" />
+        <div className="mx-0.5 hidden h-8 w-px shrink-0 bg-white/15 md:block" />
 
         {/* Senzu quick heal */}
         <button
           type="button"
           onClick={onUseSenzu}
           disabled={senzuCount <= 0}
-          title={`Usar Semilla del Ermitaño Nv.${senzuLevel} (H) — Cura Jugador y Discípulo`}
-          className="relative flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-[10px] font-semibold text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
+          title={`Usar Semilla del Ermitaño Nv.${senzuLevel} (${formatKeyShort(kb.senzu)}) — Cura Jugador y Discípulo`}
+          className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-[10px] font-semibold text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
         >
           <span className="absolute -top-1.5 -right-1 rounded bg-emerald-500 px-1 font-mono-num text-[8px] font-bold text-slate-950">
             Nv.{senzuLevel}
@@ -1031,6 +1218,7 @@ export function GameHud({
           <Heart className="h-4 w-4 text-emerald-400" />
           <span className="font-mono-num mt-0.5">{senzuCount}</span>
         </button>
+      </div>
       </div>
       )}
     </div>

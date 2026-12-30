@@ -7,17 +7,26 @@ import { GranPatriarcaModal } from './components/GranPatriarcaModal.tsx';
 import { InventoryShopModal } from './components/InventoryShopModal.tsx';
 import { MasterBooksModal } from './components/MasterBooksModal.tsx';
 import { PlayerChatPanel } from './components/PlayerChatPanel.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
+import { RaidSummaryModal } from './components/RaidSummaryModal.tsx';
 import { TowerAscentModal } from './components/TowerAscentModal.tsx';
+import { TrunksRaidModal } from './components/TrunksRaidModal.tsx';
 import { UranaiBabaModal } from './components/UranaiBabaModal.tsx';
 import { ZoneMapModal } from './components/ZoneMapModal.tsx';
 import { soundEngine } from './game/audio.ts';
 import {
+  loadGameSettings,
+  saveGameSettings,
+  type GameSettings,
+} from './shared/settings.ts';
+import {
   DragonBallEngine,
   type FloatingText,
   type NearbyPrompt,
+  type ObjectiveGuide,
 } from './game/DragonBallEngine.ts';
 import type {
   AmuletDurationKey,
@@ -29,6 +38,7 @@ import type {
   MobState,
   PlayerState,
   RaceId,
+  RaidRunSummary,
   RemotePlayerSnapshot,
   SaveSlotId,
   SkillSlot,
@@ -85,9 +95,16 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [defeated, player?.isDead]);
 
+  const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower' | 'trunks_raid' | 'settings'
   >('none');
+  const [mapViaSpaceship, setMapViaSpaceship] = useState(false);
+  const [mapInitialTab, setMapInitialTab] = useState<'map' | 'quests'>('map');
+  const [raidSummary, setRaidSummary] = useState<RaidRunSummary | null>(null);
   const [towerDeck, setTowerDeck] = useState<'ground' | 'karin' | 'kami'>('ground');
   const [overrideMaster, setOverrideMaster] = useState<{
     name: string;
@@ -102,6 +119,7 @@ export default function App() {
   });
   const [socialTab, setSocialTab] = useState<'party' | 'clan' | 'tournament' | 'trade'>('party');
   const [radarBalls, setRadarBalls] = useState<Array<{ dx: number; dz: number; star: number }>>([]);
+  const [objectiveGuide, setObjectiveGuide] = useState<ObjectiveGuide | null>(null);
   const [selectedRemote, setSelectedRemote] = useState<{ snap: RemotePlayerSnapshot; x: number; y: number } | null>(null);
   const [pendingFusionRequests, setPendingFusionRequests] = useState<FusionRequestState[]>([]);
   const [dialogue, setDialogue] = useState<{ npc: string; text: string } | null>(null);
@@ -157,7 +175,11 @@ export default function App() {
       onDefeated: (d) => setDefeated(d),
       onToggleInventory: () =>
         setActiveModal((cur) => (cur === 'bag' ? 'none' : 'bag')),
-      onOpenMap: () => setActiveModal('map'),
+      onOpenMap: () => {
+        setMapViaSpaceship(true);
+        setMapInitialTab('map');
+        setActiveModal('map');
+      },
       onOpenWish: () => setActiveModal('wish'),
       onOpenGranPatriarca: () => setActiveModal('gran_patriarca'),
       onOpenClan: () => {
@@ -171,6 +193,8 @@ export default function App() {
       onOpenAdventures: () => setActiveModal((cur) => (cur === 'activities' ? 'none' : 'activities')),
       onOpenUranaiBaba: () => setActiveModal((cur) => (cur === 'uranai_baba' ? 'none' : 'uranai_baba')),
       onOpenKarinTower: () => setActiveModal((cur) => (cur === 'karin_tower' ? 'none' : 'karin_tower')),
+      onOpenTrunksRaid: () => setActiveModal((cur) => (cur === 'trunks_raid' ? 'none' : 'trunks_raid')),
+      onRaidSummary: (summary) => setRaidSummary(summary),
       onTowerDeckChange: (d) => setTowerDeck(d),
       onTimeChamberReward: (ev) =>
         setTimeChamberTotals((cur) => ({
@@ -181,6 +205,7 @@ export default function App() {
         })),
       onSelectRemotePlayer: (snap, x, y) => setSelectedRemote({ snap, x, y }),
       onRadarBalls: (dots) => setRadarBalls(dots),
+      onObjectiveGuide: (g) => setObjectiveGuide(g),
       onZoneTransition: (zoneName) => setZoneTransition(zoneName),
       onWorldEvent: (ev) => setWorldEvent(ev),
       onCastLock: (st) => setCastLock(st),
@@ -211,6 +236,7 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    engine.applySettings(settingsRef.current);
 
     const onEsc = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -228,6 +254,11 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    saveGameSettings(settings);
+    engineRef.current?.applySettings(settings);
+  }, [settings]);
 
   const handleSelectRace = (race: RaceId) => {
     setSelectedRace(race);
@@ -315,6 +346,8 @@ export default function App() {
     } else if (nearbyPrompt.kind === 'altar') {
       setActiveModal('wish');
     } else if (nearbyPrompt.kind === 'spaceship') {
+      setMapViaSpaceship(true);
+      setMapInitialTab('map');
       setActiveModal('map');
     } else if (nearbyPrompt.kind === 'npc') {
       void engineRef.current?.interactNpc();
@@ -324,6 +357,8 @@ export default function App() {
       setActiveModal('uranai_baba');
     } else if (nearbyPrompt.kind === 'karin_tower') {
       setActiveModal('karin_tower');
+    } else if (nearbyPrompt.kind === 'trunks_raid') {
+      setActiveModal('trunks_raid');
     } else if (nearbyPrompt.kind === 'master_override' && nearbyPrompt.masterInfo) {
       setOverrideMaster(nearbyPrompt.masterInfo);
       setActiveModal('master');
@@ -366,7 +401,11 @@ export default function App() {
           onlineCount={onlineCount}
           muted={muted}
           worldEvent={worldEvent}
+          settings={settings}
           onToggleMute={handleToggleMute}
+          onOpenSettings={() =>
+            setActiveModal(activeModal === 'settings' ? 'none' : 'settings')
+          }
           mobileMode={mobileMode}
           onToggleMobileMode={handleToggleMobileMode}
           onMobileMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
@@ -388,6 +427,11 @@ export default function App() {
             setSocialTab('clan');
             setActiveModal(activeModal === 'social' && socialTab === 'clan' ? 'none' : 'social');
           }}
+          onOpenMap={() => {
+            setMapViaSpaceship(false);
+            setMapInitialTab('quests');
+            setActiveModal(activeModal === 'map' && !mapViaSpaceship ? 'none' : 'map');
+          }}
           onMelee={() => void engineRef.current?.triggerMelee()}
           onKiBlast={() => void engineRef.current?.triggerKiBlast()}
           onChargeStart={() => engineRef.current?.setCharging(true)}
@@ -398,6 +442,7 @@ export default function App() {
           onInteractPrompt={handleInteractPrompt}
           onLeaveExcursion={() => void engineRef.current?.leaveExcursion()}
           radarBalls={radarBalls}
+          objectiveGuide={objectiveGuide}
           pendingFusionRequests={pendingFusionRequests}
           onRespondFusion={(requestId, accept) => {
             void handleServerAction('/api/fusion/respond', {
@@ -443,6 +488,9 @@ export default function App() {
           currentZoneId={player.zoneId}
           hasClan={Boolean(player.clanId)}
           mobileMode={mobileMode}
+          chatScale={settings.chatScale}
+          panelOpacity={settings.panelOpacity}
+          chatKey={settings.keybinds.chat}
           onSend={(channel, text) => engineRef.current?.sendChat(channel, text) ?? false}
         />
       )}
@@ -606,6 +654,8 @@ export default function App() {
       {activeModal === 'map' && player && (
         <ZoneMapModal
           player={player}
+          viaSpaceship={mapViaSpaceship}
+          initialTab={mapInitialTab}
           onTravelSubZone={(subZoneId) => void engineRef.current?.travelSubZone(subZoneId)}
           onCompleteStoryQuest={async () =>
             (await engineRef.current?.completeStoryQuest()) ?? { ok: false }
@@ -616,7 +666,10 @@ export default function App() {
           onCompleteBounty={async (bountyId) =>
             (await engineRef.current?.completeBounty(bountyId)) ?? { ok: false }
           }
-          onClose={() => setActiveModal('none')}
+          onClose={() => {
+            setMapViaSpaceship(false);
+            setActiveModal('none');
+          }}
         />
       )}
 
@@ -713,6 +766,37 @@ export default function App() {
             await engineRef.current?.travelSubZone('planeta_kaiosama', true);
           }}
           onDescendGround={() => engineRef.current?.ascendTowerDeck('ground')}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'trunks_raid' && player && (
+        <TrunksRaidModal
+          player={player}
+          onEnterRaid={async (difficulty) =>
+            (await engineRef.current?.enterFutureRaid(difficulty)) ?? false
+          }
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {raidSummary && player && (
+        <RaidSummaryModal
+          summary={raidSummary}
+          stillInsideRaid={player.zoneId === 'raid_futuro'}
+          onReturnNow={() => void engineRef.current?.leaveExcursion()}
+          onClose={() => setRaidSummary(null)}
+        />
+      )}
+
+      {activeModal === 'settings' && (
+        <SettingsModal
+          settings={settings}
+          muted={muted}
+          mobileMode={mobileMode}
+          onChange={setSettings}
+          onToggleMute={handleToggleMute}
+          onToggleMobileMode={handleToggleMobileMode}
           onClose={() => setActiveModal('none')}
         />
       )}
