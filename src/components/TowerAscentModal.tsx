@@ -1,4 +1,4 @@
-import { ArrowDown, Cloud, Crown, Sparkles, X } from 'lucide-react';
+import { ArrowDown, Cloud, Crown, Lock, Sparkles, X } from 'lucide-react';
 import type { PlayerState } from '../shared/types.ts';
 
 interface TowerAscentModalProps {
@@ -23,6 +23,7 @@ export function TowerAscentModal({
   onClose,
 }: TowerAscentModalProps) {
   const canKaiosama = player.powerLevel >= 3500;
+  const timeChamberUnlocked = Boolean(player.timeChamberUnlocked);
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]">
@@ -103,30 +104,52 @@ export function TowerAscentModal({
           </div>
 
           {/* Habitación del Tiempo (AFK sin combate) */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-cyan-300/40 bg-slate-950/75 p-4">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${
+              timeChamberUnlocked
+                ? 'border-cyan-300/40 bg-slate-950/75'
+                : 'border-red-400/35 bg-slate-950/80'
+            }`}
+          >
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-cyan-200" />
+              <div className="flex flex-wrap items-center gap-2">
+                {timeChamberUnlocked ? (
+                  <Sparkles className="h-4 w-4 text-cyan-200" />
+                ) : (
+                  <Lock className="h-4 w-4 text-red-300" />
+                )}
                 <span className="font-display text-sm font-bold text-white">
                   Habitación del Tiempo (AFK)
                 </span>
-                <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
-                  Sin combate
-                </span>
+                {timeChamberUnlocked ? (
+                  <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                    Desbloqueada
+                  </span>
+                ) : (
+                  <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                    Vence a Mr. Popo
+                  </span>
+                )}
               </div>
               <p className="mt-1 text-xs text-slate-300">
-                Zona de entrenamiento pasivo dentro del Palacio de Kamisama. Gana Poder, Potencial y Zeni de forma moderada (sin drops de equipamiento).
+                {timeChamberUnlocked
+                  ? 'Zona de entrenamiento pasivo dentro del Palacio de Kamisama. Gana Poder, Potencial y Zeni de forma moderada (sin drops de equipamiento).'
+                  : 'Bloqueada. Sube al Palacio de Kamisama, habla con Kaiosama y elige pelear con Mr. Popo para desbloquearla.'}
               </p>
             </div>
             <button
               type="button"
               onClick={async () => {
                 await onEnterTimeChamber();
-                onClose();
+                if (timeChamberUnlocked) onClose();
               }}
-              className="shrink-0 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-300 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110"
+              className={`shrink-0 rounded-xl px-4 py-2 font-display text-xs font-bold shadow transition hover:brightness-110 ${
+                timeChamberUnlocked
+                  ? 'bg-gradient-to-r from-cyan-400 to-sky-300 text-slate-950'
+                  : 'border border-red-400/40 bg-slate-800 text-red-200'
+              }`}
             >
-              Entrar
+              {timeChamberUnlocked ? 'Entrar' : 'Bloqueada'}
             </button>
           </div>
 

@@ -90,8 +90,11 @@ import {
   RARITY_ORDER,
   normalizeRarity,
   RED_RIBBON_CONSTANTS,
+  ARU_SENZU_PLANT_POS,
+  BROLY_EVENT_CONSTANTS,
   SENZU_LEVEL_TABLE,
   SENZU_MAX_LEVEL,
+  SENZU_SPROUT_INTERVAL_MS,
   SOCIAL_CONSTANTS,
   STAR_UPGRADE_TABLE,
   SUPER_BOSS_CONSTANTS,
@@ -102,6 +105,7 @@ import {
   ZONES,
   ZONE_ORDER,
   ZONE_PROGRESSION_SCALE,
+  formatSenzuDuration,
   getDiscipleSkillsForRace,
   getDiscipleXpToNext,
   getExcursionOddsForPhase,
@@ -114,12 +118,14 @@ import {
   hasActiveAmulet,
   isPlayerSkillUnlocked,
   rollEquipmentMeta,
+  syncSenzuPlantState,
 } from '../src/shared/gameConfig.ts';
 import {
   AI_OPTIMIZATION_CONSTANTS,
   BOUNTY_COOLDOWN_MS,
   LOOT_TABLE_CONFIG,
   MAIN_QUEST_CHAIN_26,
+  REGIONAL_BOSSES,
   REGIONAL_BOSS_MAP,
   REPEATABLE_BOUNTIES,
   SUB_ZONE_MAP,
@@ -194,8 +200,14 @@ export class AuthoritativeGameServer {
   private mobBroadcastCounter = 0;
   private nextDragonBallWaveAt = 0;
   private nextBossSpecialAt = new Map<string, number>();
+  private bossTauntState = new Map<
+    string,
+    { targetId: string; startedAt: number; stage: number; provoked?: boolean; bubbleClearAt?: number }
+  >();
   private nextSuperBossAt = Date.now() + SUPER_BOSS_CONSTANTS.FIRST_SPAWN_DELAY_MS;
   private activeSuperBossId: string | null = null;
+  private activeBrolyId: string | null = null;
+  private nextBrolySpawnAt = 0;
   private mobLastHitAt = new Map<string, number>();
   private clans = new Map<string, ClanState>();
   private parties = new Map<string, PartyState>();
@@ -266,6 +278,7 @@ export class AuthoritativeGameServer {
   constructor() {
     this.initZones();
     this.spawnDragonBallWave(false);
+    this.spawnBrolyBase(false);
     this.seedDefaultClan();
   }
 
@@ -497,47 +510,97 @@ export class AuthoritativeGameServer {
       this.lootByZone.set(zoneId, []);
       this.dragonBallsByZone.set(zoneId, []);
     }
+
+    // Spawn permanente de los 9 Jefes de Historia / Misiones en su sub-zona exacta (respawn 40s)
+    for (const bossDef of REGIONAL_BOSSES) {
+      const sz = SUB_ZONE_MAP[bossDef.subZoneId];
+      if (!sz) continue;
+      const zoneId = sz.zoneId;
+      const tpl = MOB_TEMPLATES[bossDef.id];
+      if (!tpl) continue;
+      const zone = ZONES[zoneId];
+      const spawnX = Math.max(-20, Math.min(20, (zone.npc.position.x > 0 ? -16 : 16)));
+      const spawnZ = Math.max(-zone.radius + 20, -24);
+      const groundY = getGroundHeight(spawnX, spawnZ, zoneId);
+      const list = this.mobsByZone.get(zoneId) ?? [];
+      list.push({
+        instanceId: `story_boss_${bossDef.id}`,
+        templateId: bossDef.id,
+        zoneId,
+        name: bossDef.name,
+        archetype: 'boss',
+        position: { x: spawnX, y: groundY, z: spawnZ },
+        spawnPos: { x: spawnX, y: groundY, z: spawnZ },
+        patrolTarget: { x: spawnX, y: groundY, z: spawnZ },
+        rotationY: 0,
+        hp: bossDef.hp,
+        maxHp: bossDef.hp,
+        attack: bossDef.attack,
+        defense: tpl.defense,
+        alive: true,
+        respawnAt: 0,
+        targetPlayerId: null,
+        aiState: 'patrol',
+        windupUntil: 0,
+        stunnedUntil: 0,
+        nextAttackAt: 0,
+        scale: tpl.scale,
+        baseScale: tpl.scale,
+        primaryColor: tpl.primaryColor,
+        accentColor: tpl.accentColor,
+        hitFlashUntil: 0,
+        isSuperVariant: false,
+        isStoryBoss: true,
+        regionalBossId: bossDef.id,
+        regionalSubZoneId: bossDef.subZoneId,
+        aggroAlertProgress: 0,
+        aggroDialogStage: 0,
+        aggroDialogText: undefined,
+      });
+      this.mobsByZone.set(zoneId, list);
+    }
   }
 
   private spawnDragonBallWave(announce = true): void {
-    const spots: Array<{ zoneId: ZoneId; x: number; z: number }> = [
-      { zoneId: 'pueblo_aru', x: 26, z: 2 },
-      { zoneId: 'pueblo_aru', x: -24, z: -8 },
-      { zoneId: 'montana_paozu', x: 28, z: 18 },
-      { zoneId: 'planeta_namek', x: 28, z: 24 },
-      { zoneId: 'planeta_namek', x: -26, z: -12 },
-      { zoneId: 'planeta_yardrat', x: 22, z: 16 },
-      { zoneId: 'yermo_guerreros', x: -24, z: 18 },
-    ];
     for (const z of ZONE_ORDER) this.dragonBallsByZone.set(z, []);
-    // Rebalanceado: cada esfera tiene 45% de manifestarse por oleada (mínimo 2 por oleada)
-    const spawnedStars: number[] = [];
-    const candidateStars = [1, 2, 3, 4, 5, 6, 7].sort(() => Math.random() - 0.5);
-    for (const star of candidateStars) {
-      if (
-        Math.random() < EXCURSION_CONSTANTS.DRAGON_BALL_WORLD_SPAWN_CHANCE ||
-        spawnedStars.length < EXCURSION_CONSTANTS.DRAGON_BALL_WORLD_MIN_SPAWN
-      ) {
-        spawnedStars.push(star);
+    // Solo las esferas 1★ a 5★ aparecen en los planetas; 6★ y 7★ son exclusivas del Cuartel Patrulla Roja.
+    // Cada 30 min aparecen SIEMPRE las 5 esferas distribuidas en diferentes planetas aleatorios.
+    const stars = [1, 2, 3, 4, 5];
+    const shuffledZones = [...ZONE_ORDER].sort(() => Math.random() - 0.5);
+    const now = Date.now();
+    for (let i = 0; i < stars.length; i++) {
+      const star = stars[i];
+      const zoneId = shuffledZones[i % shuffledZones.length];
+      const zone = ZONES[zoneId];
+      // Elegir una posición aleatoria despejada dentro del radio del planeta lejos del spawn/NPC/nave
+      let px = 0;
+      let pz = 0;
+      const minR = 16;
+      const maxR = Math.max(minR + 10, Math.min(zone.radius - 14, 56));
+      for (let attempt = 0; attempt < 18; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = minR + Math.random() * (maxR - minR);
+        const cx = Math.cos(angle) * dist;
+        const cz = Math.sin(angle) * dist;
+        const farSpawn = Math.hypot(cx - zone.spawnPoint.x, cz - zone.spawnPoint.z) > 12;
+        const farShip = Math.hypot(cx - zone.spaceshipPos.x, cz - zone.spaceshipPos.z) > 10;
+        const farNpc = Math.hypot(cx - zone.npc.position.x, cz - zone.npc.position.z) > 10;
+        const farAltar = !zone.altarPos || Math.hypot(cx - zone.altarPos.x, cz - zone.altarPos.z) > 12;
+        px = cx;
+        pz = cz;
+        if (farSpawn && farShip && farNpc && farAltar) break;
       }
-    }
-    for (const star of spawnedStars) {
-      const s = spots[star - 1];
-      const jitterX = (Math.random() - 0.5) * 6;
-      const jitterZ = (Math.random() - 0.5) * 6;
-      const px = s.x + jitterX;
-      const pz = s.z + jitterZ;
-      const gy = getGroundHeight(px, pz, s.zoneId);
-      const list = this.dragonBallsByZone.get(s.zoneId) ?? [];
+      const gy = getGroundHeight(px, pz, zoneId);
+      const list = this.dragonBallsByZone.get(zoneId) ?? [];
       list.push({
-        id: `db_${star}_${Date.now()}`,
+        id: `db_${star}_${now}_${i}`,
         star,
-        zoneId: s.zoneId,
+        zoneId,
         position: { x: px, y: gy + 0.9, z: pz },
       });
-      this.dragonBallsByZone.set(s.zoneId, list);
+      this.dragonBallsByZone.set(zoneId, list);
     }
-    this.nextDragonBallWaveAt = Date.now() + COMBAT_CONSTANTS.DRAGON_BALL_RESPAWN_MS;
+    this.nextDragonBallWaveAt = now + COMBAT_CONSTANTS.DRAGON_BALL_RESPAWN_MS;
     for (const z of ZONE_ORDER) {
       this.broadcastToZone(z, {
         type: 'dragon_balls_updated',
@@ -547,7 +610,8 @@ export class AuthoritativeGameServer {
     if (announce) {
       this.broadcastGlobal({
         type: 'global_announcement',
-        message: '¡Las 7 Esferas del Dragón han reaparecido en los planetas!',
+        message:
+          '¡Las 5 Esferas del Dragón (1★–5★) han reaparecido en diferentes planetas! Las 6★ y 7★ se obtienen en el Cuartel Patrulla Roja.',
         tone: 'dragon',
       });
     }
@@ -978,6 +1042,11 @@ export class AuthoritativeGameServer {
       })(),
       dailyActivities: this.ensureDailyActivities(input.savedState?.dailyActivities),
       senzuLevel: clamp(Math.round(input.savedState?.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL),
+      senzuPlant: syncSenzuPlantState(
+        input.savedState?.senzuPlant,
+        input.savedState?.senzuLevel,
+        Date.now(),
+      ).plant,
       activeAmulets: this.sanitizeActiveAmulets(input.savedState?.activeAmulets),
       currentSubZoneId:
         typeof input.savedState?.currentSubZoneId === 'string' &&
@@ -1302,6 +1371,9 @@ export class AuthoritativeGameServer {
           }
         : this.ensureDailyActivities(),
       senzuLevel: clamp(Math.round(p.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL),
+      senzuPlant: p.senzuPlant
+        ? { ...p.senzuPlant }
+        : syncSenzuPlantState(undefined, p.senzuLevel, Date.now()).plant,
       activeAmulets: p.activeAmulets ? { ...p.activeAmulets } : {},
       currentSubZoneId: p.currentSubZoneId ?? 'aldea_aru',
       gems: Math.max(0, Math.round(p.gems ?? 0)),
@@ -2715,6 +2787,18 @@ export class AuthoritativeGameServer {
     mob.targetPlayerId = player.id;
     mob.hitFlashUntil = now + 180;
     this.mobLastHitAt.set(mob.instanceId, now);
+    if (mob.isStoryBoss) {
+      this.bossTauntState.set(mob.instanceId, {
+        targetId: player.id,
+        startedAt: now - 4000,
+        stage: 3,
+        provoked: true,
+        bubbleClearAt: now + 2600,
+      });
+      mob.aggroDialogStage = 3;
+      mob.aggroAlertProgress = 1;
+      mob.aggroDialogText = 'Te matare!!!!';
+    }
     if (mob.aiState === 'patrol') mob.aiState = 'chase';
 
     // Kaioken drains HP & Ki per hit performed
@@ -2764,9 +2848,23 @@ export class AuthoritativeGameServer {
     if (mob.hp <= 0) {
       const tpl = MOB_TEMPLATES[mob.templateId];
       mob.alive = false;
-      mob.respawnAt = mob.isEventMob ? now + 999_999_999 : now + tpl.respawnMs;
+      mob.respawnAt =
+        mob.isEventMob ||
+        mob.isPopoTrialBoss ||
+        mob.templateId === 'broly_base' ||
+        mob.templateId === 'super_broly_ssj'
+          ? now + 999_999_999
+          : mob.isStoryBoss
+            ? now + 40_000
+            : now + tpl.respawnMs;
       mob.targetPlayerId = null;
       mob.aiState = 'patrol';
+      if (mob.isStoryBoss) {
+        this.bossTauntState.delete(mob.instanceId);
+        mob.aggroDialogStage = 0;
+        mob.aggroAlertProgress = 0;
+        mob.aggroDialogText = undefined;
+      }
       player.kills += 1;
       this.recordDailyProgress(player, 'kills', 1);
       this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
@@ -2832,30 +2930,11 @@ export class AuthoritativeGameServer {
         this.pushSelfSync(player, `¡Obtuviste +1 Cristal Divino raro de ${mob.name}!`);
       }
 
-      // Unlock Disciple automatically upon defeating Super Broly SSJ (Planeta Namek) or random Super Broly
-      if (
-        (mob.templateId === 'super_broly_ssj' || mob.templateId === 'super_broly') &&
-        !player.disciple.unlocked
-      ) {
-        player.disciple.unlocked = true;
-        player.disciple.alive = true;
-        player.disciple.respawnAt = 0;
-        player.disciple.stats.hp = player.disciple.stats.maxHp;
-        player.disciple.stats.ki = player.disciple.stats.maxKi;
-        player.disciple.position = {
-          x: player.position.x + 3.0,
-          y: player.position.y,
-          z: player.position.z + 0.8,
-        };
-        this.pushSelfSync(
-          player,
-          `¡Has derrotado a ${mob.name}! ¡Tu Discípulo (Đệ Tử) se ha activado automáticamente!`,
-        );
-        this.broadcastGlobal({
-          type: 'global_announcement',
-          message: `¡${player.name} derrotó a ${mob.name} en Planeta Namek y despertó a su Discípulo!`,
-          tone: 'boss',
-        });
+      // Broly 2-phase event (Base -> Super Saiyajin -> unlocks Disciple + 40 min respawn)
+      const isBrolyPhase =
+        mob.templateId === 'broly_base' || mob.templateId === 'super_broly_ssj';
+      if (isBrolyPhase) {
+        this.handleBrolyDefeated(player, mob, now);
       }
 
       // Boss shared rewards + rare Saiyan Armor (35%) + missing Dragon Ball (40%)
@@ -2864,7 +2943,11 @@ export class AuthoritativeGameServer {
       const isExcursionMob = Boolean(mob.excursionOwnerId);
       const exc = isExcursionMob && player.excursion?.active ? player.excursion : null;
 
-      if (tpl.archetype === 'boss' && !isExcursionMob) {
+      if (mob.isPopoTrialBoss) {
+        this.handlePopoTrialDefeated(player, mob);
+      }
+
+      if (tpl.archetype === 'boss' && !isExcursionMob && !mob.isPopoTrialBoss && !isBrolyPhase) {
         const ledger = this.bossDamageLedger.get(mob.instanceId);
         let topWinner = player;
         let topDamage = -1;
@@ -2956,7 +3039,6 @@ export class AuthoritativeGameServer {
           { id: 'botas_gravedad', label: 'Botas de Gravedad', amount: 1 },
           { id: 'guantes_ki', label: 'Guantes de Ki', amount: 1 },
           { id: 'piedra_mejora', label: 'Piedra de Mejora', amount: 3 },
-          { id: 'senzu', label: 'Semilla del Ermitaño', amount: 2 },
           { id: 'esfera_fragmento', label: 'Fragmento de Esfera', amount: 1 },
         ];
         const shuffled = rarePool.sort(() => Math.random() - 0.5).slice(0, 3);
@@ -2976,7 +3058,7 @@ export class AuthoritativeGameServer {
             ownerId: protectedOwnerId,
             ownerName: protectedOwnerName,
             protectedUntil,
-            rarityTier: r.id === 'piedra_mejora' || r.id === 'senzu' ? 'rare' : 'legendary',
+            rarityTier: r.id === 'piedra_mejora' ? 'rare' : 'legendary',
           };
           zoneLoot.push(drop);
           loot.push(drop);
@@ -3017,24 +3099,7 @@ export class AuthoritativeGameServer {
       zoneLoot.push(zeniDrop);
       loot.push(zeniDrop);
 
-      if (Math.random() * 100 < EXCURSION_CONSTANTS.NORMAL_SENZU_DROP_PCT) {
-        const senzuDrop: LootDrop = {
-          id: `loot_${crypto.randomBytes(4).toString('hex')}`,
-          zoneId: player.zoneId,
-          kind: 'senzu',
-          label: 'Semilla del Ermitaño',
-          amount: 1,
-          position: {
-            x: mob.position.x + (Math.random() - 0.5) * 2.4,
-            y: mob.position.y + 0.6,
-            z: mob.position.z + (Math.random() - 0.5) * 2.4,
-          },
-          createdAt: now,
-          excursionOwnerId: mob.excursionOwnerId,
-        };
-        zoneLoot.push(senzuDrop);
-        loot.push(senzuDrop);
-      }
+      // Las Semillas del Ermitaño ya no caen de enemigos: se recogen en la Planta Senzu de Aldea Aru.
 
       if (isExcursionMob && exc) {
         const isRR = exc.mode === 'red_ribbon';
@@ -3196,6 +3261,7 @@ export class AuthoritativeGameServer {
               this.grantRandomMissingDragonBall(
                 player,
                 `${isRR ? 'Cuartel Patrulla Roja' : 'Excursión'} Fase ${exc.phase}`,
+                isRR,
               );
             }
             const keyChance = isRR
@@ -3719,39 +3785,103 @@ export class AuthoritativeGameServer {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, message: 'Jugador no encontrado.' };
     const zone = ZONES[player.zoneId];
+    const completedMessages: string[] = [];
+    let completedAny = false;
+
+    // 1. Check & complete active starter/guide mission (QUEST_CHAIN)
     const q = QUEST_CHAIN[player.questIndex];
-    if (!q) {
+    if (q) {
+      if (q.objectiveType === 'talk' && q.npcZoneId === player.zoneId && !player.questReadyToTurnIn) {
+        player.questProgress = 1;
+        player.questReadyToTurnIn = true;
+      }
+      this.checkQuestAutoProgress(player);
+      if (player.questReadyToTurnIn) {
+        this.addPlayerPower(player, q.rewardPL);
+        player.potentialPoints += q.rewardPotential;
+        player.zeni += q.rewardZeni;
+        const senzu = player.inventory.find((i) => i.id === 'senzu');
+        if (senzu) senzu.count += q.rewardSenzu;
+        player.questIndex += 1;
+        player.questProgress = 0;
+        player.questReadyToTurnIn = false;
+        this.recordDailyProgress(player, 'quests', 1);
+        player.stats.hp = player.stats.maxHp;
+        player.stats.ki = player.stats.maxKi;
+        this.checkQuestAutoProgress(player);
+        completedAny = true;
+        completedMessages.push(
+          `${q.dialogueComplete} (+${q.rewardPL} Poder, +${q.rewardPotential} Potencial, +${q.rewardZeni} Zeni)`,
+        );
+      }
+    }
+
+    // 2. Check & complete active Main Story mission (MAIN_QUEST_CHAIN_26) directly at the zone NPC
+    const sIdx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
+    const sq = MAIN_QUEST_CHAIN_26[sIdx];
+    let storyHint = '';
+    if (sq) {
+      const sReq = getStoryQuestRequirement(sq);
+      const targetSub = SUB_ZONE_MAP[sq.subZoneId];
+      const inTargetZone = Boolean(
+        player.currentSubZoneId === sq.subZoneId ||
+          (targetSub && player.zoneId === targetSub.zoneId),
+      );
+      if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== sIdx) {
+        player.storyQuestProgress = { questIndex: sIdx, kills: 0, bossKills: 0 };
+      }
+      const curVal =
+        sReq.kind === 'explore'
+          ? inTargetZone
+            ? 1
+            : 0
+          : sReq.kind === 'boss'
+            ? player.storyQuestProgress.bossKills
+            : player.storyQuestProgress.kills;
+      const meetsPL = player.powerLevel >= sq.requiredPL;
+
+      if (curVal >= sReq.target && meetsPL) {
+        if (inTargetZone) {
+          const res = this.completeStoryQuest(playerId);
+          if (res.ok && res.message) {
+            completedAny = true;
+            completedMessages.push(res.message);
+          }
+        } else {
+          storyHint = `Tu misión #${sq.index} "${sq.title}" está lista. Ve con ${sq.npcName} en ${sReq.subZoneName} (${sReq.regionName}) para entregarla.`;
+        }
+      } else if (curVal >= sReq.target && !meetsPL) {
+        storyHint = `Misión #${sq.index} "${sq.title}": necesitas alcanzar ${sq.requiredPL.toLocaleString('es-ES')} PL (tienes ${player.powerLevel.toLocaleString('es-ES')}) para entregarla.`;
+      } else {
+        storyHint = `Historia #${sq.index} "${sq.title}": ${sReq.label} (${Math.min(sReq.target, curVal)}/${sReq.target}).`;
+      }
+    }
+
+    const npcSpeaker = player.currentSubZoneId === 'torre_karin' ? 'Maestro Karin' : zone.npc.name;
+
+    if (completedAny) {
       return {
         ok: true,
-        message: `${zone.npc.name}: ¡Has completado todas las misiones! Sigue entrenando tu Poder.`,
+        completed: true,
+        message: `${npcSpeaker}: ${completedMessages.join(' | ')}`,
         player: this.clonePlayer(player),
       };
     }
 
-    if (q.objectiveType === 'talk' && q.npcZoneId === player.zoneId && !player.questReadyToTurnIn) {
-      player.questProgress = 1;
-      player.questReadyToTurnIn = true;
-    }
-
-    this.checkQuestAutoProgress(player);
-
-    if (player.questReadyToTurnIn) {
-      this.addPlayerPower(player, q.rewardPL);
-      player.potentialPoints += q.rewardPotential;
-      player.zeni += q.rewardZeni;
-      const senzu = player.inventory.find((i) => i.id === 'senzu');
-      if (senzu) senzu.count += q.rewardSenzu;
-      player.questIndex += 1;
-      player.questProgress = 0;
-      player.questReadyToTurnIn = false;
-      this.recordDailyProgress(player, 'quests', 1);
-      player.stats.hp = player.stats.maxHp;
-      player.stats.ki = player.stats.maxKi;
-      this.checkQuestAutoProgress(player);
+    if (storyHint) {
+      const base = q ? `${q.dialogueStart} ` : '';
       return {
         ok: true,
-        completed: true,
-        message: `${zone.npc.name}: ${q.dialogueComplete} (+${q.rewardPL} Poder, +${q.rewardPotential} Potencial, +${q.rewardZeni} Zeni)`,
+        completed: false,
+        message: `${npcSpeaker}: ${base}${storyHint}`,
+        player: this.clonePlayer(player),
+      };
+    }
+
+    if (!q) {
+      return {
+        ok: true,
+        message: `${npcSpeaker}: ¡Has completado todas las misiones! Sigue entrenando tu Poder.`,
         player: this.clonePlayer(player),
       };
     }
@@ -3759,7 +3889,7 @@ export class AuthoritativeGameServer {
     return {
       ok: true,
       completed: false,
-      message: `${zone.npc.name}: ${q.dialogueStart}`,
+      message: `${npcSpeaker}: ${q.dialogueStart}`,
       player: this.clonePlayer(player),
     };
   }
@@ -3814,13 +3944,24 @@ export class AuthoritativeGameServer {
     }
   }
 
-  private grantRandomMissingDragonBall(player: PlayerState, sourceLabel: string): number | null {
-    const missing: number[] = [];
-    for (let s = 1; s <= 7; s++) {
-      if (!player.dragonBalls.includes(s)) missing.push(s);
+  private grantRandomMissingDragonBall(
+    player: PlayerState,
+    sourceLabel: string,
+    allowStars67 = false,
+  ): number | null {
+    // Las esferas 6★ y 7★ son exclusivas del Cuartel Patrulla Roja
+    const maxStar = allowStars67 ? 7 : 5;
+    const missingExclusive: number[] = [];
+    const missingPool: number[] = [];
+    for (let s = 1; s <= maxStar; s++) {
+      if (!player.dragonBalls.includes(s)) {
+        missingPool.push(s);
+        if (allowStars67 && s >= 6) missingExclusive.push(s);
+      }
     }
-    if (missing.length === 0) return null;
-    const star = missing[Math.floor(Math.random() * missing.length)];
+    const pickFrom = missingExclusive.length > 0 ? missingExclusive : missingPool;
+    if (pickFrom.length === 0) return null;
+    const star = pickFrom[Math.floor(Math.random() * pickFrom.length)];
     player.dragonBalls = [...player.dragonBalls, star].sort((a, b) => a - b);
     player.dragonBallsCollected += 1;
     this.broadcastGlobal({
@@ -4025,6 +4166,12 @@ export class AuthoritativeGameServer {
   ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.zoneId !== 'pueblo_aru' || (player.currentSubZoneId ?? 'aldea_aru') !== 'aldea_aru') {
+      return {
+        ok: false,
+        reason: 'El Altar del Dragón solo se encuentra en Aldea Aru. Ve allí para invocar a Shenlong.',
+      };
+    }
     const now = Date.now();
     if ((player.dragonSummonCooldownUntil ?? 0) > now) {
       const mins = Math.max(1, Math.ceil(((player.dragonSummonCooldownUntil ?? 0) - now) / 60_000));
@@ -4037,8 +4184,7 @@ export class AuthoritativeGameServer {
       };
     }
 
-    const isPorunga = player.zoneId === 'planeta_namek';
-    const maxWishes = isPorunga ? 2 : 1;
+    const maxWishes = 1;
     const requested: WishId[] = Array.isArray(wishIds) && wishIds.length > 0
       ? wishIds.slice(0, maxWishes)
       : [wishId];
@@ -4047,14 +4193,14 @@ export class AuthoritativeGameServer {
         return { ok: false, reason: 'Deseo inválido.' };
       }
     }
-    const scale = isPorunga ? 0.7 : 1.0;
+    const scale = 1.0;
 
     // Consume all 7 unique stars atomically & start 2h cooldown
     player.dragonBalls = [];
     player.dragonSummonCooldownUntil = now + DRAGON_SUMMON_COOLDOWN_MS;
 
     const messages: string[] = [];
-    const dragonName = isPorunga ? 'Porunga' : 'Shenlong';
+    const dragonName = 'Shenlong';
 
     for (const wid of requested) {
       if (wid === 'power_boost') {
@@ -4129,10 +4275,10 @@ export class AuthoritativeGameServer {
     this.checkQuestAutoProgress(player);
 
     const primaryWish = WISH_CATALOG.find((w) => w.id === requested[0]);
-    const altarPos = ZONES[player.zoneId].altarPos ?? { x: -12, y: 0, z: 16 };
+    const altarPos = ZONES.pueblo_aru.altarPos ?? { x: -12, y: 0, z: 16 };
     this.broadcastGlobal({
       type: 'shenlong_summon',
-      zoneId: player.zoneId,
+      zoneId: 'pueblo_aru',
       position: altarPos,
       durationMs: COMBAT_CONSTANTS.SHENLONG_DURATION_MS,
       summonerName: player.name,
@@ -4140,11 +4286,11 @@ export class AuthoritativeGameServer {
     });
     this.broadcastGlobal({
       type: 'global_announcement',
-      message: `¡${player.name} invocó a ${dragonName} y pidió: ${requested.map((r) => WISH_CATALOG.find((w) => w.id === r)?.title ?? r).join(' y ')}!`,
+      message: `¡${player.name} invocó a ${dragonName} en Aldea Aru y pidió: ${requested.map((r) => WISH_CATALOG.find((w) => w.id === r)?.title ?? r).join(' y ')}!`,
       tone: 'dragon',
     });
-    // Respawn a fresh set of 7 Dragon Balls across planets shortly after
-    this.nextDragonBallWaveAt = Date.now() + 25_000;
+    // Respawn the 5 Dragon Balls across planets every 30 minutes
+    this.nextDragonBallWaveAt = Date.now() + COMBAT_CONSTANTS.DRAGON_BALL_RESPAWN_MS;
 
     return {
       ok: true,
@@ -4596,9 +4742,12 @@ export class AuthoritativeGameServer {
       const da = this.ensureDailyActivities(player.dailyActivities);
       da.timeChamberActive = false;
       player.dailyActivities = da;
+
+      // Planta Senzu de Aldea Aru: brote cada 5 minutos + temporizador de mejora
+      this.resolveSenzuPlant(player, now, true);
     }
 
-    // 1b. Dragon Ball periodic wave respawn (15 min or 25s after wish)
+    // 1b. Dragon Ball periodic wave respawn (every 30 min across all planets)
     if (this.nextDragonBallWaveAt > 0 && now >= this.nextDragonBallWaveAt) {
       this.spawnDragonBallWave(true);
     }
@@ -4606,6 +4755,11 @@ export class AuthoritativeGameServer {
     // 1b-2. Random Super Boss global wave spawner (Fase 13)
     if (!this.activeSuperBossId && now >= this.nextSuperBossAt) {
       this.spawnRandomSuperBoss();
+    }
+
+    // 1b-2b. Broly 2-phase event spawner (Base -> SSJ, cada 40 min en Planeta Namek)
+    if (!this.activeBrolyId && this.nextBrolySpawnAt > 0 && now >= this.nextBrolySpawnAt) {
+      this.spawnBrolyBase(true);
     }
 
     // 1b-3. Dynamic rotating World Events ticker
@@ -4892,15 +5046,53 @@ export class AuthoritativeGameServer {
 
       if (zonePlayers.length === 0) continue;
 
-      for (const mob of mobs) {
+      for (let mobIdx = mobs.length - 1; mobIdx >= 0; mobIdx--) {
+        const mob = mobs[mobIdx];
         const tpl = MOB_TEMPLATES[mob.templateId];
         if (!mob.alive) {
+          if (
+            mob.isPopoTrialBoss ||
+            mob.templateId === 'broly_base' ||
+            mob.templateId === 'super_broly_ssj'
+          ) {
+            mobs.splice(mobIdx, 1);
+            continue;
+          }
           if (now >= mob.respawnAt) {
             const canRollSuper =
               !isExcursionZone &&
               !mob.isEventMob &&
               !mob.isSuperBoss &&
+              !mob.isStoryBoss &&
               tpl.archetype !== 'boss';
+            if (mob.isStoryBoss && mob.regionalBossId) {
+              const bossDef = REGIONAL_BOSS_MAP[mob.regionalBossId];
+              mob.alive = true;
+              mob.isSuperVariant = false;
+              mob.name = bossDef?.name ?? tpl.name;
+              mob.maxHp = bossDef?.hp ?? tpl.maxHp;
+              mob.hp = mob.maxHp;
+              mob.attack = bossDef?.attack ?? tpl.attack;
+              mob.defense = tpl.defense;
+              mob.scale = tpl.scale;
+              mob.baseScale = tpl.scale;
+              mob.position = { ...mob.spawnPos };
+              mob.patrolTarget = { ...mob.spawnPos };
+              mob.aiState = 'patrol';
+              mob.targetPlayerId = null;
+              mob.aggroAlertProgress = 0;
+              mob.aggroDialogStage = 0;
+              mob.aggroDialogText = undefined;
+              this.bossTauntState.delete(mob.instanceId);
+              const subName = SUB_ZONE_MAP[mob.regionalSubZoneId ?? '']?.name ?? ZONES[zoneId].name;
+              this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+              this.broadcastToZone(zoneId, {
+                type: 'global_announcement',
+                message: `¡${mob.name} ha reaparecido en ${subName}!`,
+                tone: 'boss',
+              });
+              continue;
+            }
             const scaled = this.getScaledMobStats(zoneId, tpl);
             const rolledSuper =
               canRollSuper && Math.random() < COMBAT_CONSTANTS.SUPER_MOB_RESPAWN_CHANCE;
@@ -4947,8 +5139,28 @@ export class AuthoritativeGameServer {
           continue;
         }
 
+        // Clean up orphaned Mr. Popo trial bosses if owner left the Kami deck / zone / died
+        if (mob.isPopoTrialBoss) {
+          const owner = mob.popoOwnerId ? this.players.get(mob.popoOwnerId) : undefined;
+          const ownerValid =
+            owner &&
+            !owner.isDead &&
+            owner.zoneId === 'montana_paozu' &&
+            owner.currentSubZoneId === 'torre_karin' &&
+            this.playerTowerDeck.get(owner.id) === 'kami';
+          if (!ownerValid) {
+            mob.alive = false;
+            mobs.splice(mobIdx, 1);
+            this.mobLastHitAt.delete(mob.instanceId);
+            this.nextBossSpecialAt.delete(mob.instanceId);
+            this.bossDamageLedger.delete(mob.instanceId);
+            this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+            continue;
+          }
+        }
+
         // Fase 17: Anti-Lag AI Culling — skip simulation when no player is within ~400 studs (48 units)
-        if (!mob.isSuperBoss) {
+        if (!mob.isSuperBoss && !mob.isStoryBoss && !mob.isPopoTrialBoss) {
           const hasNearbyPlayer = zonePlayers.some(
             (p) => distance3D(p.position, mob.position) <= AI_OPTIMIZATION_CONSTANTS.WEB_ACTIVE_RADIUS,
           );
@@ -4967,59 +5179,233 @@ export class AuthoritativeGameServer {
         }
 
         // Find target player within aggro radius (excursion mobs only target their owner;
-        // players perched on Torre de Karin / Palacio de Kamisama decks are safe sanctuary targets)
-        const eligiblePlayers = (
-          isExcursionZone
-            ? zonePlayers.filter((p) => p.id === mob.excursionOwnerId)
-            : zonePlayers
-        ).filter((p) => !this.isOnTowerDeck(p));
+        // story bosses only interact with players in their exact subZoneId;
+        // Mr. Popo trial bosses fight on the Palacio de Kamisama deck;
+        // players perched on Torre de Karin / Palacio de Kamisama decks are safe from ground mobs)
+        const eligiblePlayers = mob.isPopoTrialBoss
+          ? zonePlayers.filter(
+              (p) =>
+                p.currentSubZoneId === 'torre_karin' &&
+                this.playerTowerDeck.get(p.id) === 'kami' &&
+                (!mob.popoOwnerId || p.id === mob.popoOwnerId),
+            )
+          : (
+              isExcursionZone
+                ? zonePlayers.filter((p) => p.id === mob.excursionOwnerId)
+                : mob.isStoryBoss && mob.regionalSubZoneId
+                  ? zonePlayers.filter(
+                      (p) => (p.currentSubZoneId ?? 'aldea_aru') === mob.regionalSubZoneId,
+                    )
+                  : zonePlayers
+            ).filter((p) => !this.isOnTowerDeck(p));
         if (eligiblePlayers.length === 0) {
           mob.targetPlayerId = null;
           mob.aiState = 'patrol';
+          if (mob.isStoryBoss) {
+            this.bossTauntState.delete(mob.instanceId);
+            mob.aggroAlertProgress = 0;
+            mob.aggroDialogStage = 0;
+            mob.aggroDialogText = undefined;
+          }
           continue;
         }
 
-        let target = eligiblePlayers.find((p) => p.id === mob.targetPlayerId);
-        if (
-          !target ||
-          distance3D(mob.position, target.position) > tpl.aggroRadius * 1.45 ||
-          (!isExcursionZone && Math.abs(mob.position.y - target.position.y) > 14)
-        ) {
-          target = eligiblePlayers
-            .filter(
-              (p) =>
-                isExcursionZone ||
-                (Math.abs(mob.position.y - p.position.y) <= 14 &&
-                  distance3D(mob.position, p.position) <= tpl.aggroRadius),
-            )
-            .sort(
-              (a, b) =>
-                distance3D(mob.position, a.position) -
-                distance3D(mob.position, b.position),
-            )[0];
-          mob.targetPlayerId = target ? target.id : null;
+        // Story bosses: wide area roaming + close-proximity 3-stage alert dialogue before attacking!
+        let target: PlayerState | undefined;
+        if (mob.isStoryBoss) {
+          let taunt = this.bossTauntState.get(mob.instanceId);
+          // Clear expired speech bubble while fighting
+          if (taunt?.provoked && taunt.bubbleClearAt && now >= taunt.bubbleClearAt && mob.aggroDialogText) {
+            mob.aggroDialogText = undefined;
+          }
+
+          // If already fighting a provoked target, maintain aggro until player runs far away
+          if (taunt?.provoked) {
+            const existingTarget = eligiblePlayers.find((p) => p.id === mob.targetPlayerId);
+            if (
+              existingTarget &&
+              distance3D(mob.position, existingTarget.position) <= 34 &&
+              Math.abs(mob.position.y - existingTarget.position.y) <= 14
+            ) {
+              target = existingTarget;
+            } else {
+              // Player disengaged -> calm down & resume roaming
+              this.bossTauntState.delete(mob.instanceId);
+              taunt = undefined;
+              mob.targetPlayerId = null;
+              mob.aggroAlertProgress = 0;
+              mob.aggroDialogStage = 0;
+              mob.aggroDialogText = undefined;
+            }
+          }
+
+          if (!target) {
+            // Check if any player is very close (<= 13.5 units) to trigger taunt sequence
+            const closePlayer = eligiblePlayers
+              .filter(
+                (p) =>
+                  Math.abs(mob.position.y - p.position.y) <= 12 &&
+                  distance3D(mob.position, p.position) <= 13.5,
+              )
+              .sort(
+                (a, b) =>
+                  distance3D(mob.position, a.position) -
+                  distance3D(mob.position, b.position),
+              )[0];
+
+            if (taunt && !taunt.provoked) {
+              const tPlayer = eligiblePlayers.find((p) => p.id === taunt!.targetId);
+              if (
+                !tPlayer ||
+                Math.abs(mob.position.y - tPlayer.position.y) > 12 ||
+                distance3D(mob.position, tPlayer.position) > 22
+              ) {
+                // Player walked away before taunt finished -> cancel & keep patrolling
+                this.bossTauntState.delete(mob.instanceId);
+                taunt = undefined;
+                mob.aggroAlertProgress = 0;
+                mob.aggroDialogStage = 0;
+                mob.aggroDialogText = undefined;
+              } else {
+                const elapsed = now - taunt.startedAt;
+                // Face the player while delivering dialogue
+                const dxT = tPlayer.position.x - mob.position.x;
+                const dzT = tPlayer.position.z - mob.position.z;
+                mob.rotationY = Math.atan2(dxT, dzT);
+                mob.aiState = 'patrol';
+                mob.aggroAlertProgress = Math.min(1, elapsed / 3900);
+                if (elapsed >= 3900) {
+                  // Finished "Te matare!!!!" -> NOW attack!
+                  taunt.provoked = true;
+                  taunt.stage = 3;
+                  taunt.bubbleClearAt = now + 2400;
+                  mob.aggroDialogStage = 3;
+                  mob.aggroAlertProgress = 1;
+                  mob.aggroDialogText = 'Te matare!!!!';
+                  mob.targetPlayerId = tPlayer.id;
+                  mob.aiState = 'chase';
+                  target = tPlayer;
+                  this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+                } else if (elapsed >= 2700) {
+                  if (taunt.stage !== 3) {
+                    taunt.stage = 3;
+                    mob.aggroDialogStage = 3;
+                    mob.aggroDialogText = 'Te matare!!!!';
+                    this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+                  }
+                  continue;
+                } else if (elapsed >= 1350) {
+                  if (taunt.stage !== 2) {
+                    taunt.stage = 2;
+                    mob.aggroDialogStage = 2;
+                    mob.aggroDialogText = 'Algun problema?';
+                    this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+                  }
+                  continue;
+                } else {
+                  if (taunt.stage !== 1) {
+                    taunt.stage = 1;
+                    mob.aggroDialogStage = 1;
+                    mob.aggroDialogText = 'que me miras?';
+                    this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+                  }
+                  continue;
+                }
+              }
+            } else if (closePlayer) {
+              // Start new 3-stage alert dialogue sequence
+              this.bossTauntState.set(mob.instanceId, {
+                targetId: closePlayer.id,
+                startedAt: now,
+                stage: 1,
+                provoked: false,
+              });
+              mob.aggroDialogStage = 1;
+              mob.aggroAlertProgress = 0.08;
+              mob.aggroDialogText = 'que me miras?';
+              const dxT = closePlayer.position.x - mob.position.x;
+              const dzT = closePlayer.position.z - mob.position.z;
+              mob.rotationY = Math.atan2(dxT, dzT);
+              this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+              continue;
+            }
+          }
+        } else {
+          target = eligiblePlayers.find((p) => p.id === mob.targetPlayerId);
+          if (
+            !target ||
+            distance3D(mob.position, target.position) > tpl.aggroRadius * 1.45 ||
+            (!isExcursionZone && Math.abs(mob.position.y - target.position.y) > 14)
+          ) {
+            target = eligiblePlayers
+              .filter(
+                (p) =>
+                  isExcursionZone ||
+                  (Math.abs(mob.position.y - p.position.y) <= 14 &&
+                    distance3D(mob.position, p.position) <= tpl.aggroRadius),
+              )
+              .sort(
+                (a, b) =>
+                  distance3D(mob.position, a.position) -
+                  distance3D(mob.position, b.position),
+              )[0];
+            mob.targetPlayerId = target ? target.id : null;
+          }
         }
 
         if (!target) {
-          // Gentle patrol near spawn point
+          // Story bosses roam across the ENTIRE area; regular mobs patrol gently near spawn
           mob.aiState = 'patrol';
           const dPatrol = distance3D(mob.position, mob.patrolTarget);
-          if (dPatrol < 1.2) {
-            const angle = Math.random() * Math.PI * 2;
-            const rad = 2 + Math.random() * 5.5;
-            mob.patrolTarget = {
-              x: mob.spawnPos.x + Math.cos(angle) * rad,
-              y: mob.spawnPos.y,
-              z: mob.spawnPos.z + Math.sin(angle) * rad,
-            };
+          if (dPatrol < 1.8) {
+            if (mob.isStoryBoss) {
+              const zone = ZONES[zoneId];
+              const maxR = Math.max(18, Math.min(zone.radius - 16, 46));
+              let tx = mob.spawnPos.x;
+              let tz = mob.spawnPos.z;
+              for (let att = 0; att < 12; att++) {
+                const angle = Math.random() * Math.PI * 2;
+                const rad = 10 + Math.random() * (maxR - 10);
+                const cx = Math.cos(angle) * rad;
+                const cz = Math.sin(angle) * rad;
+                const farNpc = Math.hypot(cx - zone.npc.position.x, cz - zone.npc.position.z) > 11;
+                const farShip = Math.hypot(cx - zone.spaceshipPos.x, cz - zone.spaceshipPos.z) > 11;
+                tx = cx;
+                tz = cz;
+                if (farNpc && farShip) break;
+              }
+              mob.patrolTarget = { x: tx, y: getGroundHeight(tx, tz, zoneId), z: tz };
+            } else {
+              const angle = Math.random() * Math.PI * 2;
+              const rad = 2 + Math.random() * 5.5;
+              mob.patrolTarget = {
+                x: mob.spawnPos.x + Math.cos(angle) * rad,
+                y: mob.spawnPos.y,
+                z: mob.spawnPos.z + Math.sin(angle) * rad,
+              };
+            }
           } else {
             const dx = mob.patrolTarget.x - mob.position.x;
             const dz = mob.patrolTarget.z - mob.position.z;
             const len = Math.hypot(dx, dz) || 1;
-            const step = Math.min(dPatrol, tpl.moveSpeed * 0.35 * dt);
+            const speedMult = mob.isStoryBoss ? 0.44 : 0.35;
+            const step = Math.min(dPatrol, tpl.moveSpeed * speedMult * dt);
             mob.position.x += (dx / len) * step;
             mob.position.z += (dz / len) * step;
-            mob.position.y = getGroundHeight(mob.position.x, mob.position.z, zoneId);
+            if (mob.isPopoTrialBoss) {
+              const tBaseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+              mob.position.y = tBaseY + KAMI_DECK_HEIGHT + 0.36;
+              const rx = mob.position.x - KARIN_TOWER_POS.x;
+              const rz = mob.position.z - KARIN_TOWER_POS.z;
+              const rDist = Math.hypot(rx, rz);
+              const maxR = KAMI_DECK_WALK_RADIUS - 2.2;
+              if (rDist > maxR) {
+                mob.position.x = KARIN_TOWER_POS.x + (rx / rDist) * maxR;
+                mob.position.z = KARIN_TOWER_POS.z + (rz / rDist) * maxR;
+              }
+            } else {
+              mob.position.y = getGroundHeight(mob.position.x, mob.position.z, zoneId);
+            }
             mob.rotationY = Math.atan2(dx, dz);
           }
           continue;
@@ -5056,7 +5442,11 @@ export class AuthoritativeGameServer {
               color: mob.isSuperBoss ? '#facc15' : mob.archetype === 'boss' ? '#f43f5e' : '#fb923c',
             });
             const withinVerticalReach = Math.abs(mob.position.y - targetPos.y) <= 12;
-            if (distToPlayer <= tpl.attackRange + 2.8 && withinVerticalReach && !this.isOnTowerDeck(target)) {
+            if (
+              distToPlayer <= tpl.attackRange + 2.8 &&
+              withinVerticalReach &&
+              (mob.isPopoTrialBoss || !this.isOnTowerDeck(target))
+            ) {
               const raw = Math.round(mob.attack * (0.9 + Math.random() * 0.2));
               if (attackingDisciple) {
                 this.damageDisciple(target, raw, mob.instanceId, now);
@@ -5104,7 +5494,11 @@ export class AuthoritativeGameServer {
           continue;
         }
 
-        if (mob.archetype === 'boss' && now >= (this.nextBossSpecialAt.get(mob.instanceId) ?? 0)) {
+        if (
+          mob.archetype === 'boss' &&
+          !mob.isPopoTrialBoss &&
+          now >= (this.nextBossSpecialAt.get(mob.instanceId) ?? 0)
+        ) {
           // Fase 6 & 13: Telegraphed red danger zone (devastating multi-blast for Super Bosses)
           const isSuper = Boolean(mob.isSuperBoss);
           this.nextBossSpecialAt.set(
@@ -5152,7 +5546,20 @@ export class AuthoritativeGameServer {
           const step = Math.min(distToPlayer - 2.0, tpl.moveSpeed * dt);
           mob.position.x += (dx / len) * step;
           mob.position.z += (dz / len) * step;
-          mob.position.y = getGroundHeight(mob.position.x, mob.position.z, zoneId);
+          if (mob.isPopoTrialBoss) {
+            const tBaseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+            mob.position.y = tBaseY + KAMI_DECK_HEIGHT + 0.36;
+            const rx = mob.position.x - KARIN_TOWER_POS.x;
+            const rz = mob.position.z - KARIN_TOWER_POS.z;
+            const rDist = Math.hypot(rx, rz);
+            const maxR = KAMI_DECK_WALK_RADIUS - 2.2;
+            if (rDist > maxR) {
+              mob.position.x = KARIN_TOWER_POS.x + (rx / rDist) * maxR;
+              mob.position.z = KARIN_TOWER_POS.z + (rz / rDist) * maxR;
+            }
+          } else {
+            mob.position.y = getGroundHeight(mob.position.x, mob.position.z, zoneId);
+          }
         }
       }
 
@@ -5187,7 +5594,166 @@ export class AuthoritativeGameServer {
     }
   }
 
-  // Fase 13: Spawn a random Super Boss (SuperBroly, Cooler, CellPerfecto, MajinBuu) in Zone 3+ (never Aru Village or Paozu)
+  spawnBrolyBase(announce = true): MobState | null {
+    const zoneId = BROLY_EVENT_CONSTANTS.ZONE_ID;
+    const tpl = MOB_TEMPLATES.broly_base;
+    if (!tpl || !ZONES[zoneId]) return null;
+    const zMobs = this.mobsByZone.get(zoneId) ?? [];
+    // Clean any stale Broly instances before spawning a fresh Base phase
+    for (let i = zMobs.length - 1; i >= 0; i--) {
+      if (zMobs[i].templateId === 'broly_base' || zMobs[i].templateId === 'super_broly_ssj') {
+        zMobs.splice(i, 1);
+      }
+    }
+    const sp = BROLY_EVENT_CONSTANTS.SPAWN_POS;
+    const sy = getGroundHeight(sp.x, sp.z, zoneId);
+    const mob: MobState = {
+      instanceId: `broly_base_${crypto.randomBytes(3).toString('hex')}`,
+      templateId: 'broly_base',
+      zoneId,
+      name: tpl.name,
+      archetype: 'boss',
+      position: { x: sp.x, y: sy, z: sp.z },
+      spawnPos: { x: sp.x, y: sy, z: sp.z },
+      patrolTarget: { x: sp.x, y: sy, z: sp.z },
+      rotationY: 0,
+      hp: tpl.maxHp,
+      maxHp: tpl.maxHp,
+      attack: tpl.attack,
+      defense: tpl.defense,
+      alive: true,
+      respawnAt: Date.now() + 999_999_999,
+      targetPlayerId: null,
+      aiState: 'patrol',
+      windupUntil: 0,
+      stunnedUntil: 0,
+      nextAttackAt: 0,
+      scale: tpl.scale,
+      baseScale: tpl.scale,
+      primaryColor: tpl.primaryColor,
+      accentColor: tpl.accentColor,
+      hitFlashUntil: 0,
+    };
+    zMobs.push(mob);
+    this.mobsByZone.set(zoneId, zMobs);
+    this.activeBrolyId = mob.instanceId;
+    this.nextBrolySpawnAt = 0;
+    this.broadcastToZone(zoneId, { type: 'mob_updated', mob });
+    if (announce) {
+      this.broadcastGlobal({
+        type: 'global_announcement',
+        message: '¡Broly (Fase Base) ha aparecido en Planeta Namek! Derrótalo para desatar su transformación Super Saiyajin.',
+        tone: 'boss',
+      });
+    }
+    return mob;
+  }
+
+  private handleBrolyDefeated(killer: PlayerState, mob: MobState, now: number): void {
+    const zoneId = mob.zoneId;
+    const zMobs = this.mobsByZone.get(zoneId);
+    if (zMobs) {
+      const idx = zMobs.findIndex((m) => m.instanceId === mob.instanceId);
+      if (idx !== -1) zMobs.splice(idx, 1);
+    }
+    const ledger = this.bossDamageLedger.get(mob.instanceId);
+    this.bossDamageLedger.delete(mob.instanceId);
+    this.mobLastHitAt.delete(mob.instanceId);
+    this.nextBossSpecialAt.delete(mob.instanceId);
+
+    if (mob.templateId === 'broly_base') {
+      // Transform instantaneously into Super Saiyajin phase at the exact spot!
+      const ssjTpl = MOB_TEMPLATES.super_broly_ssj;
+      const sx = mob.position.x;
+      const sz = mob.position.z;
+      const sy = getGroundHeight(sx, sz, zoneId);
+      const ssj: MobState = {
+        instanceId: `broly_ssj_${crypto.randomBytes(3).toString('hex')}`,
+        templateId: 'super_broly_ssj',
+        zoneId,
+        name: ssjTpl.name,
+        archetype: 'boss',
+        position: { x: sx, y: sy, z: sz },
+        spawnPos: { x: sx, y: sy, z: sz },
+        patrolTarget: { x: sx, y: sy, z: sz },
+        rotationY: Math.atan2(killer.position.x - sx, killer.position.z - sz),
+        hp: ssjTpl.maxHp,
+        maxHp: ssjTpl.maxHp,
+        attack: ssjTpl.attack,
+        defense: ssjTpl.defense,
+        alive: true,
+        respawnAt: now + 999_999_999,
+        targetPlayerId: killer.id,
+        aiState: 'chase',
+        windupUntil: 0,
+        stunnedUntil: 0,
+        nextAttackAt: now + 1100,
+        scale: ssjTpl.scale,
+        baseScale: ssjTpl.scale,
+        primaryColor: ssjTpl.primaryColor,
+        accentColor: ssjTpl.accentColor,
+        hitFlashUntil: 0,
+      };
+      const targetList = this.mobsByZone.get(zoneId) ?? [];
+      targetList.push(ssj);
+      this.mobsByZone.set(zoneId, targetList);
+      this.activeBrolyId = ssj.instanceId;
+      this.broadcastToZone(zoneId, { type: 'mob_updated', mob: ssj });
+      this.broadcastToZone(zoneId, {
+        type: 'combat_vfx',
+        sourceId: ssj.instanceId,
+        vfx: 'transform_burst',
+        origin: { x: sx, y: sy + 1.4, z: sz },
+        target: { x: sx, y: sy + 1.4, z: sz },
+        color: '#a3e635',
+      });
+      this.broadcastGlobal({
+        type: 'global_announcement',
+        message: '¡Broly Fase Base ha caído! ¡Se transformó en Broly Super Saiyajin en Planeta Namek!',
+        tone: 'boss',
+      });
+      return;
+    }
+
+    // Phase 2 (super_broly_ssj) defeated -> unlock Disciple & schedule next spawn in 40 min
+    this.activeBrolyId = null;
+    this.nextBrolySpawnAt = now + BROLY_EVENT_CONSTANTS.SPAWN_INTERVAL_MS;
+
+    const unlockTargets = new Set<PlayerState>([killer]);
+    if (ledger) {
+      for (const [uid, dealt] of ledger.entries()) {
+        if (dealt <= 0) continue;
+        const c = this.players.get(uid);
+        if (c && c.zoneId === zoneId) unlockTargets.add(c);
+      }
+    }
+    for (const p of unlockTargets) {
+      if (!p.disciple.unlocked) {
+        p.disciple.unlocked = true;
+        p.disciple.alive = true;
+        p.disciple.respawnAt = 0;
+        p.disciple.stats.hp = p.disciple.stats.maxHp;
+        p.disciple.stats.ki = p.disciple.stats.maxKi;
+        p.disciple.position = {
+          x: p.position.x + 3.0,
+          y: p.position.y,
+          z: p.position.z + 0.8,
+        };
+        this.pushSelfSync(
+          p,
+          '¡Venciste a Broly Super Saiyajin! ¡Tu Discípulo (Đệ Tử) se ha activado automáticamente!',
+        );
+      }
+    }
+    this.addPlayerGems(killer, 2);
+    this.broadcastGlobal({
+      type: 'global_announcement',
+      message: `¡${killer.name} derrotó a Broly Super Saiyajin en Planeta Namek (+2 Cristales Divinos)! Próxima aparición en 40 minutos.`,
+      tone: 'boss',
+    });
+  }
+
+  // Fase 13: Spawn a random Super Boss (Cooler, CellPerfecto, MajinBuu) in Zone 3+ (never Aru Village or Paozu)
   spawnRandomSuperBoss(preferredZoneId?: ZoneId, preferredBossId?: string): MobState | null {
     const bossId =
       preferredBossId && MOB_TEMPLATES[preferredBossId]?.isSuperBoss
@@ -5531,9 +6097,31 @@ export class AuthoritativeGameServer {
       if (targetMob.hp <= 0) {
         const tpl = MOB_TEMPLATES[targetMob.templateId];
         targetMob.alive = false;
-        targetMob.respawnAt = now + tpl.respawnMs;
+        targetMob.respawnAt =
+          targetMob.isPopoTrialBoss ||
+          targetMob.templateId === 'broly_base' ||
+          targetMob.templateId === 'super_broly_ssj'
+            ? now + 999_999_999
+            : targetMob.isStoryBoss
+              ? now + 40_000
+              : now + tpl.respawnMs;
         targetMob.targetPlayerId = null;
         targetMob.aiState = 'patrol';
+        if (targetMob.isPopoTrialBoss) {
+          this.handlePopoTrialDefeated(player, targetMob);
+        }
+        if (
+          targetMob.templateId === 'broly_base' ||
+          targetMob.templateId === 'super_broly_ssj'
+        ) {
+          this.handleBrolyDefeated(player, targetMob, now);
+        }
+        if (targetMob.isStoryBoss) {
+          this.bossTauntState.delete(targetMob.instanceId);
+          targetMob.aggroDialogStage = 0;
+          targetMob.aggroAlertProgress = 0;
+          targetMob.aggroDialogText = undefined;
+        }
         d.kills += 1;
         this.recordDailyProgress(player, 'kills', 1);
         this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
@@ -5577,7 +6165,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     if (!['follow', 'protect', 'attack', 'home'].includes(mode)) {
@@ -5606,7 +6194,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     if (input.name && input.name.trim()) {
@@ -5630,7 +6218,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     const validStats: StatKey[] = ['maxHp', 'maxKi', 'attack', 'defense', 'critChance'];
@@ -5655,7 +6243,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     if (player.isTrading) {
@@ -5696,7 +6284,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     if (player.isTrading) {
@@ -5929,7 +6517,7 @@ export class AuthoritativeGameServer {
     if (!player.disciple.unlocked) {
       return {
         ok: false,
-        reason: 'Derrota a Super Broly SSJ en Planeta Namek para desbloquear tu Discípulo.',
+        reason: 'Derrota a Broly (Fase Base → Super Saiyajin) en Planeta Namek para desbloquear tu Discípulo.',
       };
     }
     if (!player.disciple.alive) {
@@ -7175,6 +7763,135 @@ export class AuthoritativeGameServer {
     return { ok: true, deck, player: this.clonePlayer(player) };
   }
 
+  private handlePopoTrialDefeated(killer: PlayerState, mob: MobState): void {
+    const zMobs = this.mobsByZone.get(mob.zoneId);
+    if (zMobs) {
+      const idx = zMobs.findIndex((m) => m.instanceId === mob.instanceId);
+      if (idx !== -1) zMobs.splice(idx, 1);
+    }
+    this.mobLastHitAt.delete(mob.instanceId);
+    this.nextBossSpecialAt.delete(mob.instanceId);
+    this.bossDamageLedger.delete(mob.instanceId);
+
+    const recipients = new Set<PlayerState>([killer]);
+    if (mob.popoOwnerId) {
+      const owner = this.players.get(mob.popoOwnerId);
+      if (owner) recipients.add(owner);
+    }
+
+    for (const p of recipients) {
+      if (!p.timeChamberUnlocked) {
+        p.timeChamberUnlocked = true;
+        this.pushSelfSync(
+          p,
+          '¡Venciste a Mr. Popo! Has desbloqueado permanentemente la Habitación del Tiempo.',
+        );
+        this.broadcastToZone('montana_paozu', {
+          type: 'global_announcement',
+          message: `¡${p.name} derrotó a Mr. Popo y desbloqueó la Habitación del Tiempo!`,
+          tone: 'boss',
+        });
+      } else {
+        this.pushSelfSync(
+          p,
+          '¡Volviste a vencer a Mr. Popo en el Palacio de Kamisama!',
+        );
+      }
+    }
+  }
+
+  challengeMrPopo(playerId: string): {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    mob?: MobState;
+    alreadyActive?: boolean;
+  } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isDead || player.stats.hp <= 0) {
+      return { ok: false, reason: 'No puedes desafiar a Mr. Popo mientras estás derrotado.' };
+    }
+    if (player.zoneId !== 'montana_paozu' || player.currentSubZoneId !== 'torre_karin') {
+      return {
+        ok: false,
+        reason: 'Debes estar en el Palacio de Kamisama para desafiar a Mr. Popo.',
+      };
+    }
+
+    const baseY = getGroundHeight(KARIN_TOWER_POS.x, KARIN_TOWER_POS.z, 'montana_paozu');
+    const kamiDeckY = baseY + KAMI_DECK_HEIGHT + 0.36;
+    if (this.playerTowerDeck.get(player.id) !== 'kami') {
+      if (player.position.y >= baseY + KAMI_DECK_HEIGHT - 8) {
+        this.playerTowerDeck.set(player.id, 'kami');
+      } else {
+        return {
+          ok: false,
+          reason: 'Sube al Palacio de Kamisama y habla con Kaiosama para pelear con Mr. Popo.',
+        };
+      }
+    }
+
+    const zoneMobs = this.mobsByZone.get('montana_paozu') ?? [];
+    const existing = zoneMobs.find(
+      (m) => m.alive && m.isPopoTrialBoss && m.popoOwnerId === player.id,
+    );
+    if (existing) {
+      return {
+        ok: true,
+        alreadyActive: true,
+        mob: existing,
+        message: 'Mr. Popo ya está esperando en el Palacio de Kamisama.',
+      };
+    }
+
+    const tpl = MOB_TEMPLATES.boss_mr_popo;
+    const spawnPos = {
+      x: KARIN_TOWER_POS.x,
+      y: kamiDeckY,
+      z: KARIN_TOWER_POS.z - 6.8,
+    };
+    const popo: MobState = {
+      instanceId: `mob_popo_${crypto.randomBytes(3).toString('hex')}`,
+      templateId: 'boss_mr_popo',
+      name: tpl.name,
+      archetype: 'boss',
+      zoneId: 'montana_paozu',
+      position: { ...spawnPos },
+      spawnPos: { ...spawnPos },
+      patrolTarget: { ...spawnPos },
+      rotationY: Math.atan2(player.position.x - spawnPos.x, player.position.z - spawnPos.z),
+      hp: tpl.maxHp,
+      maxHp: tpl.maxHp,
+      attack: tpl.attack,
+      defense: tpl.defense,
+      alive: true,
+      respawnAt: Date.now() + 999_999_999,
+      targetPlayerId: player.id,
+      aiState: 'chase',
+      windupUntil: 0,
+      stunnedUntil: 0,
+      nextAttackAt: Date.now() + 900,
+      scale: tpl.scale,
+      baseScale: tpl.scale,
+      primaryColor: tpl.primaryColor,
+      accentColor: tpl.accentColor,
+      hitFlashUntil: 0,
+      isPopoTrialBoss: true,
+      popoOwnerId: player.id,
+      regionalSubZoneId: 'torre_karin',
+    };
+    zoneMobs.push(popo);
+    this.mobsByZone.set('montana_paozu', zoneMobs);
+    this.broadcastToZone('montana_paozu', { type: 'mob_updated', mob: popo });
+
+    return {
+      ok: true,
+      mob: popo,
+      message: '¡Mr. Popo ha aparecido! Derrótalo para desbloquear la Habitación del Tiempo.',
+    };
+  }
+
   enterTimeChamber(playerId: string): {
     ok: boolean;
     reason?: string;
@@ -7195,6 +7912,12 @@ export class AuthoritativeGameServer {
       return {
         ok: false,
         reason: 'Debes estar en el Palacio de Kamisama (Cumbre de Karin) para entrar a la Habitación del Tiempo.',
+      };
+    }
+    if (!player.timeChamberUnlocked) {
+      return {
+        ok: false,
+        reason: 'Habitación del Tiempo bloqueada. Habla con Kaiosama en el Palacio de Kamisama y vence a Mr. Popo.',
       };
     }
     this.playerTowerDeck.delete(player.id);
@@ -7336,6 +8059,76 @@ export class AuthoritativeGameServer {
     };
   }
 
+  private resolveSenzuPlant(player: PlayerState, now = Date.now(), notify = false): void {
+    const res = syncSenzuPlantState(player.senzuPlant, player.senzuLevel, now);
+    player.senzuPlant = res.plant;
+    if (res.upgradedToLevel !== null) {
+      player.senzuLevel = res.upgradedToLevel;
+      const entry = SENZU_LEVEL_TABLE[res.upgradedToLevel] ?? SENZU_LEVEL_TABLE[1];
+      if (notify) {
+        this.pushSelfSync(
+          player,
+          `¡Tu Planta Senzu y tus Semillas del Ermitaño subieron a Nivel ${res.upgradedToLevel}! (${entry.label} · Cap. ${entry.capacity})`,
+        );
+      }
+    } else if (res.sproutedCount > 0 && notify) {
+      this.pushSelfSync(
+        player,
+        `¡Brotó ${res.sproutedCount === 1 ? '1 Semilla del Ermitaño' : `${res.sproutedCount} Semillas del Ermitaño`} en tu planta de Aldea Aru (${res.plant.readyBeans}/${res.plant.maxBeans})!`,
+      );
+    } else {
+      // Keep senzuLevel strictly aligned with plant level
+      player.senzuLevel = Math.max(player.senzuLevel ?? 1, res.plant.level);
+    }
+  }
+
+  harvestSenzuPlant(
+    playerId: string,
+  ): { ok: boolean; reason?: string; message?: string; collected?: number; player?: PlayerState } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    const now = Date.now();
+    this.resolveSenzuPlant(player, now, false);
+    if (player.zoneId !== 'pueblo_aru' || (player.currentSubZoneId ?? 'aldea_aru') !== 'aldea_aru') {
+      return {
+        ok: false,
+        reason: 'Debes viajar a Aldea Aru para recoger las semillas de tu planta.',
+      };
+    }
+    const dist = Math.hypot(
+      player.position.x - ARU_SENZU_PLANT_POS.x,
+      player.position.z - ARU_SENZU_PLANT_POS.z,
+    );
+    if (dist > 14) {
+      return {
+        ok: false,
+        reason: 'Acércate a la Planta Senzu en Aldea Aru para recoger las semillas.',
+      };
+    }
+    const plant = player.senzuPlant!;
+    if (plant.readyBeans <= 0) {
+      const remaining = Math.max(0, SENZU_SPROUT_INTERVAL_MS - (now - plant.lastSproutAt));
+      return {
+        ok: false,
+        reason: `Aún no hay semillas listas. La próxima brota en ${formatSenzuDuration(remaining)}.`,
+        player: this.clonePlayer(player),
+      };
+    }
+    const collected = plant.readyBeans;
+    const wasFull = plant.readyBeans >= plant.maxBeans;
+    plant.readyBeans = 0;
+    if (wasFull || plant.lastSproutAt > now) {
+      plant.lastSproutAt = now;
+    }
+    this.addInventoryItem(player, 'senzu', collected, false);
+    return {
+      ok: true,
+      collected,
+      message: `¡Recogiste ${collected} Semilla${collected === 1 ? '' : 's'} del Ermitaño de tu planta!`,
+      player: this.clonePlayer(player),
+    };
+  }
+
   upgradeSenzuLevel(
     playerId: string,
   ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
@@ -7344,23 +8137,37 @@ export class AuthoritativeGameServer {
     if (player.isTrading) {
       return { ok: false, reason: 'No puedes mejorar el árbol de Semillas mientras comercias.' };
     }
-    const current = clamp(Math.round(player.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL);
+    const now = Date.now();
+    this.resolveSenzuPlant(player, now, false);
+    const plant = player.senzuPlant!;
+    const current = clamp(Math.round(plant.level ?? player.senzuLevel ?? 1), 1, SENZU_MAX_LEVEL);
     if (current >= SENZU_MAX_LEVEL) {
-      return { ok: false, reason: 'Tus Semillas del Ermitaño ya están al nivel máximo (Nv. 10 - 100%).' };
+      return { ok: false, reason: 'Tu Planta Senzu y tus Semillas ya están al nivel máximo (Nv. 10 - 100%).' };
+    }
+    if (plant.upgradingToLevel && plant.upgradeEndsAt && plant.upgradeEndsAt > now) {
+      const rem = formatSenzuDuration(plant.upgradeEndsAt - now);
+      return {
+        ok: false,
+        reason: `Ya hay una mejora en curso hacia Nivel ${plant.upgradingToLevel} (${rem} restantes).`,
+        player: this.clonePlayer(player),
+      };
     }
     const entry = SENZU_LEVEL_TABLE[current];
     const nextEntry = SENZU_LEVEL_TABLE[current + 1];
     if (player.zeni < entry.upgradeCostZeni) {
       return {
         ok: false,
-        reason: `Necesitas ${entry.upgradeCostZeni.toLocaleString('es-ES')} Zeni para subir a Nivel ${current + 1}.`,
+        reason: `Necesitas ${entry.upgradeCostZeni.toLocaleString('es-ES')} Zeni para iniciar la mejora a Nivel ${current + 1}.`,
       };
     }
     player.zeni -= entry.upgradeCostZeni;
-    player.senzuLevel = current + 1;
+    plant.upgradingToLevel = current + 1;
+    plant.upgradeStartedAt = now;
+    plant.upgradeEndsAt = now + entry.upgradeDurationMs;
+    const durLabel = formatSenzuDuration(entry.upgradeDurationMs);
     return {
       ok: true,
-      message: `¡Semillas del Ermitaño mejoradas a Nivel ${current + 1}! Ahora curan ${nextEntry.label}.`,
+      message: `¡Mejora iniciada! Planta y Semillas subirán a Nivel ${current + 1} (${nextEntry.label}) en ${durLabel}.`,
       player: this.clonePlayer(player),
     };
   }
@@ -8031,9 +8838,28 @@ export class AuthoritativeGameServer {
         if (m.hp <= 0) {
           const tpl = MOB_TEMPLATES[m.templateId];
           m.alive = false;
-          m.respawnAt = now + tpl.respawnMs;
+          m.respawnAt =
+            m.isPopoTrialBoss ||
+            m.templateId === 'broly_base' ||
+            m.templateId === 'super_broly_ssj'
+              ? now + 999_999_999
+              : m.isStoryBoss
+                ? now + 40_000
+                : now + tpl.respawnMs;
           m.targetPlayerId = null;
           m.aiState = 'patrol';
+          if (m.isPopoTrialBoss) {
+            this.handlePopoTrialDefeated(player, m);
+          }
+          if (m.templateId === 'broly_base' || m.templateId === 'super_broly_ssj') {
+            this.handleBrolyDefeated(player, m, now);
+          }
+          if (m.isStoryBoss) {
+            this.bossTauntState.delete(m.instanceId);
+            m.aggroDialogStage = 0;
+            m.aggroAlertProgress = 0;
+            m.aggroDialogText = undefined;
+          }
           d.kills += 1;
           this.recordDailyProgress(player, 'kills', 1);
           this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');

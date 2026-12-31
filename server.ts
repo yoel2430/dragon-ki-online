@@ -370,6 +370,13 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/time-chamber/challenge-popo', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.challengeMrPopo(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   app.post('/api/time-chamber/exit', (req, res) => {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
@@ -451,6 +458,13 @@ async function bootstrap() {
     const { playerId } = req.body as { playerId?: string };
     if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
     const result = gameServer.upgradeSenzuLevel(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/senzu/harvest', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.harvestSenzuPlant(playerId);
     res.status(result.ok ? 200 : 400).json(result);
   });
 

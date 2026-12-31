@@ -200,10 +200,10 @@ export function ActivitiesModal({
         <div className="flex items-start justify-between border-b border-white/10 pb-3.5">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Aventuras, Incursiones y Metas
+              Yajirobe · Aventuras, Incursiones y Metas
             </h2>
             <p className="mt-0.5 text-xs text-slate-300">
-              Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT} hoy) · Metas listas:{' '}
+              Torre de Karin · Cuartel Patrulla Roja ({rrEntriesLeft}/{RED_RIBBON_CONSTANTS.DAILY_LIMIT} hoy) · Metas listas:{' '}
               <span className="font-mono-num font-bold text-emerald-300">{readyGoalsCount}</span>
             </p>
           </div>
@@ -297,6 +297,10 @@ export function ActivitiesModal({
                     <div className="text-slate-300">Llave Excursión</div>
                     <div className="font-mono-num font-bold text-purple-300">{RED_RIBBON_CONSTANTS.BOSS_KEY_DROP_PCT}% Jefe</div>
                   </div>
+                </div>
+                <div className="mt-2 rounded-lg border border-yellow-400/40 bg-amber-950/35 px-3 py-1.5 text-[11px] font-semibold text-yellow-200">
+                  Exclusivo aquí: los jefes del Cuartel Patrulla Roja son la única fuente de las{' '}
+                  <strong className="text-amber-300">Esferas del Dragón 6★ y 7★</strong>.
                 </div>
 
                 <div className="mt-3 rounded-lg border border-white/10 bg-slate-900/60 p-2.5">

@@ -101,7 +101,7 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
                     </span>
                   </>
                 ) : (
-                  'Derrota a Super Broly SSJ en Planeta Namek para activarlo'
+                  'Derrota a Broly (Base → Super Saiyajin) en Planeta Namek para activarlo'
                 )}
               </p>
             </div>
@@ -125,13 +125,14 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
               Discípulo Bloqueado
             </h3>
             <p className="mt-2 max-w-md text-sm text-slate-200">
-              Al iniciar tu aventura aún no tienes un Discípulo (Đệ Tử). Para desbloquearlo y activarlo automáticamente debes derrotar a{' '}
-              <span className="font-bold text-amber-300">Super Broly SSJ</span> en la zona de{' '}
+              Al iniciar tu aventura aún no tienes un Discípulo (Đệ Tử). Para desbloquearlo debes derrotar a{' '}
+              <span className="font-bold text-emerald-300">Broly (Fase Base)</span> y luego a su{' '}
+              <span className="font-bold text-amber-300">Fase Super Saiyajin</span> en{' '}
               <span className="font-bold text-emerald-300">Planeta Namek</span>.
             </p>
             <div className="mt-4 rounded-xl border border-amber-400/35 bg-slate-900/80 px-4 py-2.5 text-xs text-slate-300">
               <div>
-                <span className="font-semibold text-emerald-300">Ubicación:</span> Planeta Namek (jefe permanente)
+                <span className="font-semibold text-emerald-300">Ubicación:</span> Planeta Namek (aparece cada 40 minutos)
               </div>
               <div className="mt-1">
                 <span className="font-semibold text-amber-300">Recompensa:</span> Activación automática de tu Discípulo, auto-entrenamiento y habilidades únicas

@@ -7,6 +7,7 @@ import { GranPatriarcaModal } from './components/GranPatriarcaModal.tsx';
 import { InventoryShopModal } from './components/InventoryShopModal.tsx';
 import { MasterBooksModal } from './components/MasterBooksModal.tsx';
 import { PlayerChatPanel } from './components/PlayerChatPanel.tsx';
+import { SenzuPlantModal } from './components/SenzuPlantModal.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
 import { ShenlongWishModal } from './components/ShenlongWishModal.tsx';
 import { SocialHubModal } from './components/SocialHubModal.tsx';
@@ -100,7 +101,7 @@ export default function App() {
   settingsRef.current = settings;
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower' | 'trunks_raid' | 'settings'
+    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'senzu_plant' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower' | 'trunks_raid' | 'settings'
   >('none');
   const [mapViaSpaceship, setMapViaSpaceship] = useState(false);
   const [mapInitialTab, setMapInitialTab] = useState<'map' | 'quests'>('map');
@@ -181,6 +182,7 @@ export default function App() {
         setActiveModal('map');
       },
       onOpenWish: () => setActiveModal('wish'),
+      onOpenSenzuPlant: () => setActiveModal('senzu_plant'),
       onOpenGranPatriarca: () => setActiveModal('gran_patriarca'),
       onOpenClan: () => {
         setSocialTab('clan');
@@ -345,6 +347,8 @@ export default function App() {
       void engineRef.current?.collectDragonBall(nearbyPrompt.ballId);
     } else if (nearbyPrompt.kind === 'altar') {
       setActiveModal('wish');
+    } else if (nearbyPrompt.kind === 'senzu_plant') {
+      setActiveModal('senzu_plant');
     } else if (nearbyPrompt.kind === 'spaceship') {
       setMapViaSpaceship(true);
       setMapInitialTab('map');
@@ -360,8 +364,12 @@ export default function App() {
     } else if (nearbyPrompt.kind === 'trunks_raid') {
       setActiveModal('trunks_raid');
     } else if (nearbyPrompt.kind === 'master_override' && nearbyPrompt.masterInfo) {
-      setOverrideMaster(nearbyPrompt.masterInfo);
-      setActiveModal('master');
+      if (nearbyPrompt.masterInfo.name === 'Maestro Karin') {
+        void engineRef.current?.interactKarinMaster();
+      } else {
+        setOverrideMaster(nearbyPrompt.masterInfo);
+        setActiveModal('master');
+      }
     } else if (nearbyPrompt.kind === 'time_chamber_enter') {
       setTimeChamberTotals({ pl: 0, potential: 0, zeni: 0, drops: 0 });
       void engineRef.current?.enterTimeChamber();
@@ -597,6 +605,30 @@ export default function App() {
                   Libros de Habilidad
                 </button>
               )}
+              {dialogue.npc.toLowerCase().includes('patriarca') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDialogue(null);
+                    setActiveModal('gran_patriarca');
+                  }}
+                  className="rounded-lg bg-purple-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-purple-300"
+                >
+                  Despertar Límite
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDialogue(null);
+                  setMapViaSpaceship(false);
+                  setMapInitialTab('quests');
+                  setActiveModal('map');
+                }}
+                className="rounded-lg bg-sky-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-sky-300"
+              >
+                Ver Misiones
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -657,9 +689,6 @@ export default function App() {
           viaSpaceship={mapViaSpaceship}
           initialTab={mapInitialTab}
           onTravelSubZone={(subZoneId) => void engineRef.current?.travelSubZone(subZoneId)}
-          onCompleteStoryQuest={async () =>
-            (await engineRef.current?.completeStoryQuest()) ?? { ok: false }
-          }
           onAcceptBounty={async (bountyId) =>
             (await engineRef.current?.acceptBounty(bountyId)) ?? { ok: false }
           }
@@ -688,10 +717,24 @@ export default function App() {
         />
       )}
 
+      {activeModal === 'senzu_plant' && player && (
+        <SenzuPlantModal
+          player={player}
+          onHarvest={async () =>
+            (await engineRef.current?.harvestSenzuPlant()) ?? { ok: false }
+          }
+          onUpgrade={async () =>
+            (await engineRef.current?.upgradeSenzuLevel()) ?? { ok: false }
+          }
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
       {activeModal === 'master' && player && (
         <MasterBooksModal
           player={player}
           overrideMaster={overrideMaster}
+          onChallengePopo={async () => (await engineRef.current?.challengeMrPopo()) ?? false}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => {

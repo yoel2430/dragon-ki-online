@@ -33,6 +33,7 @@ import {
   AMULET_CATALOG,
   AMULET_IDS,
   COMBAT_CONSTANTS,
+  QUEST_CHAIN,
   RACE_CONFIGS,
   ZONES,
   formatAmuletRemaining,
@@ -501,77 +502,136 @@ export function GameHud({
           </div>
         )}
 
-        {/* Compact Live Story Objective Tracker */}
+        {/* Compact Live Story & Starter Mission Tracker */}
         {settings.showQuestTracker && (() => {
           const sIdx = Math.min(MAIN_QUEST_CHAIN_26.length, Math.max(0, Math.round(player.storyQuestIndex ?? 0)));
           const activeStory = MAIN_QUEST_CHAIN_26[sIdx] ?? null;
-          if (!activeStory) return null;
-          const req = getStoryQuestRequirement(activeStory);
+          const starterQuest = QUEST_CHAIN[player.questIndex] ?? null;
+          if (!activeStory && !starterQuest) return null;
+          const req = activeStory ? getStoryQuestRequirement(activeStory) : null;
           const prog =
             player.storyQuestProgress && player.storyQuestProgress.questIndex === sIdx
               ? player.storyQuestProgress
               : { questIndex: sIdx, kills: 0, bossKills: 0 };
-          const targetSub = SUB_ZONE_MAP[activeStory.subZoneId];
+          const targetSub = activeStory ? SUB_ZONE_MAP[activeStory.subZoneId] : undefined;
           const inZone = Boolean(
-            player.currentSubZoneId === activeStory.subZoneId ||
-              (targetSub && player.zoneId === targetSub.zoneId),
+            activeStory &&
+              (player.currentSubZoneId === activeStory.subZoneId ||
+                (targetSub && player.zoneId === targetSub.zoneId)),
           );
           const curVal =
-            req.kind === 'explore'
-              ? inZone
-                ? 1
-                : 0
-              : req.kind === 'boss'
-                ? Math.min(req.target, prog.bossKills)
-                : Math.min(req.target, prog.kills);
-          const ready = player.powerLevel >= activeStory.requiredPL && curVal >= req.target;
+            activeStory && req
+              ? req.kind === 'explore'
+                ? inZone
+                  ? 1
+                  : 0
+                : req.kind === 'boss'
+                  ? Math.min(req.target, prog.bossKills)
+                  : Math.min(req.target, prog.kills)
+              : 0;
+          const targetVal = req?.target ?? 1;
+          const pct = Math.min(100, Math.round((curVal / Math.max(1, targetVal)) * 100));
+          const meetsPL = activeStory ? player.powerLevel >= activeStory.requiredPL : true;
+          const ready = Boolean(activeStory && meetsPL && curVal >= targetVal);
+
+          const instructionText = activeStory && req
+            ? curVal >= targetVal
+              ? meetsPL
+                ? `Completada · Habla con ${activeStory.npcName} (E) para entregar`
+                : `Entrena hasta ${activeStory.requiredPL.toLocaleString('es-ES')} PL (tienes ${player.powerLevel.toLocaleString('es-ES')})`
+              : req.kind === 'boss' && inZone && !objectiveGuide
+                ? `Busca al Jefe ${req.bossName ?? ''} en ${req.subZoneName}`
+                : req.label
+            : '';
+
           return (
-            <button
-              type="button"
-              onClick={onOpenMap}
-              className={`mt-2.5 w-full rounded-lg border px-2.5 py-2 text-left transition ${
-                ready
-                  ? 'border-emerald-400/70 bg-emerald-950/50 hover:bg-emerald-900/55'
-                  : 'border-white/10 bg-slate-950/60 hover:border-amber-400/50'
-              }`}
-              title="Abrir Mapa y Misiones de Historia"
-            >
-              <div className="flex items-center justify-between gap-2 text-[10px]">
-                <span className={`font-display font-bold ${ready ? 'text-emerald-300' : 'text-amber-300'}`}>
-                  #{activeStory.index} {activeStory.title}
-                </span>
-                <span className="shrink-0 font-mono-num font-bold text-white">
-                  {ready ? '¡Entregar!' : `${curVal}/${req.target}`}
-                </span>
-              </div>
-              <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10px] text-slate-300">
-                <div className="flex min-w-0 items-center gap-1">
-                  <MapPin className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
-                  <span className="truncate">
-                    {req.bossName ? `${req.bossName} · ` : ''}
-                    {req.subZoneName}
-                  </span>
-                </div>
-                {!ready && objectiveGuide && (
-                  <span
-                    className={`flex shrink-0 items-center gap-0.5 font-mono-num text-[10px] font-semibold ${
-                      objectiveGuide.kind === 'boss'
-                        ? 'text-rose-300'
-                        : objectiveGuide.kind === 'spaceship'
-                          ? 'text-amber-300'
-                          : 'text-cyan-300'
-                    }`}
-                    title={`Dirección: ${objectiveGuide.label}`}
-                  >
-                    <Navigation
-                      className="h-2.5 w-2.5 fill-current transition-transform duration-75"
-                      style={{ transform: `rotate(${Math.round(objectiveGuide.angleDeg)}deg)` }}
+            <div className="mt-2.5 space-y-1.5">
+              {activeStory && req && (
+                <button
+                  type="button"
+                  onClick={onOpenMap}
+                  className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
+                    ready
+                      ? 'border-emerald-400/70 bg-emerald-950/50 hover:bg-emerald-900/55'
+                      : 'border-white/10 bg-slate-950/60 hover:border-amber-400/50'
+                  }`}
+                  title="Ver detalles y entregar misión"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className={`truncate font-display font-bold ${ready ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      Historia #{activeStory.index}: {activeStory.title}
+                    </span>
+                    <span className={`shrink-0 font-mono-num font-bold ${ready ? 'text-emerald-200' : 'text-white'}`}>
+                      {curVal}/{targetVal}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
+                    <div
+                      className={`h-full rounded-full transition-all ${ready ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                      style={{ width: `${pct}%` }}
                     />
-                    {objectiveGuide.distanceM}m
-                  </span>
-                )}
-              </div>
-            </button>
+                  </div>
+                  <div className="mt-1 text-[10px] leading-tight text-slate-200">
+                    {instructionText}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-slate-300">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <MapPin className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
+                      <span className="truncate">
+                        {req.subZoneName} · {req.regionName}
+                      </span>
+                    </div>
+                    {objectiveGuide && (
+                      <span
+                        className={`flex shrink-0 items-center gap-0.5 font-mono-num text-[10px] font-semibold ${
+                          objectiveGuide.kind === 'boss'
+                            ? 'text-rose-300'
+                            : objectiveGuide.kind === 'npc'
+                              ? 'text-emerald-300'
+                              : objectiveGuide.kind === 'spaceship'
+                                ? 'text-amber-300'
+                                : 'text-cyan-300'
+                        }`}
+                        title={objectiveGuide.label}
+                      >
+                        <Navigation
+                          className="h-2.5 w-2.5 fill-current transition-transform duration-75"
+                          style={{ transform: `rotate(${Math.round(objectiveGuide.angleDeg)}deg)` }}
+                        />
+                        {objectiveGuide.distanceM}m
+                      </span>
+                    )}
+                  </div>
+                </button>
+              )}
+
+              {starterQuest && (
+                <button
+                  type="button"
+                  onClick={onOpenMap}
+                  className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition ${
+                    player.questReadyToTurnIn
+                      ? 'border-sky-400/70 bg-sky-950/50 hover:bg-sky-900/55'
+                      : 'border-white/10 bg-slate-950/55 hover:border-sky-400/45'
+                  }`}
+                  title="Progreso de Misión Inicial"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="truncate font-display font-semibold text-sky-300">
+                      Guía: {starterQuest.title}
+                    </span>
+                    <span className="shrink-0 font-mono-num font-bold text-white">
+                      {Math.min(starterQuest.targetCount, player.questProgress)}/{starterQuest.targetCount}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[9px] text-slate-300">
+                    {player.questReadyToTurnIn
+                      ? `Vuelve con ${starterQuest.npcName} para reclamar`
+                      : starterQuest.description}
+                  </div>
+                </button>
+              )}
+            </div>
           );
         })()}
       </div>
@@ -582,19 +642,24 @@ export function GameHud({
         !targetMob?.alive &&
         !player.excursion?.active &&
         !(worldEvent && worldEvent.endsAt > nowEpoch) && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2 py-0.5 opacity-85 backdrop-blur-[2px]">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 opacity-90 backdrop-blur-[2px]">
             <Navigation
               className={`h-3 w-3 shrink-0 fill-current transition-transform duration-75 ${
                 objectiveGuide.kind === 'boss'
                   ? 'text-rose-300'
-                  : objectiveGuide.kind === 'spaceship'
-                    ? 'text-amber-300'
-                    : 'text-cyan-300'
+                  : objectiveGuide.kind === 'npc'
+                    ? 'text-emerald-300'
+                    : objectiveGuide.kind === 'spaceship'
+                      ? 'text-amber-300'
+                      : 'text-cyan-300'
               }`}
               style={{ transform: `rotate(${Math.round(objectiveGuide.angleDeg)}deg)` }}
             />
-            <span className="max-w-[120px] truncate text-[10px] font-medium text-slate-200">
+            <span className="max-w-[200px] truncate text-[10px] font-medium text-slate-100">
               {objectiveGuide.label}
+            </span>
+            <span className="font-mono-num text-[10px] text-emerald-300">
+              {objectiveGuide.progressText}
             </span>
             <span className="font-mono-num text-[10px] text-amber-200/90">
               {objectiveGuide.distanceM}m

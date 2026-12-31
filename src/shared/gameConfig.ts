@@ -1038,12 +1038,12 @@ export const EXCURSION_CONSTANTS = {
   SUPER_BOSS_KEY_DROP_PCT: 10, // 10% drop en Super Bosses aleatorios
   ELITE_MOB_KEY_DROP_PCT: 1, // 1% drop muy bajo en élites de mundo
   EXCURSION_BOSS_KEY_DROP_PCT: 12, // 12% en jefe de fase de excursión (cada 3 fases)
-  NORMAL_SENZU_DROP_PCT: 22,
+  NORMAL_SENZU_DROP_PCT: 0, // Las Semillas del Ermitaño ahora se recogen únicamente en la Planta Senzu de Aldea Aru
   NORMAL_CAPSULE_DROP_PCT: 18,
   NORMAL_BOSS_SHARD_DROP_PCT: 35,
   SUPER_BOSS_DRAGON_BALL_PCT: 18, // rebalanceado desde 75%
-  DRAGON_BALL_WORLD_SPAWN_CHANCE: 0.45, // cada esfera tiene 45% de aparecer en cada oleada (mínimo 2)
-  DRAGON_BALL_WORLD_MIN_SPAWN: 2,
+  DRAGON_BALL_WORLD_SPAWN_CHANCE: 1.0, // las 5 esferas (1★–5★) siempre aparecen en cada oleada de 30 min
+  DRAGON_BALL_WORLD_MIN_SPAWN: 5,
   DISCIPLE_STAT_WEIGHTS: {
     saiyan: { attack: 38, critChance: 24, maxHp: 18, maxKi: 12, defense: 8 },
     namekiano: { maxHp: 34, maxKi: 26, defense: 18, attack: 14, critChance: 8 },
@@ -1264,28 +1264,114 @@ export function getDiscipleSkillsForRace(race: RaceId) {
 
 // ==================== FASE 16: SEMILLAS POR NIVEL (1–10) Y AMULETOS (BÙA) ====================
 
+export const ARU_SENZU_PLANT_POS = { x: 10.5, y: 0, z: 2.5 } as const;
+export const SENZU_SPROUT_INTERVAL_MS = 5 * 60_000; // 1 semilla brota cada 5 minutos
+
 export interface SenzuLevelEntry {
   level: number;
   healFlat: number | null; // null = 100% HP/KI
   healPct: number; // 1.0 at level 10
+  capacity: number; // máximo de semillas acumuladas en la planta
   upgradeCostZeni: number; // cost to upgrade FROM level -> level + 1
+  upgradeDurationMs: number; // temporizador de mejora en ms
   label: string;
 }
 
 export const SENZU_LEVEL_TABLE: Record<number, SenzuLevelEntry> = {
-  1: { level: 1, healFlat: 500, healPct: 0, upgradeCostZeni: 1_500, label: '500 HP/KI' },
-  2: { level: 2, healFlat: 1_500, healPct: 0, upgradeCostZeni: 3_000, label: '1,500 HP/KI' },
-  3: { level: 3, healFlat: 3_500, healPct: 0, upgradeCostZeni: 6_000, label: '3,500 HP/KI' },
-  4: { level: 4, healFlat: 7_500, healPct: 0, upgradeCostZeni: 10_000, label: '7,500 HP/KI' },
-  5: { level: 5, healFlat: 15_000, healPct: 0, upgradeCostZeni: 16_000, label: '15,000 HP/KI' },
-  6: { level: 6, healFlat: 28_000, healPct: 0, upgradeCostZeni: 24_000, label: '28,000 HP/KI' },
-  7: { level: 7, healFlat: 48_000, healPct: 0, upgradeCostZeni: 35_000, label: '48,000 HP/KI' },
-  8: { level: 8, healFlat: 75_000, healPct: 0, upgradeCostZeni: 50_000, label: '75,000 HP/KI' },
-  9: { level: 9, healFlat: 120_000, healPct: 0, upgradeCostZeni: 75_000, label: '120,000 HP/KI' },
-  10: { level: 10, healFlat: null, healPct: 1.0, upgradeCostZeni: 0, label: '100% HP/KI' },
+  1: { level: 1, healFlat: 500, healPct: 0, capacity: 5, upgradeCostZeni: 1_500, upgradeDurationMs: 60_000, label: '500 HP/KI' },
+  2: { level: 2, healFlat: 1_500, healPct: 0, capacity: 5, upgradeCostZeni: 3_000, upgradeDurationMs: 180_000, label: '1,500 HP/KI' },
+  3: { level: 3, healFlat: 3_500, healPct: 0, capacity: 6, upgradeCostZeni: 6_000, upgradeDurationMs: 300_000, label: '3,500 HP/KI' },
+  4: { level: 4, healFlat: 7_500, healPct: 0, capacity: 6, upgradeCostZeni: 10_000, upgradeDurationMs: 600_000, label: '7,500 HP/KI' },
+  5: { level: 5, healFlat: 15_000, healPct: 0, capacity: 7, upgradeCostZeni: 16_000, upgradeDurationMs: 900_000, label: '15,000 HP/KI' },
+  6: { level: 6, healFlat: 28_000, healPct: 0, capacity: 7, upgradeCostZeni: 24_000, upgradeDurationMs: 1_200_000, label: '28,000 HP/KI' },
+  7: { level: 7, healFlat: 48_000, healPct: 0, capacity: 8, upgradeCostZeni: 35_000, upgradeDurationMs: 1_800_000, label: '48,000 HP/KI' },
+  8: { level: 8, healFlat: 75_000, healPct: 0, capacity: 8, upgradeCostZeni: 50_000, upgradeDurationMs: 2_700_000, label: '75,000 HP/KI' },
+  9: { level: 9, healFlat: 120_000, healPct: 0, capacity: 9, upgradeCostZeni: 75_000, upgradeDurationMs: 3_600_000, label: '120,000 HP/KI' },
+  10: { level: 10, healFlat: null, healPct: 1.0, capacity: 10, upgradeCostZeni: 0, upgradeDurationMs: 0, label: '100% HP/KI' },
 };
 
 export const SENZU_MAX_LEVEL = 10;
+
+export function createInitialSenzuPlant(
+  senzuLevel: number | undefined,
+  now = Date.now(),
+): import('./types.ts').SenzuPlantState {
+  const level = Math.min(SENZU_MAX_LEVEL, Math.max(1, Math.round(senzuLevel ?? 1)));
+  const capacity = SENZU_LEVEL_TABLE[level]?.capacity ?? 5;
+  return {
+    level,
+    readyBeans: capacity,
+    maxBeans: capacity,
+    lastSproutAt: now,
+    upgradingToLevel: null,
+    upgradeStartedAt: null,
+    upgradeEndsAt: null,
+  };
+}
+
+export function formatSenzuDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function syncSenzuPlantState(
+  rawPlant: import('./types.ts').SenzuPlantState | undefined,
+  senzuLevel: number | undefined,
+  now = Date.now(),
+): { plant: import('./types.ts').SenzuPlantState; upgradedToLevel: number | null; sproutedCount: number } {
+  const baseLevel = Math.min(SENZU_MAX_LEVEL, Math.max(1, Math.round(rawPlant?.level ?? senzuLevel ?? 1)));
+  const baseCap = SENZU_LEVEL_TABLE[baseLevel]?.capacity ?? 5;
+  const plant: import('./types.ts').SenzuPlantState = rawPlant
+    ? {
+        level: baseLevel,
+        readyBeans: Math.min(baseCap, Math.max(0, Math.round(rawPlant.readyBeans ?? 0))),
+        maxBeans: baseCap,
+        lastSproutAt: Number.isFinite(rawPlant.lastSproutAt) ? rawPlant.lastSproutAt : now,
+        upgradingToLevel:
+          rawPlant.upgradingToLevel && rawPlant.upgradingToLevel > baseLevel
+            ? Math.min(SENZU_MAX_LEVEL, Math.round(rawPlant.upgradingToLevel))
+            : null,
+        upgradeStartedAt: rawPlant.upgradeStartedAt ?? null,
+        upgradeEndsAt: rawPlant.upgradeEndsAt ?? null,
+      }
+    : createInitialSenzuPlant(senzuLevel, now);
+
+  let upgradedToLevel: number | null = null;
+  if (plant.upgradingToLevel && plant.upgradeEndsAt && now >= plant.upgradeEndsAt) {
+    const targetLv = Math.min(SENZU_MAX_LEVEL, Math.max(plant.level + 1, plant.upgradingToLevel));
+    plant.level = targetLv;
+    plant.maxBeans = SENZU_LEVEL_TABLE[targetLv]?.capacity ?? plant.maxBeans;
+    plant.upgradingToLevel = null;
+    plant.upgradeStartedAt = null;
+    plant.upgradeEndsAt = null;
+    upgradedToLevel = targetLv;
+  }
+
+  let sproutedCount = 0;
+  if (plant.readyBeans >= plant.maxBeans) {
+    plant.readyBeans = plant.maxBeans;
+    plant.lastSproutAt = now;
+  } else if (now > plant.lastSproutAt) {
+    const elapsed = now - plant.lastSproutAt;
+    const grown = Math.floor(elapsed / SENZU_SPROUT_INTERVAL_MS);
+    if (grown > 0) {
+      const canAdd = Math.min(grown, plant.maxBeans - plant.readyBeans);
+      plant.readyBeans += canAdd;
+      sproutedCount = canAdd;
+      if (plant.readyBeans >= plant.maxBeans) {
+        plant.lastSproutAt = now;
+      } else {
+        plant.lastSproutAt += grown * SENZU_SPROUT_INTERVAL_MS;
+      }
+    }
+  }
+
+  return { plant, upgradedToLevel, sproutedCount };
+}
 
 export const AMULET_DURATIONS: Record<AmuletDurationKey, { label: string; ms: number; seconds: number }> = {
   '1h': { label: '1 Hora', ms: 3_600_000, seconds: 3600 },
@@ -1892,6 +1978,26 @@ export const MOB_TEMPLATES: Record<string, MobTemplate> = {
     accentColor: '#fbbf24',
     scale: 1.55,
   },
+  broly_base: {
+    id: 'broly_base',
+    name: 'Broly (Base)',
+    archetype: 'boss',
+    maxHp: 7800,
+    attack: 185,
+    defense: 82,
+    powerReward: 380,
+    potentialReward: 10,
+    zeniMin: 1800,
+    zeniMax: 3200,
+    aggroRadius: 28,
+    attackRange: 12.5,
+    attackCooldownMs: 1450,
+    moveSpeed: 8.8,
+    respawnMs: 999_999_999,
+    primaryColor: '#1f2937',
+    accentColor: '#22c55e',
+    scale: 1.72,
+  },
   super_broly: {
     id: 'super_broly',
     name: 'Super Broly',
@@ -1915,7 +2021,7 @@ export const MOB_TEMPLATES: Record<string, MobTemplate> = {
   },
   super_broly_ssj: {
     id: 'super_broly_ssj',
-    name: 'Super Broly SSJ',
+    name: 'Broly Super Saiyajin',
     archetype: 'boss',
     maxHp: 12500,
     attack: 235,
@@ -1928,7 +2034,7 @@ export const MOB_TEMPLATES: Record<string, MobTemplate> = {
     attackRange: 14,
     attackCooldownMs: 1380,
     moveSpeed: 9.4,
-    respawnMs: 45_000,
+    respawnMs: 999_999_999,
     primaryColor: '#16a34a',
     accentColor: '#fde047',
     scale: 2.05,
@@ -2196,6 +2302,208 @@ export const MOB_TEMPLATES: Record<string, MobTemplate> = {
     accentColor: '#ea580c',
     scale: 1.88,
   },
+  // --- Guardián de la Habitación del Tiempo (Prueba invocada con Kaiosama) ---
+  boss_mr_popo: {
+    id: 'boss_mr_popo',
+    name: 'Mr. Popo',
+    archetype: 'boss',
+    maxHp: 3800,
+    attack: 120,
+    defense: 44,
+    powerReward: 260,
+    potentialReward: 10,
+    zeniMin: 800,
+    zeniMax: 1400,
+    aggroRadius: 24,
+    attackRange: 10.5,
+    attackCooldownMs: 1380,
+    moveSpeed: 8.4,
+    respawnMs: 999_999_999,
+    primaryColor: '#111827',
+    accentColor: '#dc2626',
+    scale: 1.48,
+  },
+  // --- 9 Jefes Permanentes de Historia / Misiones (Respawn 40s · Patrulla · Alerta de Diálogo) ---
+  boss_rey_ox: {
+    id: 'boss_rey_ox',
+    name: 'Rey Ox',
+    archetype: 'boss',
+    maxHp: 1950,
+    attack: 82,
+    defense: 36,
+    powerReward: 140,
+    potentialReward: 6,
+    zeniMin: 600,
+    zeniMax: 1100,
+    aggroRadius: 14,
+    attackRange: 10,
+    attackCooldownMs: 1550,
+    moveSpeed: 7.4,
+    respawnMs: 40_000,
+    primaryColor: '#7f1d1d',
+    accentColor: '#f59e0b',
+    scale: 1.78,
+  },
+  boss_tao_pai_pai: {
+    id: 'boss_tao_pai_pai',
+    name: 'Tao Pai Pai',
+    archetype: 'boss',
+    maxHp: 3200,
+    attack: 115,
+    defense: 48,
+    powerReward: 210,
+    potentialReward: 8,
+    zeniMin: 900,
+    zeniMax: 1600,
+    aggroRadius: 14,
+    attackRange: 11,
+    attackCooldownMs: 1480,
+    moveSpeed: 8.2,
+    respawnMs: 40_000,
+    primaryColor: '#db2777',
+    accentColor: '#0f172a',
+    scale: 1.56,
+  },
+  boss_raditz: {
+    id: 'boss_raditz',
+    name: 'Raditz',
+    archetype: 'boss',
+    maxHp: 5400,
+    attack: 162,
+    defense: 66,
+    powerReward: 340,
+    potentialReward: 11,
+    zeniMin: 1500,
+    zeniMax: 2600,
+    aggroRadius: 14,
+    attackRange: 12,
+    attackCooldownMs: 1420,
+    moveSpeed: 8.8,
+    respawnMs: 40_000,
+    primaryColor: '#1e293b',
+    accentColor: '#facc15',
+    scale: 1.66,
+  },
+  boss_dodoria: {
+    id: 'boss_dodoria',
+    name: 'Dodoria',
+    archetype: 'boss',
+    maxHp: 7600,
+    attack: 205,
+    defense: 82,
+    powerReward: 460,
+    potentialReward: 13,
+    zeniMin: 2100,
+    zeniMax: 3400,
+    aggroRadius: 14,
+    attackRange: 12,
+    attackCooldownMs: 1460,
+    moveSpeed: 8.0,
+    respawnMs: 40_000,
+    primaryColor: '#ec4899',
+    accentColor: '#7e22ce',
+    scale: 1.76,
+  },
+  boss_zarbon: {
+    id: 'boss_zarbon',
+    name: 'Zarbon',
+    archetype: 'boss',
+    maxHp: 9200,
+    attack: 235,
+    defense: 96,
+    powerReward: 560,
+    potentialReward: 15,
+    zeniMin: 2700,
+    zeniMax: 4300,
+    aggroRadius: 14,
+    attackRange: 13,
+    attackCooldownMs: 1380,
+    moveSpeed: 8.9,
+    respawnMs: 40_000,
+    primaryColor: '#0d9488',
+    accentColor: '#fde047',
+    scale: 1.68,
+  },
+  boss_freezer: {
+    id: 'boss_freezer',
+    name: 'Freezer',
+    archetype: 'boss',
+    maxHp: 13200,
+    attack: 292,
+    defense: 118,
+    powerReward: 880,
+    potentialReward: 20,
+    zeniMin: 4200,
+    zeniMax: 6800,
+    aggroRadius: 14,
+    attackRange: 14,
+    attackCooldownMs: 1320,
+    moveSpeed: 9.4,
+    respawnMs: 40_000,
+    primaryColor: '#f8fafc',
+    accentColor: '#7e22ce',
+    scale: 1.72,
+  },
+  boss_ginyu: {
+    id: 'boss_ginyu',
+    name: 'Fuerzas Especiales Ginyu',
+    archetype: 'boss',
+    maxHp: 15200,
+    attack: 320,
+    defense: 130,
+    powerReward: 980,
+    potentialReward: 22,
+    zeniMin: 5000,
+    zeniMax: 7800,
+    aggroRadius: 14,
+    attackRange: 13,
+    attackCooldownMs: 1340,
+    moveSpeed: 9.1,
+    respawnMs: 40_000,
+    primaryColor: '#9333ea',
+    accentColor: '#facc15',
+    scale: 1.74,
+  },
+  boss_androides: {
+    id: 'boss_androides',
+    name: 'Androide 17 y 18',
+    archetype: 'boss',
+    maxHp: 17800,
+    attack: 358,
+    defense: 142,
+    powerReward: 1180,
+    potentialReward: 24,
+    zeniMin: 6000,
+    zeniMax: 9200,
+    aggroRadius: 14,
+    attackRange: 14,
+    attackCooldownMs: 1300,
+    moveSpeed: 9.6,
+    respawnMs: 40_000,
+    primaryColor: '#1d4ed8',
+    accentColor: '#38bdf8',
+    scale: 1.66,
+  },
+  boss_cell: {
+    id: 'boss_cell',
+    name: 'Cell Perfecto',
+    archetype: 'boss',
+    maxHp: 23000,
+    attack: 412,
+    defense: 165,
+    powerReward: 1680,
+    potentialReward: 30,
+    zeniMin: 8500,
+    zeniMax: 13500,
+    aggroRadius: 14,
+    attackRange: 15,
+    attackCooldownMs: 1280,
+    moveSpeed: 9.8,
+    respawnMs: 40_000,
+    primaryColor: '#15803d',
+    accentColor: '#a855f7',
+    scale: 1.92,
+  },
 };
 
 export interface PowerLimitTierConfig {
@@ -2235,11 +2543,16 @@ export const WORLD_EVENT_CONSTANTS = {
 } as const;
 
 export const SUPER_BOSS_IDS = [
-  'super_broly',
   'super_cooler',
   'cell_perfecto',
   'majin_buu',
 ] as const;
+
+export const BROLY_EVENT_CONSTANTS = {
+  SPAWN_INTERVAL_MS: 40 * 60_000, // Aparece cada 40 minutos (no permanente)
+  ZONE_ID: 'planeta_namek' as ZoneId,
+  SPAWN_POS: { x: 0, y: 0, z: -30 },
+};
 
 export const SUPER_BOSS_CONSTANTS = {
   FIRST_SPAWN_DELAY_MS: 45_000,
@@ -2401,7 +2714,6 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
       { templateId: 'elite', position: { x: -14, y: 0, z: -24 } },
       { templateId: 'elite', position: { x: 12, y: 0, z: -38 } },
       { templateId: 'soldier', position: { x: -26, y: 0, z: -40 } },
-      { templateId: 'super_broly_ssj', position: { x: 0, y: 0, z: -30 } },
     ],
   },
   planeta_yardrat: {

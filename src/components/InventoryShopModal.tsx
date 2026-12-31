@@ -9,6 +9,8 @@ import {
   RARITY_CONFIG,
   SENZU_LEVEL_TABLE,
   SENZU_MAX_LEVEL,
+  formatSenzuDuration,
+  syncSenzuPlantState,
   SHOP_ITEM_IDS,
   formatAmuletRemaining,
 } from '../shared/gameConfig.ts';
@@ -880,10 +882,19 @@ export function InventoryShopModal({
           )}
 
           {tab === 'amulets' && (() => {
-            const senzuLv = Math.min(SENZU_MAX_LEVEL, Math.max(1, Math.round(player.senzuLevel ?? 1)));
+            const { plant: senzuPlant } = syncSenzuPlantState(player.senzuPlant, player.senzuLevel, Date.now());
+            const senzuLv = senzuPlant.level;
             const currentSenzu = SENZU_LEVEL_TABLE[senzuLv] ?? SENZU_LEVEL_TABLE[1];
             const nextSenzu = senzuLv < SENZU_MAX_LEVEL ? SENZU_LEVEL_TABLE[senzuLv + 1] : null;
             const senzuCount = player.inventory.find((i) => i.id === 'senzu')?.count ?? 0;
+            const senzuUpgrading = Boolean(
+              senzuPlant.upgradingToLevel &&
+                senzuPlant.upgradeEndsAt &&
+                senzuPlant.upgradeEndsAt > Date.now(),
+            );
+            const senzuRemMs = senzuUpgrading
+              ? Math.max(0, (senzuPlant.upgradeEndsAt ?? 0) - Date.now())
+              : 0;
 
             const iconFor = (id: AmuletId) => {
               if (id === 'bua_tri_tue') return <Zap className="h-4 w-4 text-purple-300" />;
@@ -908,11 +919,16 @@ export function InventoryShopModal({
                         </h3>
                         <p className="text-[11px] text-emerald-100/80">
                           Cura actual: <strong className="text-white">{currentSenzu.label}</strong> (Jugador + Discípulo) · Tienes{' '}
-                          <span className="font-mono-num font-bold text-amber-300">{senzuCount}</span> semillas · Tecla <kbd className="rounded bg-black/40 px-1 font-mono text-[10px]">H</kbd>
+                          <span className="font-mono-num font-bold text-amber-300">{senzuCount}</span> semillas · Planta Aru:{' '}
+                          <span className="font-mono-num font-bold text-emerald-300">{senzuPlant.readyBeans}/{senzuPlant.maxBeans}</span>
                         </p>
                       </div>
                     </div>
-                    {nextSenzu ? (
+                    {senzuUpgrading ? (
+                      <span className="rounded-lg border border-amber-300/60 bg-amber-900/50 px-3 py-1.5 font-mono-num text-[11px] font-bold text-amber-200">
+                        Mejorando a Nv.{senzuPlant.upgradingToLevel} ({formatSenzuDuration(senzuRemMs)})
+                      </span>
+                    ) : nextSenzu ? (
                       <button
                         type="button"
                         disabled={amuletBusy || player.zeni < currentSenzu.upgradeCostZeni}
@@ -926,7 +942,7 @@ export function InventoryShopModal({
                         }}
                         className="rounded-xl bg-emerald-500 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500"
                       >
-                        Subir a Nv.{senzuLv + 1} ({nextSenzu.label}) · {currentSenzu.upgradeCostZeni.toLocaleString('es-ES')} Z
+                        Mejorar a Nv.{senzuLv + 1} ({formatSenzuDuration(currentSenzu.upgradeDurationMs)}) · {currentSenzu.upgradeCostZeni.toLocaleString('es-ES')} Z
                       </button>
                     ) : (
                       <span className="rounded-lg border border-emerald-300/60 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-bold text-emerald-200">

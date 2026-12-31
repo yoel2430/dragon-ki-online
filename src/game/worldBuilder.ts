@@ -877,44 +877,94 @@ export function buildZoneWorld(
   group.add(ship);
   disposables.push(shipPadGeo, shipPadMat, hullGeo, hullMat, glassGeo, glassMat, ringGeo, ringMat);
 
-  // 9. Altar de Invocación de Shenlong (Fase 7)
-  if (zone.altarPos) {
+  // 9. Altar de Invocación de Shenlong (EXCLUSIVO de Aldea Aru)
+  if (zone.id === 'pueblo_aru' && subZoneId === 'aldea_aru' && zone.altarPos) {
     const ap = zone.altarPos;
     const ay = getGroundHeight(ap.x, ap.z, zone.id);
     const altar = new THREE.Group();
     altar.position.set(ap.x, ay, ap.z);
 
-    const baseGeo = new THREE.CylinderGeometry(3.2, 3.6, 0.65, 8);
-    const baseMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.68, metalness: 0.2 });
+    // Outer stepped octagonal dais
+    const step1Geo = new THREE.CylinderGeometry(4.0, 4.45, 0.36, 8);
+    const step1Mat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.78, metalness: 0.1 });
+    const step1 = new THREE.Mesh(step1Geo, step1Mat);
+    step1.position.y = 0.18;
+    step1.receiveShadow = true;
+    step1.castShadow = true;
+    altar.add(step1);
+
+    const baseGeo = new THREE.CylinderGeometry(3.05, 3.45, 0.42, 8);
+    const baseMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.58, metalness: 0.22 });
     const base = new THREE.Mesh(baseGeo, baseMat);
-    base.position.y = 0.32;
+    base.position.y = 0.56;
     base.receiveShadow = true;
+    base.castShadow = true;
     altar.add(base);
 
-    const runeGeo = new THREE.TorusGeometry(2.6, 0.1, 8, 28);
+    // Glowing emerald seal & golden outer rim
+    const runeGeo = new THREE.TorusGeometry(2.68, 0.09, 10, 32);
     const runeMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
     const rune = new THREE.Mesh(runeGeo, runeMat);
     rune.rotation.x = Math.PI / 2;
-    rune.position.y = 0.68;
+    rune.position.y = 0.78;
     altar.add(rune);
 
-    // 7 golden orb sockets in a circle
-    const socketGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    const goldRimGeo = new THREE.TorusGeometry(1.18, 0.06, 8, 28);
+    const goldRimMat = new THREE.MeshStandardMaterial({
+      color: '#f59e0b',
+      emissive: '#d97706',
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.75,
+    });
+    const goldRim = new THREE.Mesh(goldRimGeo, goldRimMat);
+    goldRim.rotation.x = Math.PI / 2;
+    goldRim.position.y = 0.79;
+    altar.add(goldRim);
+
+    // 7 carved stone pedestals with glowing amber dragon orb sockets
+    const pedGeo = new THREE.CylinderGeometry(0.24, 0.34, 0.48, 6);
+    const pedMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.72, metalness: 0.18 });
+    const socketGeo = new THREE.SphereGeometry(0.26, 12, 10);
     const socketMat = new THREE.MeshStandardMaterial({
       color: '#f59e0b',
       emissive: '#fbbf24',
-      emissiveIntensity: 0.55,
-      roughness: 0.2,
+      emissiveIntensity: 0.65,
+      roughness: 0.18,
+      metalness: 0.25,
     });
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 2;
+      const px = Math.cos(a) * 1.98;
+      const pz = Math.sin(a) * 1.98;
+      const ped = new THREE.Mesh(pedGeo, pedMat);
+      ped.position.set(px, 0.98, pz);
+      ped.castShadow = true;
+      altar.add(ped);
+
       const orb = new THREE.Mesh(socketGeo, socketMat);
-      orb.position.set(Math.cos(a) * 1.9, 0.9, Math.sin(a) * 1.9);
+      orb.position.set(px, 1.38, pz);
       altar.add(orb);
     }
 
+    // Subtle vertical altar lantern pillars (4 corner dragon-stone markers)
+    const colGeo = new THREE.CylinderGeometry(0.18, 0.24, 1.6, 6);
+    const capGeo = new THREE.OctahedronGeometry(0.24, 0);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const cx = Math.cos(a) * 3.7;
+      const cz = Math.sin(a) * 3.7;
+      const col = new THREE.Mesh(colGeo, pedMat);
+      col.position.set(cx, 1.05, cz);
+      col.castShadow = true;
+      altar.add(col);
+      const cap = new THREE.Mesh(capGeo, runeMat);
+      cap.position.set(cx, 2.02, cz);
+      altar.add(cap);
+    }
+
     group.add(altar);
-    disposables.push(baseGeo, baseMat, runeGeo, runeMat, socketGeo, socketMat);
+    disposables.push(step1Geo, step1Mat, baseGeo, baseMat, runeGeo, runeMat, goldRimGeo, goldRimMat, pedGeo, pedMat, socketGeo, socketMat, colGeo, capGeo);
   }
 
   return { group, disposables, animatedProps };

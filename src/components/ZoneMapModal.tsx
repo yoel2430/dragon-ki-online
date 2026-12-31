@@ -10,6 +10,7 @@ import {
   getStoryQuestRequirement,
   type RegionId,
 } from '../shared/worldExpansion.ts';
+import { QUEST_CHAIN } from '../shared/gameConfig.ts';
 import type { PlayerState } from '../shared/types.ts';
 
 interface ZoneMapModalProps {
@@ -17,7 +18,6 @@ interface ZoneMapModalProps {
   viaSpaceship?: boolean;
   initialTab?: 'map' | 'quests';
   onTravelSubZone: (subZoneId: string) => void;
-  onCompleteStoryQuest: () => Promise<{ ok: boolean; message?: string }>;
   onAcceptBounty: (bountyId: string) => Promise<{ ok: boolean; message?: string }>;
   onCompleteBounty: (bountyId: string) => Promise<{ ok: boolean; message?: string }>;
   onClose: () => void;
@@ -35,7 +35,6 @@ export function ZoneMapModal({
   viaSpaceship = false,
   initialTab = 'map',
   onTravelSubZone,
-  onCompleteStoryQuest,
   onAcceptBounty,
   onCompleteBounty,
   onClose,
@@ -190,7 +189,7 @@ export function ZoneMapModal({
                         <div className="mt-0.5 text-[10px] text-slate-300/85">{reg.subtitle}</div>
                         {reg.id === 'namek' && (
                           <div className="mt-1.5 text-[10px] font-semibold text-amber-300">
-                            Super Broly SSJ · Discípulo
+                            Broly (Base → SSJ · 40m) · Discípulo
                           </div>
                         )}
                       </button>
@@ -410,32 +409,80 @@ export function ZoneMapModal({
                       )}
                     </div>
                     {activeQuest && (
-                      <div className="flex shrink-0 flex-col gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy || !qCanComplete}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              const r = await onCompleteStoryQuest();
-                              if (r.message) setFeedback(r.message);
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                          className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500"
+                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                        <span
+                          className={`rounded-xl border px-3.5 py-2 font-display text-[11px] font-bold ${
+                            qCanComplete
+                              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                              : qMeetsPL
+                                ? 'border-white/10 bg-slate-900/80 text-slate-300'
+                                : 'border-rose-400/40 bg-rose-950/40 text-rose-200'
+                          }`}
                         >
-                          {qCanComplete ? 'Entregar Misión' : qMeetsPL ? 'En progreso' : `Req. ${activeQuest.requiredPL.toLocaleString('es-ES')} PL`}
-                        </button>
-                        {!qCanComplete && (
-                          <div className="text-center text-[10px] text-cyan-200/85">
-                            Sigue la flecha en pantalla
-                          </div>
-                        )}
+                          {qCanComplete
+                            ? `Habla con ${activeQuest.npcName} (E)`
+                            : qMeetsPL
+                              ? 'En progreso'
+                              : `Req. ${activeQuest.requiredPL.toLocaleString('es-ES')} PL`}
+                        </span>
+                        <div className="text-right text-[10px] text-cyan-200/85">
+                          {qCanComplete
+                            ? 'Se entrega directamente con el NPC'
+                            : 'Sigue la flecha en pantalla'}
+                        </div>
                       </div>
                     )}
                   </div>
                 </div>
+
+                {/* Active Starter / Guide Mission (QUEST_CHAIN) so no mission progress is ever hidden */}
+                {(() => {
+                  const starterQ = QUEST_CHAIN[player.questIndex];
+                  if (!starterQ) return null;
+                  const sCur = Math.min(starterQ.targetCount, player.questProgress ?? 0);
+                  const sPct = Math.min(100, Math.round((sCur / Math.max(1, starterQ.targetCount)) * 100));
+                  return (
+                    <div className="rounded-2xl border border-sky-400/40 bg-gradient-to-br from-sky-950/50 via-slate-950/85 to-slate-950 p-4 shadow-md">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                            <span>Misión Guía · {player.questIndex + 1} / {QUEST_CHAIN.length}</span>
+                            {player.questReadyToTurnIn && (
+                              <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-sky-200">
+                                Lista con {starterQ.npcName}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="mt-0.5 font-display text-sm font-extrabold text-white">
+                            {starterQ.title}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-slate-300">
+                            {player.questReadyToTurnIn
+                              ? `Vuelve con ${starterQ.npcName} y habla con él (pulsa E) para reclamar tu recompensa.`
+                              : starterQ.description}
+                          </p>
+                          <div className="mt-2 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Progreso actual</span>
+                            <span className="font-mono-num font-bold text-white">
+                              {sCur}/{starterQ.targetCount}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                player.questReadyToTurnIn ? 'bg-sky-400' : 'bg-cyan-400'
+                              }`}
+                              style={{ width: `${sPct}%` }}
+                            />
+                          </div>
+                          <p className="mt-1.5 text-[10px] text-amber-200">
+                            Recompensa: +{starterQ.rewardZeni.toLocaleString('es-ES')} Z · +{starterQ.rewardPL} PL · +{starterQ.rewardPotential} PT · +{starterQ.rewardSenzu} Senzu
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Repeatable Bounties with Accept -> Hunt -> Turn-In -> Cooldown */}
                 <div>

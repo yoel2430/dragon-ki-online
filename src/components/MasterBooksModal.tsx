@@ -1,4 +1,4 @@
-import { BookOpen, Clock, Gem, Lock, Scroll, Sparkles, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, Gem, Lock, Scroll, Sparkles, Swords, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatPowerLevel } from '../shared/combatMath.ts';
 import {
@@ -38,6 +38,7 @@ interface MasterBookEntry {
 interface MasterBooksModalProps {
   player: PlayerState;
   overrideMaster?: { name: string; title: string; zoneName: string } | null;
+  onChallengePopo?: () => Promise<boolean | void>;
   onPlayerSync: (player: PlayerState) => void;
   onToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   onClose: () => void;
@@ -46,6 +47,7 @@ interface MasterBooksModalProps {
 export function MasterBooksModal({
   player,
   overrideMaster,
+  onChallengePopo,
   onPlayerSync,
   onToast,
   onClose,
@@ -150,6 +152,54 @@ export function MasterBooksModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Prueba de Mr. Popo (Kaiosama en el Palacio de Kamisama) */}
+        {master.name === 'Kaiosama del Norte' &&
+          master.zoneName === 'Palacio de Kamisama' &&
+          onChallengePopo && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-400/50 bg-gradient-to-r from-red-950/65 via-slate-950/85 to-amber-950/45 p-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Swords className="h-4 w-4 text-red-400" />
+                  <span className="font-display text-sm font-bold text-amber-200">
+                    Prueba de la Habitación del Tiempo · Mr. Popo
+                  </span>
+                  {player.timeChamberUnlocked ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Desbloqueada
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                      <Lock className="h-3 w-3" />
+                      Requisito
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-300">
+                  {player.timeChamberUnlocked
+                    ? 'Ya venciste a Mr. Popo y puedes entrar libremente a la Habitación del Tiempo. Puedes invocar una revancha cuando quieras.'
+                    : 'Invoca a Mr. Popo al instante en el Palacio de Kamisama. Si logras derrotarlo, desbloquearás permanentemente la Habitación del Tiempo.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={async () => {
+                  setBusyId('popo');
+                  try {
+                    const ok = await onChallengePopo();
+                    if (ok !== false) onClose();
+                  } finally {
+                    setBusyId(null);
+                  }
+                }}
+                className="shrink-0 rounded-xl bg-gradient-to-r from-red-500 to-amber-400 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:bg-slate-800 disabled:bg-none disabled:text-slate-500"
+              >
+                {player.timeChamberUnlocked ? 'Revancha vs Mr. Popo' : 'Pelear con Mr. Popo'}
+              </button>
+            </div>
+          )}
 
         {/* Secret Technique Craft Panel (Skill 9) */}
         {secretSkill && (

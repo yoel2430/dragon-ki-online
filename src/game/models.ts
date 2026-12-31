@@ -694,6 +694,11 @@ export interface MobRig {
   hpGroup: THREE.Group;
   shadow: THREE.Mesh;
   lockRing: THREE.Mesh;
+  alertGroup?: THREE.Group;
+  alertFill?: THREE.Mesh;
+  alertIconSprite?: THREE.Sprite;
+  alertBubbleSprite?: THREE.Sprite | null;
+  lastAlertText?: string;
 }
 
 function addHairSpikes(
@@ -1050,6 +1055,62 @@ export function buildMobRig(mob: MobState): MobRig {
     }
     body.add(torso, mantle, cape, sash, head);
     makeHumanoidLimbs(0.84, 1.14, 0.96, primaryMat, goldMat, darkMat, whiteArmorMat);
+  } else if (tpl === 'broly_base') {
+    // Broly (Base Form): muscular restrained Saiyan with wild black hair, golden crown diadem with crimson gem, neck collar & red sash
+    const torsoMat = peachSkinMat;
+    const blackHairMat = new THREE.MeshStandardMaterial({
+      color: '#09090b',
+      roughness: 0.36,
+      metalness: 0.2,
+    });
+    const gemMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#dc2626',
+      emissiveIntensity: 0.9,
+      roughness: 0.16,
+      metalness: 0.35,
+    });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.04, 0.56), torsoMat);
+    torso.position.y = 1.2;
+    torso.castShadow = true;
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.065, 8, 16), goldMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 1.72;
+    const collarGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), gemMat);
+    collarGem.position.set(0, 1.72, 0.29);
+    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.24, 0.6), redMat);
+    sash.position.y = 0.72;
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.46, 0.1), redMat);
+    flap.position.set(0, 0.48, 0.3);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), torsoMat);
+    head.position.y = 2.02;
+    addAnimeEyes(body, 2.04, 0.27, '#0f172a', '#22c55e', true, 0.1);
+    // Golden power-suppressing crown/diadem with central red gem
+    const diadem = new THREE.Mesh(
+      new THREE.TorusGeometry(0.29, 0.036, 8, 18, Math.PI * 1.15),
+      goldMat,
+    );
+    diadem.rotation.set(Math.PI / 2, 0, Math.PI * -0.075);
+    diadem.position.set(0, 2.18, 0.02);
+    const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), gemMat);
+    crownGem.position.set(0, 2.19, 0.31);
+    addHairSpikes(
+      body,
+      2.06,
+      blackHairMat,
+      [
+        { pos: [0, 0.34, -0.06], rot: [-0.36, 0, 0], s: [0.22, 0.56, 0.2] },
+        { pos: [-0.22, 0.28, -0.05], rot: [-0.28, 0, 0.58], s: [0.18, 0.48, 0.18] },
+        { pos: [0.22, 0.28, -0.05], rot: [-0.28, 0, -0.58], s: [0.18, 0.48, 0.18] },
+        { pos: [-0.3, 0.12, -0.1], rot: [-0.22, 0, 1.02], s: [0.15, 0.42, 0.15] },
+        { pos: [0.3, 0.12, -0.1], rot: [-0.22, 0, -1.02], s: [0.15, 0.42, 0.15] },
+        { pos: [0, 0.16, -0.26], rot: [-1.18, 0, 0], s: [0.22, 0.54, 0.2] },
+      ],
+      true,
+      0.32,
+    );
+    body.add(torso, collar, collarGem, sash, flap, head, diadem, crownGem);
+    makeHumanoidLimbs(0.94, 1.2, 1.02, torsoMat, goldMat, whiteArmorMat, goldMat, 0.15, 0.16);
   } else if (tpl === 'super_broly' || tpl === 'super_broly_ssj') {
     // Legendary Super Saiyan Broly: giant ripped torso, gold collar, red sash, massive neon lime-gold spiky hair
     const torsoMat = peachSkinMat;
@@ -1110,7 +1171,7 @@ export function buildMobRig(mob: MobState): MobRig {
     addCurvedTail(body, whiteArmorMat, [[0, 0.85, -0.26], [0.42, 0.72, -0.78], [0.76, 1.1, -0.68]], 0.085);
     body.add(torso, head, faceplate);
     makeHumanoidLimbs(0.92, 1.22, 1.06, primaryMat, whiteArmorMat, primaryMat, whiteArmorMat, 0.14, 0.15);
-  } else if (tpl === 'cell_perfecto' || tpl === 'cell_jr') {
+  } else if (tpl === 'cell_perfecto' || tpl === 'cell_jr' || tpl === 'boss_cell') {
     // Cell Perfecto / Cell Jr.: spotted emerald/blue carapace, twin tall crown crests, insectoid wings & stinger tail
     const isJr = tpl === 'cell_jr';
     const carapaceColor = isJr ? '#0284c7' : '#10b981';
@@ -1319,7 +1380,7 @@ export function buildMobRig(mob: MobState): MobRig {
     ]);
     body.add(torso, belt, scarf, head);
     makeHumanoidLimbs(0.82, 1.14, 0.96, uniMat, whiteArmorMat, uniMat, darkMat);
-  } else if (tpl === 'rr_tao_pai_pai') {
+  } else if (tpl === 'rr_tao_pai_pai' || tpl === 'boss_tao_pai_pai') {
     // Tao Pai Pai: magenta kung-fu robe, long black braided ponytail, mustache & flying log glow
     const robeMat = new THREE.MeshStandardMaterial({ color: '#db2777', roughness: 0.62, metalness: 0.06 });
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.0, 0.46), robeMat);
@@ -1358,6 +1419,363 @@ export function buildMobRig(mob: MobState): MobRig {
     }
     body.add(torso, head, flatTop);
     makeHumanoidLimbs(1.02, 1.22, 1.1, darkMat, redMat, darkMat, greenArmor, 0.16, 0.17);
+  } else if (tpl === 'boss_rey_ox') {
+    // Rey Ox (Ox-King): towering broad giant, viking horned helmet, round dark shades, bushy beard, armor vest & giant battle axe
+    const tunicMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.72, metalness: 0.06 });
+    const helmMat = new THREE.MeshStandardMaterial({ color: '#4d7c0f', roughness: 0.42, metalness: 0.32 });
+    const beardMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.88, metalness: 0.04 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.16, 0.74), tunicMat);
+    torso.position.y = 1.22;
+    torso.castShadow = true;
+    const vest = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.78, 0.78), darkMat);
+    vest.position.y = 1.38;
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.2, 0.8), goldMat);
+    belt.position.y = 0.72;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 14, 12), peachSkinMat);
+    head.position.y = 2.08;
+    // Huge bushy black beard
+    const beard = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.46, 0.38), beardMat);
+    beard.position.set(0, 1.82, 0.24);
+    // Dark round sunglasses
+    const shadeMat = new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.15, metalness: 0.85 });
+    for (const s of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 10), shadeMat);
+      lens.rotation.x = Math.PI / 2;
+      lens.position.set(s * 0.15, 2.12, 0.36);
+      body.add(lens);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.05), goldMat);
+    bridge.position.set(0, 2.12, 0.36);
+    // Horned Viking helmet
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), helmMat);
+    helm.position.y = 2.14;
+    const helmRim = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.06, 8, 18), goldMat);
+    helmRim.rotation.x = Math.PI / 2;
+    helmRim.position.y = 2.16;
+    for (const s of [-1, 1]) {
+      addCurvedTail(
+        body,
+        whiteArmorMat,
+        [[s * 0.38, 2.28, 0.02], [s * 0.68, 2.48, 0.04], [s * 0.78, 2.86, -0.04]],
+        0.075,
+        goldMat,
+      );
+    }
+    // Giant battle axe
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 2.35, 8),
+      new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.75 }),
+    );
+    handle.position.set(0.84, 1.38, 0.38);
+    handle.rotation.set(0.32, 0, -0.18);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.62, 0.1),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.88 }),
+    );
+    blade.position.set(1.06, 2.24, 0.68);
+    blade.rotation.set(0.32, 0, -0.18);
+    body.add(torso, vest, belt, head, beard, bridge, helm, helmRim, handle, blade);
+    makeHumanoidLimbs(1.18, 1.22, 1.16, peachSkinMat, darkMat, tunicMat, darkMat, 0.18, 0.2);
+  } else if (tpl === 'boss_mr_popo') {
+    // Mr. Popo: stout iconic genie attendant of Kami's Lookout
+    const popoSkinMat = new THREE.MeshStandardMaterial({ color: '#0a0d14', roughness: 0.42, metalness: 0.14 });
+    const vestMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.58, metalness: 0.08 });
+    const sashMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.45, metalness: 0.28 });
+    const rubyMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#991b1b',
+      emissiveIntensity: 0.85,
+      roughness: 0.15,
+      metalness: 0.35,
+    });
+    const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.28 });
+    const lipMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.38 });
+
+    // Round barrel torso (dark chest visible through open red vest)
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 12), popoSkinMat);
+    belly.scale.set(1.06, 0.96, 0.92);
+    belly.position.y = 1.16;
+    belly.castShadow = true;
+
+    // Sleeveless red genie vest with gold trim edges
+    const vestLeft = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.82, 0.72), vestMat);
+    vestLeft.position.set(-0.36, 1.32, -0.04);
+    vestLeft.castShadow = true;
+    const vestRight = vestLeft.clone();
+    vestRight.position.x = 0.36;
+    const vestBack = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.82, 0.28), vestMat);
+    vestBack.position.set(0, 1.32, -0.34);
+    const trimL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.84, 0.76), sashMat);
+    trimL.position.set(-0.18, 1.32, -0.02);
+    const trimR = trimL.clone();
+    trimR.position.x = 0.18;
+
+    // Thick yellow waist sash + hanging front cloth
+    const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.68, 0.22, 16), sashMat);
+    sash.position.y = 0.78;
+    const sashKnot = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.12), sashMat);
+    sashKnot.position.set(0, 0.64, 0.6);
+
+    // Billowing white genie trousers
+    const pantL = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), whiteArmorMat);
+    pantL.scale.set(0.95, 1.18, 0.95);
+    pantL.position.set(-0.32, 0.44, 0);
+    pantL.castShadow = true;
+    const pantR = pantL.clone();
+    pantR.position.x = 0.32;
+
+    // Curled golden genie slippers
+    for (const s of [-1, 1]) {
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.44), goldMat);
+      shoe.position.set(s * 0.32, 0.08, 0.12);
+      const curl = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 8), goldMat);
+      curl.position.set(s * 0.32, 0.19, 0.36);
+      curl.rotation.x = 0.55;
+      body.add(shoe, curl);
+    }
+
+    // Round obsidian head with iconic wide red lips & white eyes
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 14), popoSkinMat);
+    head.position.y = 1.98;
+    head.castShadow = true;
+
+    for (const s of [-1, 1]) {
+      const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), eyeWhiteMat);
+      eyeW.scale.set(1.0, 1.1, 0.5);
+      eyeW.position.set(s * 0.15, 2.04, 0.36);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), popoSkinMat);
+      pupil.position.set(s * 0.15, 2.04, 0.42);
+      // Gold hoop earring
+      const earring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.024, 8, 14), goldMat);
+      earring.position.set(s * 0.42, 1.88, 0.02);
+      earring.rotation.y = Math.PI / 2;
+      body.add(eyeW, pupil, earring);
+    }
+
+    const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.062, 8, 14), lipMat);
+    mouth.scale.set(1.18, 0.62, 0.65);
+    mouth.position.set(0, 1.84, 0.36);
+
+    // Classic puffy white turban with crimson center dome, gold brooch & ruby jewel
+    const turbanBand = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.16, 10, 18), whiteArmorMat);
+    turbanBand.rotation.x = Math.PI / 2;
+    turbanBand.position.y = 2.26;
+    const turbanTop = new THREE.Mesh(new THREE.SphereGeometry(0.43, 14, 10), whiteArmorMat);
+    turbanTop.scale.set(1.08, 0.72, 1.08);
+    turbanTop.position.y = 2.42;
+    const turbanWrap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), vestMat);
+    turbanWrap.position.set(0, 2.52, 0.16);
+    const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), goldMat);
+    brooch.rotation.x = Math.PI / 2;
+    brooch.position.set(0, 2.34, 0.49);
+    const ruby = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), rubyMat);
+    ruby.position.set(0, 2.34, 0.54);
+
+    // Gold wrist bracelets & dark muscular genie arms
+    for (const s of [-1, 1]) {
+      const armG = new THREE.Group();
+      armG.position.set(s * 0.72, 1.54, 0);
+      const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.48, 6, 8), popoSkinMat);
+      upperArm.position.y = -0.28;
+      upperArm.castShadow = true;
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 8, 12), goldMat);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.y = -0.52;
+      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), popoSkinMat);
+      fist.position.y = -0.66;
+      armG.add(upperArm, cuff, fist);
+      body.add(armG);
+    }
+
+    body.add(
+      belly,
+      vestLeft,
+      vestRight,
+      vestBack,
+      trimL,
+      trimR,
+      sash,
+      sashKnot,
+      pantL,
+      pantR,
+      head,
+      mouth,
+      turbanBand,
+      turbanTop,
+      turbanWrap,
+      brooch,
+      ruby,
+    );
+  } else if (tpl === 'boss_raditz') {
+    // Raditz: towering Saiyan warrior with huge spiky wild black mane down back, white/black armor & green scouter
+    const armorMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.34, metalness: 0.42 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.35, metalness: 0.18 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.04, 0.54), darkMat);
+    torso.position.y = 1.2;
+    torso.castShadow = true;
+    addSaiyanArmor(body, 0.92, 1.04, 1.2, armorMat, goldMat, true, true);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 12, 10), peachSkinMat);
+    head.position.y = 2.02;
+    addAnimeEyes(body, 2.04, 0.28, '#0f172a', '#0f172a', true, 0.1);
+    // Glowing green scouter over left eye
+    const scouter = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.16, 0.08),
+      new THREE.MeshBasicMaterial({ color: '#4ade80', transparent: true, opacity: 0.82 }),
+    );
+    scouter.position.set(-0.14, 2.05, 0.29);
+    // Massive signature Raditz cascading spiky hair down back!
+    const mane = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.65, 7), hairMat);
+    mane.position.set(0, 1.56, -0.34);
+    mane.rotation.x = Math.PI + 0.18;
+    addHairSpikes(body, 2.1, hairMat, [
+      { pos: [0, 0.34, -0.06], rot: [-0.35, 0, 0], s: [0.22, 0.58, 0.22] },
+      { pos: [-0.22, 0.24, -0.14], rot: [-0.45, 0, 0.45], s: [0.18, 0.52, 0.2] },
+      { pos: [0.22, 0.24, -0.14], rot: [-0.45, 0, -0.45], s: [0.18, 0.52, 0.2] },
+      { pos: [-0.3, -0.12, -0.36], rot: [-1.15, 0, 0.25], s: [0.22, 0.92, 0.2] },
+      { pos: [0.3, -0.12, -0.36], rot: [-1.15, 0, -0.25], s: [0.22, 0.92, 0.2] },
+    ]);
+    // Wrapped brown Saiyan tail belt
+    const tailBelt = new THREE.Mesh(
+      new THREE.TorusGeometry(0.48, 0.07, 8, 18),
+      new THREE.MeshStandardMaterial({ color: '#713f12', roughness: 0.85 }),
+    );
+    tailBelt.rotation.x = Math.PI / 2;
+    tailBelt.position.y = 0.72;
+    body.add(torso, head, scouter, mane, tailBelt);
+    makeHumanoidLimbs(0.92, 1.2, 1.04, peachSkinMat, whiteArmorMat, darkMat, whiteArmorMat, 0.14, 0.15);
+  } else if (tpl === 'boss_dodoria') {
+    // Dodoria: heavy pink brute with spiked head nodules, white/purple Frieza Force armor & red scouter
+    const pinkSkin = new THREE.MeshStandardMaterial({ color: '#f472b6', roughness: 0.55, metalness: 0.06 });
+    const purpleArmor = new THREE.MeshStandardMaterial({ color: '#7e22ce', roughness: 0.34, metalness: 0.4 });
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 12), pinkSkin);
+    torso.scale.set(1.12, 1.05, 0.95);
+    torso.position.y = 1.2;
+    torso.castShadow = true;
+    addSaiyanArmor(body, 1.1, 1.02, 1.22, whiteArmorMat, purpleArmor, true, true);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 14, 12), pinkSkin);
+    head.position.y = 2.02;
+    // Signature pink head spikes
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), pinkSkin);
+      sp.position.set(Math.cos(a) * 0.28, 2.34, Math.sin(a) * 0.22 - 0.04);
+      sp.rotation.z = -Math.cos(a) * 0.45;
+      sp.rotation.x = Math.sin(a) * 0.35;
+      body.add(sp);
+    }
+    addAnimeEyes(body, 2.04, 0.34, '#facc15', '#0f172a', true, 0.11);
+    const scouter = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.14, 0.08),
+      new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true, opacity: 0.85 }),
+    );
+    scouter.position.set(-0.15, 2.04, 0.36);
+    body.add(torso, head, scouter);
+    makeHumanoidLimbs(1.12, 1.2, 1.04, pinkSkin, purpleArmor, pinkSkin, whiteArmorMat, 0.17, 0.19);
+  } else if (tpl === 'boss_zarbon') {
+    // Zarbon: sleek teal aristocratic warrior, flowing emerald hair, golden circlet & white cape
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#2dd4bf', roughness: 0.44, metalness: 0.1 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#047857', roughness: 0.36, metalness: 0.18 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.0, 0.46), darkMat);
+    torso.position.y = 1.18;
+    torso.castShadow = true;
+    addSaiyanArmor(body, 0.84, 0.96, 1.18, whiteArmorMat, goldMat, true, false);
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.56, 0.07), whiteArmorMat);
+    cape.position.set(0, 1.02, -0.34);
+    cape.rotation.x = 0.18;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), skinMat);
+    head.position.y = 1.98;
+    const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 8, 18), goldMat);
+    circlet.rotation.x = Math.PI / 2;
+    circlet.position.y = 2.08;
+    const longHair = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.96, 0.22), hairMat);
+    longHair.position.set(0, 1.66, -0.26);
+    longHair.rotation.x = 0.14;
+    addAnimeEyes(body, 2.0, 0.27, '#fde047', '#0f172a', true, 0.1);
+    body.add(torso, cape, head, circlet, longHair);
+    makeHumanoidLimbs(0.84, 1.18, 1.0, skinMat, goldMat, darkMat, whiteArmorMat, 0.125, 0.135);
+  } else if (tpl === 'boss_freezer') {
+    // Freezer (Final Form): iconic sleek white & royal purple bio-armor domes, crimson eyes, long whipping tail & golden halo
+    const fWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.48 });
+    const fPurple = new THREE.MeshStandardMaterial({ color: '#7e22ce', emissive: '#581c87', emissiveIntensity: 0.35, roughness: 0.16, metalness: 0.65 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.96, 0.44), fWhite);
+    torso.position.y = 1.18;
+    torso.castShadow = true;
+    const chestGem = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), fPurple);
+    chestGem.scale.set(1.2, 0.9, 0.55);
+    chestGem.position.set(0, 1.38, 0.22);
+    for (const s of [-1, 1]) {
+      const shDome = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), fPurple);
+      shDome.scale.set(1.1, 0.65, 1.0);
+      shDome.position.set(s * 0.42, 1.66, 0);
+      body.add(shDome);
+    }
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12), fWhite);
+    head.position.y = 1.98;
+    const crownDome = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), fPurple);
+    crownDome.scale.set(0.95, 0.58, 1.02);
+    crownDome.position.y = 2.14;
+    addAnimeEyes(body, 1.98, 0.28, '#dc2626', '#4c1d95', true, 0.1);
+    addCurvedTail(body, fWhite, [[0, 0.78, -0.22], [0.42, 0.7, -0.82], [0.68, 1.24, -1.04], [0.45, 1.72, -0.82]], 0.08, fPurple);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.04, 8, 22), goldMat);
+    halo.position.set(0, 2.38, -0.34);
+    body.add(torso, chestGem, head, crownDome, halo);
+    makeHumanoidLimbs(0.76, 1.18, 0.96, fWhite, fPurple, fWhite, fPurple, 0.115, 0.125);
+  } else if (tpl === 'boss_ginyu') {
+    // Capitán Ginyu: muscular purple warrior with dark brain veins, green scouter & Ginyu Force battle armor
+    const gSkin = new THREE.MeshStandardMaterial({ color: '#9333ea', roughness: 0.48, metalness: 0.12 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.08, 0.56), darkMat);
+    torso.position.y = 1.2;
+    torso.castShadow = true;
+    addSaiyanArmor(body, 0.96, 1.04, 1.22, whiteArmorMat, goldMat, true, true);
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), goldMat);
+    crest.position.set(0.24, 1.38, 0.34);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), gSkin);
+    head.position.y = 2.02;
+    // Iconic dark cranial ridges/veins + twin tiny horns
+    for (const s of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 5), darkMat);
+      horn.position.set(s * 0.22, 2.26, -0.02);
+      horn.rotation.z = -s * 0.4;
+      body.add(horn);
+    }
+    const scouter = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.14, 0.08),
+      new THREE.MeshBasicMaterial({ color: '#22c55e', transparent: true, opacity: 0.85 }),
+    );
+    scouter.position.set(-0.14, 2.02, 0.31);
+    addAnimeEyes(body, 2.04, 0.29, '#facc15', '#0f172a', true, 0.1);
+    body.add(torso, crest, head, scouter);
+    makeHumanoidLimbs(0.96, 1.2, 1.08, gSkin, whiteArmorMat, darkMat, whiteArmorMat, 0.15, 0.16);
+  } else if (tpl === 'boss_androides') {
+    // Androide 17 y 18: sleek cyber fighter with blue denim vest, crimson scarf, golden belt & twin hovering cyber orbs
+    const jacketMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.56, metalness: 0.12 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.3, metalness: 0.2 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.92, 0.44), darkMat);
+    torso.position.y = 1.14;
+    torso.castShadow = true;
+    const jacket = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.52, 0.48), jacketMat);
+    jacket.position.y = 1.32;
+    const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.92, 0.1), redMat);
+    scarf.position.set(0, 1.16, -0.3);
+    scarf.rotation.x = 0.24;
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.14, 0.48), goldMat);
+    belt.position.y = 0.72;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.29, 12, 10), peachSkinMat);
+    head.position.y = 1.88;
+    addAnimeEyes(body, 1.9, 0.26, '#38bdf8', '#a16207', true, 0.1);
+    addHairSpikes(body, 1.92, hairMat, [
+      { pos: [-0.22, 0.08, 0.04], rot: [0.1, 0, 0.45], s: [0.14, 0.42, 0.18] },
+      { pos: [0.22, 0.08, 0.04], rot: [0.1, 0, -0.45], s: [0.14, 0.42, 0.18] },
+      { pos: [0, 0.24, -0.14], rot: [-0.55, 0, 0], s: [0.22, 0.34, 0.18] },
+    ]);
+    // Twin glowing cyber spheres representing 17 & 18
+    const orbGeo = new THREE.SphereGeometry(0.18, 10, 8);
+    const orb17 = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+    orb17.position.set(-0.92, 1.56, 0.1);
+    const orb18 = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: '#f43f5e' }));
+    orb18.position.set(0.92, 1.56, 0.1);
+    body.add(torso, jacket, scarf, belt, head, orb17, orb18);
+    makeHumanoidLimbs(0.78, 1.14, 0.92, peachSkinMat, redMat, jacketMat, darkMat);
   } else {
     // Príncipe Guerrero (Vegeta-inspired Saiyan Boss): iconic tall flame spiky hair, white/blue armor & tail
     const suitMat = new THREE.MeshStandardMaterial({ color: mob.primaryColor, roughness: 0.48, metalness: 0.18 });
@@ -1390,8 +1808,10 @@ export function buildMobRig(mob: MobState): MobRig {
   // Boss & Super-Boss dramatic Dragon Ball Ki aura cone
   if (mob.archetype === 'boss') {
     const auraColor =
-      tpl === 'super_broly' || tpl === 'super_broly_ssj'
-        ? '#a3e635'
+      tpl === 'broly_base'
+        ? '#22c55e'
+        : tpl === 'super_broly' || tpl === 'super_broly_ssj'
+          ? '#a3e635'
         : tpl === 'rr_comandante_rojo'
           ? '#ef4444'
           : tpl === 'cell_perfecto'
@@ -1559,8 +1979,69 @@ export function buildMobRig(mob: MobState): MobRig {
     badge.position.set(0, 0.62, 0);
     badge.scale.set(2.8, 0.72, 1);
     hpGroup.add(badge);
+  } else if (mob.isStoryBoss) {
+    const badge = createNameplateSprite(`👑 ${mob.name}`, 'Jefe de Misión', '#fbbf24');
+    badge.position.set(0, 0.66, 0);
+    badge.scale.set(3.4, 0.85, 1);
+    hpGroup.add(badge);
   }
   group.add(hpGroup);
+
+  // Story boss charging alert emblem (!) & speech bubble
+  let alertGroup: THREE.Group | undefined;
+  let alertFill: THREE.Mesh | undefined;
+  let alertIconSprite: THREE.Sprite | undefined;
+  if (mob.isStoryBoss) {
+    alertGroup = new THREE.Group();
+    alertGroup.position.set(0, 2.75 * mob.scale + 1.48, 0);
+    alertGroup.visible = false;
+
+    // Alert bar background + charging fill
+    const barBg = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.4, 0.2),
+      new THREE.MeshBasicMaterial({ color: '#090d16', side: THREE.DoubleSide }),
+    );
+    alertFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.32, 0.13),
+      new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide }),
+    );
+    alertFill.position.z = 0.01;
+    alertGroup.add(barBg, alertFill);
+
+    // Bold "!" warning icon sprite
+    const ac = document.createElement('canvas');
+    ac.width = 128;
+    ac.height = 128;
+    const actx = ac.getContext('2d');
+    if (actx) {
+      actx.fillStyle = '#dc2626';
+      actx.strokeStyle = '#fde047';
+      actx.lineWidth = 8;
+      actx.beginPath();
+      actx.moveTo(64, 12);
+      actx.lineTo(116, 108);
+      actx.lineTo(12, 108);
+      actx.closePath();
+      actx.fill();
+      actx.stroke();
+      actx.fillStyle = '#fef9c3';
+      actx.font = 'bold 64px "Exo 2", sans-serif';
+      actx.textAlign = 'center';
+      actx.textBaseline = 'middle';
+      actx.fillText('!', 64, 72);
+    }
+    const atex = new THREE.CanvasTexture(ac);
+    atex.colorSpace = THREE.SRGBColorSpace;
+    alertIconSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: atex, transparent: true, depthTest: false }),
+    );
+    alertIconSprite.scale.set(0.95, 0.95, 1);
+    alertIconSprite.position.set(0, 0.65, 0);
+    alertIconSprite.renderOrder = 16;
+    alertGroup.add(alertIconSprite);
+
+    group.add(alertGroup);
+  }
 
   return {
     group,
@@ -1572,6 +2053,11 @@ export function buildMobRig(mob: MobState): MobRig {
     hpGroup,
     shadow,
     lockRing,
+    alertGroup,
+    alertFill,
+    alertIconSprite,
+    alertBubbleSprite: null,
+    lastAlertText: '',
   };
 }
 
@@ -1980,6 +2466,134 @@ export function buildNpcRig(npc: ZoneNpc): NpcRigResult {
     group.add(chronoRing);
     spinParts.push(chronoRing);
     addPedestalRing('#38bdf8', 1.15, 0.08);
+  } else if (id === 'yajirobe_aventuras' || id === 'yajirobe') {
+    // Iconic Yajirobe: stocky samurai, warm tan skin, orange robe, red-and-white striped obi, wild black hair & katana
+    markerColor = '#f97316';
+    plateY = 3.05;
+    markerBaseY = 3.6;
+
+    const ySkin = new THREE.MeshStandardMaterial({ color: '#e0a97e', roughness: 0.72, metalness: 0.04 });
+    const yRobe = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.78, metalness: 0.05 });
+    const yRobeDark = new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.85, metalness: 0.04 });
+    const yBlack = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.88, metalness: 0.04 });
+    const yRed = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.72 });
+    const yWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.76 });
+    const yWrap = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.88 });
+    const ySteel = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.85 });
+
+    // Stocky sandals & legs with samurai shin wraps
+    for (const s of [-1, 1]) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.44), yWrap);
+      foot.position.set(s * 0.28, 0.08, 0.06);
+      foot.castShadow = true;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.62, 10), ySkin);
+      leg.position.set(s * 0.28, 0.42, 0);
+      leg.castShadow = true;
+      const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.16, 0.26, 10), yBlack);
+      wrap.position.set(s * 0.28, 0.3, 0);
+      body.add(foot, leg, wrap);
+    }
+
+    // Round wide samurai robe torso & lower skirt
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.64, 0.62, 16), yRobe);
+    skirt.scale.set(1.06, 1, 0.94);
+    skirt.position.y = 0.88;
+    skirt.castShadow = true;
+    skirt.receiveShadow = true;
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 14), yRobe);
+    chest.scale.set(1.12, 1.06, 0.98);
+    chest.position.y = 1.42;
+    chest.castShadow = true;
+    // Open collar revealing warm chest
+    const collarV = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.46, 6), ySkin);
+    collarV.rotation.x = Math.PI;
+    collarV.position.set(0, 1.66, 0.44);
+    // Dark lapel edges
+    for (const s of [-1, 1]) {
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.56, 0.14), yRobeDark);
+      lapel.position.set(s * 0.19, 1.62, 0.44);
+      lapel.rotation.z = s * 0.32;
+      body.add(lapel);
+    }
+    body.add(skirt, chest, collarV);
+
+    // Signature thick red-and-white striped obi waist sash
+    const obiBands = 5;
+    for (let i = 0; i < obiBands; i++) {
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.58 - i * 0.008, 0.59 - i * 0.008, 0.075, 16),
+        i % 2 === 0 ? yRed : yWhite,
+      );
+      band.scale.set(1.07, 1, 0.97);
+      band.position.y = 1.06 + i * 0.072;
+      body.add(band);
+    }
+
+    // Thick bare arms + samurai wrist guards
+    for (const s of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.44, 6, 10), ySkin);
+      arm.position.set(s * 0.64, 1.4, 0.04);
+      arm.rotation.set(0.12, 0, s * 0.34);
+      arm.castShadow = true;
+      const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.14, 0.18, 10), yWrap);
+      bracer.position.set(s * 0.72, 1.18, 0.08);
+      bracer.rotation.z = s * 0.34;
+      body.add(arm, bracer);
+    }
+
+    // Iconic round head with determined eyebrows & grin
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 14), ySkin);
+    head.scale.set(1.06, 0.98, 1.0);
+    head.position.y = 2.18;
+    head.castShadow = true;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 6), ySkin);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 2.16, 0.42);
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), yBlack);
+      eye.position.set(s * 0.15, 2.22, 0.36);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.04), yBlack);
+      brow.position.set(s * 0.15, 2.31, 0.38);
+      brow.rotation.z = -s * 0.22;
+      body.add(eye, brow);
+    }
+    const grin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.042, 0.03), yWhite);
+    grin.position.set(0, 2.04, 0.39);
+    body.add(head, nose, grin);
+
+    // Messy wild black samurai hair (mane + spiky tufts)
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 12), yBlack);
+    hairCap.scale.set(1.08, 0.92, 1.06);
+    hairCap.position.set(0, 2.32, -0.04);
+    body.add(hairCap);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.56, 6), yBlack);
+      spike.position.set(Math.cos(a) * 0.36, 2.28 + Math.sin(i * 1.9) * 0.1, Math.sin(a) * 0.34 - 0.1);
+      spike.rotation.set(Math.sin(a) * 0.75 - 0.35, 0, -Math.cos(a) * 0.75);
+      spike.castShadow = true;
+      body.add(spike);
+    }
+    const backMane = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.95, 7), yBlack);
+    backMane.position.set(0, 1.88, -0.34);
+    backMane.rotation.x = Math.PI + 0.32;
+    body.add(backMane);
+
+    // Signature Katana slung diagonally at hip/back
+    const katanaGroup = new THREE.Group();
+    katanaGroup.position.set(-0.36, 1.24, -0.34);
+    katanaGroup.rotation.set(0.28, 0.2, 0.78);
+    const scabbard = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.036, 1.85, 8), yBlack);
+    const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.04, 10), goldMat);
+    tsuba.position.y = 0.92;
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.42, 8), yWrap);
+    hilt.position.y = 1.15;
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), ySteel);
+    pommel.position.y = 1.36;
+    katanaGroup.add(scabbard, tsuba, hilt, pommel);
+    body.add(katanaGroup);
+
+    addPedestalRing('#f97316', 1.15, 0.08);
   } else if (id === 'maestro_karin_tower' || id === 'maestro_karin') {
     // Iconic Korin (Maestro Karin): wise fluffy white cat sage atop an embroidered crimson cushion with curved staff & whiskers
     markerColor = '#38bdf8';

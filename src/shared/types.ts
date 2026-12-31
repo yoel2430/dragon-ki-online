@@ -473,6 +473,16 @@ export interface PlayerTransformation {
   lightning: boolean;
 }
 
+export interface SenzuPlantState {
+  level: number; // 1..10 (synced with player.senzuLevel)
+  readyBeans: number; // 0..maxBeans
+  maxBeans: number; // starts at 5 at level 1
+  lastSproutAt: number; // epoch ms of last sprout cycle anchor
+  upgradingToLevel: number | null;
+  upgradeStartedAt: number | null;
+  upgradeEndsAt: number | null;
+}
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -499,6 +509,7 @@ export interface PlayerState {
   equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
   dailyActivities?: DailyActivitiesState;
   senzuLevel?: number; // 1..10 (Lv1: 500, Lv5: 15,000, Lv10: 100%)
+  senzuPlant?: SenzuPlantState;
   activeAmulets?: ActiveAmuletsMap;
   currentSubZoneId?: string;
   storyQuestIndex?: number; // 0..35 (36 misiones principales)
@@ -522,6 +533,7 @@ export interface PlayerState {
   shenlongAuraUnlocked?: boolean;
   shenlongAuraEquipped?: boolean;
   disciplePermanentBoostPct?: number;
+  timeChamberUnlocked?: boolean;
   dragonBalls: number[]; // unique stars 1..7
   hasShenlongPower: boolean;
   questIndex: number;
@@ -659,6 +671,14 @@ export interface MobState {
   baseScale?: number;
   excursionOwnerId?: string;
   excursionPhase?: number;
+  regionalBossId?: string;
+  regionalSubZoneId?: string;
+  isStoryBoss?: boolean;
+  aggroDialogText?: string;
+  aggroAlertProgress?: number;
+  aggroDialogStage?: number;
+  isPopoTrialBoss?: boolean;
+  popoOwnerId?: string;
 }
 
 export interface LootDrop {

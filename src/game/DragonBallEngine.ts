@@ -6,6 +6,7 @@ import {
   formatPowerLevel,
 } from '../shared/combatMath.ts';
 import {
+  ARU_SENZU_PLANT_POS,
   COMBAT_CONSTANTS,
   KAMI_DECK_HEIGHT,
   KAMI_DECK_WALK_RADIUS,
@@ -13,12 +14,14 @@ import {
   KARIN_DECK_WALK_RADIUS,
   KARIN_TOWER_NPC_POS,
   KARIN_TOWER_POS,
+  QUEST_CHAIN,
   RACE_CONFIGS,
   TRUNKS_FUTURE_POS,
   TRUNKS_PORTAL_POS,
   URANAI_BABA_POS,
   ZONES,
   getGroundHeight,
+  syncSenzuPlantState,
 } from '../shared/gameConfig.ts';
 import {
   MAIN_QUEST_CHAIN_26,
@@ -72,6 +75,13 @@ import {
   type MobRig,
   type NpcRigResult,
 } from './models.ts';
+import {
+  buildShenlongRig,
+  disposeShenlongRig,
+  updateShenlongRig,
+  type ShenlongRig,
+} from './shenlongRig.ts';
+import { buildSenzuPlantRig, type SenzuPlantRig } from './senzuPlantRig.ts';
 import { createNameplateSprite } from './textures.ts';
 import { CombatVfxSystem } from './vfxSystem.ts';
 import { buildZoneWorld, type BuiltWorld } from './worldBuilder.ts';
@@ -93,6 +103,7 @@ export interface NearbyPrompt {
     | 'portal'
     | 'spaceship'
     | 'altar'
+    | 'senzu_plant'
     | 'dragonball'
     | 'adventure_npc'
     | 'uranai_baba'
@@ -121,6 +132,7 @@ export interface HudCallbacks {
   onToggleInventory: () => void;
   onOpenMap: () => void;
   onOpenWish: () => void;
+  onOpenSenzuPlant?: () => void;
   onOpenGranPatriarca?: () => void;
   onOpenClan?: () => void;
   onOpenMaster?: (override?: { name: string; title: string; zoneName: string } | null) => void;
@@ -146,7 +158,8 @@ export interface ObjectiveGuide {
   angleDeg: number;
   distanceM: number;
   label: string;
-  kind: 'boss' | 'mob' | 'portal' | 'spaceship';
+  progressText: string;
+  kind: 'boss' | 'mob' | 'portal' | 'spaceship' | 'npc';
 }
 
 interface RemotePlayerEntry {
@@ -221,7 +234,7 @@ export class DragonBallEngine {
   private currentZoneId: ZoneId = 'pueblo_aru';
   private npcRig: NpcRigResult | null = null;
   private adventureNpcRig: NpcRigResult | null = null;
-  private adventureNpcPos: Vec3 = { x: 8, y: 0, z: 7 };
+  private adventureNpcPos: Vec3 | null = null;
   private uranaiBabaRig: NpcRigResult | null = null;
   private trunksRig: NpcRigResult | null = null;
   private trunksPortalRig: ReturnType<typeof buildFutureRaidPortalRig> | null = null;
@@ -235,8 +248,8 @@ export class DragonBallEngine {
   private lootMeshes = new Map<string, { group: THREE.Group; data: LootDrop }>();
   private dragonBallMeshes = new Map<string, { group: THREE.Group; data: WorldDragonBall }>();
   private dangerZoneMeshes: Array<{ mesh: THREE.Mesh; ring: THREE.Mesh; data: DangerZoneEvent; createdAt: number }> = [];
-  private shenlongGroup: THREE.Group | null = null;
-  private shenlongUntil = 0;
+  private shenlongRig: ShenlongRig | null = null;
+  private senzuPlantRig: SenzuPlantRig | null = null;
   private remotePlayers = new Map<string, RemotePlayerEntry>();
   private localSpeechSprite: THREE.Sprite | null = null;
   private localSpeechUntil = 0;
@@ -1052,7 +1065,10 @@ export class DragonBallEngine {
     } else if (msg.type === 'global_announcement') {
       this.cb.onAnnouncement(msg.message, msg.tone);
     } else if (msg.type === 'shenlong_summon') {
-      this.spawnShenlongSkyVFX(msg.position, msg.durationMs);
+      const subId = this.playerState.currentSubZoneId ?? 'aldea_aru';
+      if (msg.zoneId === this.currentZoneId && subId === 'aldea_aru') {
+        this.spawnShenlongSkyVFX(msg.position, msg.durationMs);
+      }
     } else if (msg.type === 'player_updated') {
       if (msg.player.id === this.playerState.id) return;
       this.upsertRemotePlayer(msg.player);
@@ -1331,10 +1347,16 @@ export class DragonBallEngine {
       this.scene.remove(this.npcRig.group);
       this.npcRig = null;
     }
+    if (this.senzuPlantRig) {
+      this.scene.remove(this.senzuPlantRig.group);
+      this.senzuPlantRig.dispose();
+      this.senzuPlantRig = null;
+    }
     if (this.adventureNpcRig) {
       this.scene.remove(this.adventureNpcRig.group);
       this.adventureNpcRig = null;
     }
+    this.adventureNpcPos = null;
     if (this.uranaiBabaRig) {
       this.scene.remove(this.uranaiBabaRig.group);
       this.uranaiBabaRig = null;
@@ -1381,6 +1403,10 @@ export class DragonBallEngine {
       this.scene.remove(dz.ring);
     }
     this.dangerZoneMeshes = [];
+    if (this.shenlongRig) {
+      disposeShenlongRig(this.shenlongRig, this.scene);
+      this.shenlongRig = null;
+    }
     for (const id of [...this.remotePlayers.keys()]) {
       this.removeRemotePlayer(id);
     }
@@ -1413,29 +1439,23 @@ export class DragonBallEngine {
     );
     this.scene.add(this.currentWorld.group);
 
-    // NPC Master
-    this.npcRig = buildNpcRig(zone.npc);
-    const ny = getGroundHeight(zone.npc.position.x, zone.npc.position.z, zoneId);
-    this.npcRig.group.position.set(zone.npc.position.x, ny, zone.npc.position.z);
-    this.scene.add(this.npcRig.group);
+    // NPC Master (en Cumbre de Karin no se genera abajo; Upa está en la base y Maestro Karin arriba en la Torre)
+    if (activeSubZoneId !== 'torre_karin') {
+      this.npcRig = buildNpcRig(zone.npc);
+      const ny = getGroundHeight(zone.npc.position.x, zone.npc.position.z, zoneId);
+      this.npcRig.group.position.set(zone.npc.position.x, ny, zone.npc.position.z);
+      this.scene.add(this.npcRig.group);
+    }
 
-    // NPC de Aventuras (Pueblo Aru plaza + hubs)
-    const advPos = zoneId === 'pueblo_aru'
-      ? { x: 8, y: 0, z: 7 }
-      : { x: zone.npc.position.x + 8, y: 0, z: zone.npc.position.z + 2 };
-    const advY = getGroundHeight(advPos.x, advPos.z, zoneId);
-    this.adventureNpcPos = { x: advPos.x, y: advY, z: advPos.z };
-    this.adventureNpcRig = buildNpcRig({
-      id: 'npc_aventuras',
-      name: 'Guía de Aventuras',
-      title: 'Patrulla Roja y Excursiones',
-      position: this.adventureNpcPos,
-      robeColor: '#dc2626',
-      accentColor: '#facc15',
-      greeting: '¡Accede a Excursiones, Cuartel Patrulla Roja, Cofres y Habitación del Tiempo!',
-    });
-    this.adventureNpcRig.group.position.set(advPos.x, advY, advPos.z);
-    this.scene.add(this.adventureNpcRig.group);
+    // Planta de Semillas del Ermitaño (Exclusiva de Aldea Aru)
+    if (zoneId === 'pueblo_aru' && activeSubZoneId === 'aldea_aru') {
+      this.senzuPlantRig = buildSenzuPlantRig();
+      const spY = getGroundHeight(ARU_SENZU_PLANT_POS.x, ARU_SENZU_PLANT_POS.z, zoneId);
+      this.senzuPlantRig.group.position.set(ARU_SENZU_PLANT_POS.x, spY, ARU_SENZU_PLANT_POS.z);
+      this.scene.add(this.senzuPlantRig.group);
+    }
+
+    // Yajirobe (Exclusivo de Torre de Karin, junto al Maestro Karin) se genera en el bloque de torre_karin más abajo.
 
     // Uranai Baba (Exclusiva de Planeta Yardrat · Crafteo Especial y Mejoras)
     if (zoneId === 'planeta_yardrat') {
@@ -1503,6 +1523,22 @@ export class DragonBallEngine {
       });
       this.karinMasterRig.group.position.set(KARIN_TOWER_POS.x, karinDeckY, KARIN_TOWER_POS.z - 5.2);
       this.scene.add(this.karinMasterRig.group);
+
+      // Yajirobe junto al Maestro Karin (Exclusivo de la Torre de Karin)
+      const yajPos = { x: KARIN_TOWER_POS.x + 3.6, y: karinDeckY, z: KARIN_TOWER_POS.z - 4.2 };
+      this.adventureNpcPos = yajPos;
+      this.adventureNpcRig = buildNpcRig({
+        id: 'yajirobe_aventuras',
+        name: 'Yajirobe',
+        title: 'Samurái · Patrulla Roja y Excursiones',
+        position: yajPos,
+        robeColor: '#ea580c',
+        accentColor: '#facc15',
+        greeting:
+          '¡Aquí te envío a Excursiones y al Cuartel Patrulla Roja para conseguir las Esferas 6★ y 7★!',
+      });
+      this.adventureNpcRig.group.position.set(yajPos.x, yajPos.y, yajPos.z);
+      this.scene.add(this.adventureNpcRig.group);
 
       this.kamiMasterRig = buildNpcRig({
         id: 'kamisama_tower',
@@ -1635,6 +1671,20 @@ export class DragonBallEngine {
     for (const m of mobs) this.upsertMob(m);
   }
 
+  private isMobVisibleHere(mob: MobState): boolean {
+    if (mob.isPopoTrialBoss) {
+      const localSub = this.playerState?.currentSubZoneId ?? 'aldea_aru';
+      return (
+        localSub === 'torre_karin' &&
+        this.elevatedDeck === 'kami' &&
+        (!mob.popoOwnerId || mob.popoOwnerId === this.playerState?.id)
+      );
+    }
+    if (!mob.isStoryBoss || !mob.regionalSubZoneId) return true;
+    const localSub = this.playerState?.currentSubZoneId ?? 'aldea_aru';
+    return localSub === mob.regionalSubZoneId;
+  }
+
   private upsertMob(mob: MobState): void {
     let entry = this.mobRigs.get(mob.instanceId);
     const needsRebuild =
@@ -1642,6 +1692,10 @@ export class DragonBallEngine {
       (Boolean(entry.state.isSuperVariant) !== Boolean(mob.isSuperVariant) ||
         Math.abs(entry.state.scale - mob.scale) > 0.05);
     if (needsRebuild && entry) {
+      if (entry.rig.alertBubbleSprite) {
+        this.disposeSprite(entry.rig.alertBubbleSprite);
+        entry.rig.alertBubbleSprite = null;
+      }
       this.scene.remove(entry.rig.group);
       this.mobRigs.delete(mob.instanceId);
       entry = undefined;
@@ -1655,9 +1709,10 @@ export class DragonBallEngine {
     } else {
       entry.state = mob;
     }
-    entry.rig.group.visible = mob.alive;
+    const visibleHere = mob.alive && this.isMobVisibleHere(mob);
+    entry.rig.group.visible = visibleHere;
     if (this.lockedMobId === mob.instanceId) {
-      if (!mob.alive) {
+      if (!visibleHere) {
         this.lockedMobId = null;
         this.cb.onTargetUpdate(null);
       } else {
@@ -1757,60 +1812,23 @@ export class DragonBallEngine {
   }
 
   private spawnShenlongSkyVFX(origin: Vec3, durationMs: number): void {
-    if (this.shenlongGroup) {
-      this.scene.remove(this.shenlongGroup);
-      this.shenlongGroup = null;
+    if (this.shenlongRig) {
+      disposeShenlongRig(this.shenlongRig, this.scene);
+      this.shenlongRig = null;
     }
-    const g = new THREE.Group();
-    g.position.set(origin.x, origin.y, origin.z);
-
-    const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.6, 4.2, 46, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#fde047',
-        transparent: true,
-        opacity: 0.38,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
+    const zone = ZONES[this.currentZoneId];
+    const baseKey = clamp(zone.sunIntensity * 0.68, 1.05, 1.68);
+    const baseHemi = 0.56;
+    const gy = getGroundHeight(origin.x, origin.z, this.currentZoneId);
+    this.shenlongRig = buildShenlongRig(
+      { x: origin.x, y: gy, z: origin.z },
+      durationMs,
+      baseKey,
+      baseHemi,
     );
-    pillar.position.y = 22;
-    g.add(pillar);
-
-    // Emerald serpent body segments coiling high in the sky
-    for (let i = 0; i < 16; i++) {
-      const r = i === 0 ? 3.2 : Math.max(1.2, 2.7 - i * 0.09);
-      const seg = new THREE.Mesh(
-        new THREE.SphereGeometry(r, 12, 10),
-        new THREE.MeshStandardMaterial({
-          color: i === 0 ? '#16a34a' : '#10b981',
-          emissive: '#059669',
-          emissiveIntensity: 0.75,
-          roughness: 0.25,
-        }),
-      );
-      const angle = i * 0.48;
-      seg.position.set(Math.cos(angle) * 6.5, 34 - i * 1.4, Math.sin(angle) * 6.5);
-      g.add(seg);
-      if (i === 0) {
-        const eyeGeo = new THREE.SphereGeometry(0.55, 8, 8);
-        const eyeMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
-        const lEye = new THREE.Mesh(eyeGeo, eyeMat);
-        const rEye = new THREE.Mesh(eyeGeo, eyeMat);
-        lEye.position.set(seg.position.x - 1.1, seg.position.y + 0.7, seg.position.z + 2.4);
-        rEye.position.set(seg.position.x + 1.1, seg.position.y + 0.7, seg.position.z + 2.4);
-        g.add(lEye, rEye);
-      }
-    }
-
-    this.scene.add(g);
-    this.shenlongGroup = g;
-    this.shenlongUntil = Date.now() + durationMs;
-    this.keyLight.intensity = 0.55;
-    this.hemiLight.intensity = 0.35;
+    this.scene.add(this.shenlongRig.group);
     soundEngine.playTransform(true);
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.7);
   }
 
   private removeRemotePlayer(playerId: string): void {
@@ -2078,7 +2096,7 @@ export class DragonBallEngine {
 
   private cycleTarget(): void {
     const alive = [...this.mobRigs.values()]
-      .filter((m) => m.state.alive)
+      .filter((m) => m.state.alive && this.isMobVisibleHere(m.state))
       .sort(
         (a, b) =>
           distance3D(this.playerRig.group.position, a.state.position) -
@@ -2098,12 +2116,13 @@ export class DragonBallEngine {
   private getOrAutoTarget(maxRange: number): MobState | null {
     if (this.lockedMobId) {
       const entry = this.mobRigs.get(this.lockedMobId);
-      if (entry && entry.state.alive) return entry.state;
+      if (entry && entry.state.alive && this.isMobVisibleHere(entry.state)) return entry.state;
     }
     const nearest = [...this.mobRigs.values()]
       .filter(
         (m) =>
           m.state.alive &&
+          this.isMobVisibleHere(m.state) &&
           distance3D(this.playerRig.group.position, m.state.position) <= maxRange,
       )
       .sort(
@@ -2177,11 +2196,31 @@ export class DragonBallEngine {
       }
     }
 
-    // Altar de Shenlong
-    if (zone.altarPos) {
+    // Altar de Shenlong (EXCLUSIVO de Aldea Aru)
+    if (
+      this.currentZoneId === 'pueblo_aru' &&
+      (this.playerState?.currentSubZoneId ?? 'aldea_aru') === 'aldea_aru' &&
+      zone.altarPos
+    ) {
       const dAltar = Math.hypot(pPos.x - zone.altarPos.x, pPos.z - zone.altarPos.z);
-      if (dAltar < 6.0) {
+      if (dAltar < 6.2) {
         this.cb.onOpenWish();
+        return;
+      }
+    }
+
+    // Planta de Semillas del Ermitaño (EXCLUSIVA de Aldea Aru)
+    if (
+      this.currentZoneId === 'pueblo_aru' &&
+      (this.playerState?.currentSubZoneId ?? 'aldea_aru') === 'aldea_aru' &&
+      this.senzuPlantRig
+    ) {
+      const dPlant = Math.hypot(
+        pPos.x - ARU_SENZU_PLANT_POS.x,
+        pPos.z - ARU_SENZU_PLANT_POS.z,
+      );
+      if (dPlant < 6.4) {
+        this.cb.onOpenSenzuPlant?.();
         return;
       }
     }
@@ -2193,18 +2232,23 @@ export class DragonBallEngine {
       return;
     }
 
-    // Check NPC
-    const dNpc = Math.hypot(pPos.x - zone.npc.position.x, pPos.z - zone.npc.position.z);
-    if (dNpc < 6.5) {
-      void this.interactNpc();
-      return;
+    // Check NPC (omitido en Cumbre de Karin porque Maestro Karin está en lo alto de la torre)
+    if (this.playerState.currentSubZoneId !== 'torre_karin') {
+      const dNpc = Math.hypot(pPos.x - zone.npc.position.x, pPos.z - zone.npc.position.z);
+      if (dNpc < 6.5) {
+        void this.interactNpc();
+        return;
+      }
     }
 
-    // Check Aventuras NPC
-    const dAdv = Math.hypot(pPos.x - this.adventureNpcPos.x, pPos.z - this.adventureNpcPos.z);
-    if (dAdv < 6.5) {
-      this.cb.onOpenAdventures?.();
-      return;
+    // Check Yajirobe (Exclusivo de Torre de Karin, junto al Maestro Karin)
+    if (this.adventureNpcPos && this.adventureNpcRig) {
+      const dAdv = Math.hypot(pPos.x - this.adventureNpcPos.x, pPos.z - this.adventureNpcPos.z);
+      const dyAdv = Math.abs(pPos.y - this.adventureNpcPos.y);
+      if (dAdv < 6.5 && dyAdv < 6.0) {
+        this.cb.onOpenAdventures?.();
+        return;
+      }
     }
 
     // Check Uranai Baba & Trunks del Futuro (Planeta Yardrat)
@@ -2236,11 +2280,7 @@ export class DragonBallEngine {
     if (this.playerState.currentSubZoneId === 'torre_karin') {
       if (this.elevatedDeck === 'karin') {
         if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 5.2)) < 5.8) {
-          this.cb.onOpenMaster?.({
-            name: 'Maestro Karin',
-            title: 'Sabio de la Torre Sagrada',
-            zoneName: 'Santuario de Karin',
-          });
+          void this.interactKarinMaster();
           return;
         }
       } else if (this.elevatedDeck === 'kami') {
@@ -2305,33 +2345,48 @@ export class DragonBallEngine {
     const target = this.getOrAutoTarget(COMBAT_CONSTANTS.MELEE_RANGE + 5);
     this.attackComboVis = (this.attackComboVis + 1) % 4;
     const step = this.attackComboVis;
-    this.attackAnimMax = step === 3 ? 0.34 : step === 2 ? 0.30 : 0.25;
+    this.attackAnimMax = step === 3 ? 0.38 : step === 2 ? 0.32 : 0.26;
     this.attackAnimTimer = this.attackAnimMax;
     if (target) {
       const dx = target.position.x - this.playerRig.group.position.x;
       const dz = target.position.z - this.playerRig.group.position.z;
       this.playerRig.group.rotation.y = Math.atan2(dx, dz);
     }
-    // Instant crisp melee slash arc + combo finisher juice
+    // High-impact tapered crescent slash arcs, speed lines, dust puffs & combo finisher juice
     const pPos = this.playerRig.group.position;
     const yaw = this.playerRig.group.rotation.y;
     const auraCol = this.playerState.transformed
       ? RACE_CONFIGS[this.playerState.race].transformation.auraColor
       : RACE_CONFIGS[this.playerState.race].auraColor;
     if (step === 0) {
-      this.vfx.spawnSlashArc(pPos, yaw, '#fef08a', { heightOffset: 1.32, tiltZ: -0.4, startScale: 0.68, endScale: 1.8, duration: 0.2 });
+      // Hit 1: Snappy Left Jab with speed streak & crisp arc
+      this.vfx.spawnSlashArc(pPos, yaw, '#fef08a', { heightOffset: 1.32, tiltZ: -0.45, startScale: 0.7, endScale: 2.0, duration: 0.2, spinSpeed: 11 });
+      this.vfx.spawnSpeedLines(pPos, yaw, '#fef08a', 4, 1.3);
+      this.vfx.spawnKiMotes(pPos, '#fef08a', 4, { speed: 4.8, scale: 0.45, heightOffset: 1.25, duration: 0.28 });
     } else if (step === 1) {
-      this.vfx.spawnSlashArc(pPos, yaw, auraCol, { heightOffset: 1.4, tiltZ: 0.55, startScale: 0.72, endScale: 1.95, duration: 0.22 });
+      // Hit 2: Deep Twisting Right Cross with opposite arc & afterimage
+      this.vfx.spawnAfterimage(this.playerRig.group, auraCol, 0.2);
+      this.vfx.spawnSlashArc(pPos, yaw, auraCol, { heightOffset: 1.4, tiltZ: 0.6, startScale: 0.76, endScale: 2.2, duration: 0.22, spinSpeed: -12 });
+      this.vfx.spawnSpeedLines(pPos, yaw, auraCol, 5, 1.32);
+      this.vfx.spawnDustPuff(pPos, '#e2e8f0', 3, { spread: 0.9, speed: 3.4, scale: 0.95, duration: 0.34 });
     } else if (step === 2) {
-      // Spinning high kick + afterimage ghost
-      this.vfx.spawnAfterimage(this.playerRig.group, auraCol, 0.25);
-      this.vfx.spawnSlashArc(pPos, yaw, '#38bdf8', { heightOffset: 1.5, tiltZ: 0.25, startScale: 0.85, endScale: 2.35, duration: 0.26, spinSpeed: 10 });
+      // Hit 3: Airborne 360° Hurricane Kick with double ring arc + pose-accurate ghost
+      this.vfx.spawnAfterimage(this.playerRig.group, auraCol, 0.26);
+      this.vfx.spawnSlashArc(pPos, yaw, '#38bdf8', { heightOffset: 1.52, tiltZ: 0.22, startScale: 0.88, endScale: 2.65, duration: 0.28, spinSpeed: 14 });
+      this.vfx.spawnSlashArc(pPos, yaw + Math.PI, '#fef08a', { heightOffset: 1.38, tiltZ: -0.22, startScale: 0.78, endScale: 2.35, duration: 0.25, spinSpeed: 14, forwardOffset: 0.4 });
+      this.vfx.spawnSpeedLines(pPos, yaw, '#38bdf8', 7, 1.45);
+      this.vfx.spawnDustPuff(pPos, '#e2e8f0', 5, { spread: 1.2, speed: 4.5, scale: 1.05, duration: 0.38 });
+      this.vfx.spawnKiMotes(pPos, '#38bdf8', 7, { speed: 6.2, scale: 0.56, heightOffset: 1.4, duration: 0.36 });
     } else {
-      // Dragon Uppercut finisher
-      this.vfx.spawnAfterimage(this.playerRig.group, '#fbbf24', 0.28);
-      this.vfx.spawnSlashArc(pPos, yaw, '#facc15', { heightOffset: 1.65, tiltX: -1.05, startScale: 0.82, endScale: 2.45, duration: 0.28 });
-      this.vfx.spawnShockwaveRing(pPos, '#fde047', { startScale: 0.5, endScale: 3.6, duration: 0.3 });
-      this.fovKick = Math.max(this.fovKick, 3.2);
+      // Hit 4: Explosive Rising Dragon Uppercut Finisher!
+      this.vfx.spawnAfterimage(this.playerRig.group, '#fbbf24', 0.32);
+      this.vfx.spawnSlashArc(pPos, yaw, '#facc15', { heightOffset: 1.72, tiltX: -1.12, startScale: 0.85, endScale: 2.85, duration: 0.3, spinSpeed: 13 });
+      this.vfx.spawnSlashArc(pPos, yaw, '#ffffff', { heightOffset: 1.5, tiltZ: 1.18, startScale: 0.7, endScale: 2.45, duration: 0.26, spinSpeed: -11 });
+      this.vfx.spawnShockwaveRing(pPos, '#fde047', { startScale: 0.5, endScale: 4.4, duration: 0.34 });
+      this.vfx.spawnSpeedLines(pPos, yaw, '#facc15', 8, 1.55);
+      this.vfx.spawnDustPuff(pPos, '#f1f5f9', 6, { spread: 1.5, speed: 5.8, scale: 1.35, duration: 0.46 });
+      this.vfx.spawnKiMotes(pPos, '#facc15', 12, { speed: 7.0, rise: 6.5, scale: 0.72, heightOffset: 0.9, duration: 0.48 });
+      this.fovKick = Math.max(this.fovKick, 4.2);
     }
     await this.sendCombatAction({
       action: 'melee',
@@ -2366,7 +2421,7 @@ export class DragonBallEngine {
       this.playerRig.group.rotation.y = Math.atan2(dx, dz);
     }
 
-    // Dragon Ball palm-thrust Ki blast animation + muzzle flash
+    // Dragon Ball palm-thrust Ki blast animation + luminous muzzle flash & particles
     this.kiBlastHand = (this.kiBlastHand + 1) % 2;
     this.kiBlastAnimMax = 0.38;
     this.kiBlastAnimTimer = this.kiBlastAnimMax;
@@ -2374,20 +2429,23 @@ export class DragonBallEngine {
     const blastColor = RACE_CONFIGS[this.playerState.race].kiBlastColor;
     const handSide = this.kiBlastHand === 0 ? 0.34 : -0.34;
     const handPos = {
-      x: this.playerRig.group.position.x + Math.sin(yaw) * 1.15 + Math.cos(yaw) * handSide,
+      x: this.playerRig.group.position.x + Math.sin(yaw) * 1.18 + Math.cos(yaw) * handSide,
       y: this.playerRig.group.position.y + 1.38,
-      z: this.playerRig.group.position.z + Math.cos(yaw) * 1.15 - Math.sin(yaw) * handSide,
+      z: this.playerRig.group.position.z + Math.cos(yaw) * 1.18 - Math.sin(yaw) * handSide,
     };
+    this.vfx.spawnHitFlash(handPos, blastColor, 2.8, 0.16, 0);
     this.vfx.spawnShockwaveRing(handPos, blastColor, {
-      startScale: 0.16,
-      endScale: 1.25,
+      startScale: 0.18,
+      endScale: 1.55,
       duration: 0.22,
       vertical: true,
       yaw,
       heightOffset: 0,
     });
-    this.vfx.spawnImpactSparks(handPos, blastColor, 6, 8, 0);
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.12);
+    this.vfx.spawnKiMotes(handPos, blastColor, 6, { speed: 5.5, scale: 0.52, heightOffset: 0, duration: 0.28 });
+    this.vfx.spawnSpeedLines(handPos, yaw, blastColor, 3, 0);
+    this.vfx.spawnImpactSparks(handPos, blastColor, 8, 9.5, 0);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.14);
 
     await this.sendCombatAction({
       action: 'ki_blast',
@@ -2554,12 +2612,44 @@ export class DragonBallEngine {
     }
   }
 
-  async interactNpc(): Promise<void> {
+  private hasReadyKarinQuest(): boolean {
+    const player = this.playerState;
+    if (!player || player.currentSubZoneId !== 'torre_karin') return false;
+    const starterQ = QUEST_CHAIN[player.questIndex];
+    if (starterQ && starterQ.npcZoneId === 'montana_paozu' && player.questReadyToTurnIn) {
+      return true;
+    }
+    const sIdx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
+    const sq = MAIN_QUEST_CHAIN_26[sIdx];
+    if (!sq || sq.subZoneId !== 'torre_karin') return false;
+    const req = getStoryQuestRequirement(sq);
+    const prog =
+      player.storyQuestProgress && player.storyQuestProgress.questIndex === sIdx
+        ? player.storyQuestProgress
+        : { questIndex: sIdx, kills: 0, bossKills: 0 };
+    const curVal =
+      req.kind === 'explore' ? 1 : req.kind === 'boss' ? prog.bossKills : prog.kills;
+    return curVal >= req.target;
+  }
+
+  async interactKarinMaster(): Promise<void> {
     if (!this.playerState) return;
-    if (ZONES[this.currentZoneId].npc.id === 'gran_patriarca') {
-      this.cb.onOpenGranPatriarca?.();
+    if (this.hasReadyKarinQuest()) {
+      await this.interactNpc('Maestro Karin');
       return;
     }
+    this.cb.onOpenMaster?.({
+      name: 'Maestro Karin',
+      title: 'Sabio de la Torre Sagrada',
+      zoneName: 'Santuario de Karin',
+    });
+  }
+
+  async interactNpc(speakerOverride?: string): Promise<boolean> {
+    if (!this.playerState) return false;
+    const speakerName = speakerOverride ?? ZONES[this.currentZoneId].npc.name;
+    const isGranPatriarca =
+      !speakerOverride && ZONES[this.currentZoneId].npc.id === 'gran_patriarca';
     try {
       const res = await fetch('/api/quest/interact', {
         method: 'POST',
@@ -2578,10 +2668,24 @@ export class DragonBallEngine {
         this.cb.onPlayerUpdate(data.player);
         this.rebuildPortals();
       }
-      if (data.completed) soundEngine.playQuestComplete();
-      this.cb.onDialogue(ZONES[this.currentZoneId].npc.name, data.message, data.completed);
+      if (data.completed) {
+        soundEngine.playQuestComplete();
+        this.cb.onDialogue(speakerName, data.message, true);
+        return true;
+      }
+      if (isGranPatriarca) {
+        this.cb.onOpenGranPatriarca?.();
+        return false;
+      }
+      this.cb.onDialogue(speakerName, data.message, data.completed);
+      return false;
     } catch {
+      if (isGranPatriarca) {
+        this.cb.onOpenGranPatriarca?.();
+        return false;
+      }
       this.cb.onToast('No se pudo hablar con el maestro.', 'warn');
+      return false;
     }
   }
 
@@ -2788,6 +2892,50 @@ export class DragonBallEngine {
     }
   }
 
+  async harvestSenzuPlant(): Promise<{ ok: boolean; message?: string }> {
+    if (!this.playerState) return { ok: false };
+    try {
+      const res = await fetch('/api/senzu/harvest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        collected?: number;
+        player?: PlayerState;
+      };
+      if (data.player) {
+        this.playerState = data.player;
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+      }
+      if (data.ok) {
+        soundEngine.playHeal();
+        if (this.senzuPlantRig) {
+          this.vfx.spawnShockwaveRing(
+            new THREE.Vector3(
+              ARU_SENZU_PLANT_POS.x,
+              this.senzuPlantRig.group.position.y + 1.2,
+              ARU_SENZU_PLANT_POS.z,
+            ),
+            '#4ade80',
+            { startScale: 0.8, endScale: 7.5, duration: 0.55 },
+          );
+        }
+        this.cb.onToast(data.message ?? 'Semillas recogidas.', 'success');
+        return { ok: true, message: data.message };
+      }
+      this.cb.onToast(data.reason ?? 'Aún no hay semillas listas.', 'warn');
+      return { ok: false, message: data.reason };
+    } catch {
+      this.cb.onToast('Error al recoger Semillas del Ermitaño.', 'warn');
+      return { ok: false };
+    }
+  }
+
   async upgradeSenzuLevel(): Promise<{ ok: boolean; message?: string }> {
     if (!this.playerState) return { ok: false };
     try {
@@ -2802,15 +2950,17 @@ export class DragonBallEngine {
         message?: string;
         player?: PlayerState;
       };
-      if (data.ok && data.player) {
+      if (data.player) {
         this.playerState = data.player;
         this.persistLocal(data.player);
         this.cb.onPlayerUpdate(data.player);
+      }
+      if (data.ok) {
         soundEngine.playHeal();
-        this.cb.onToast(data.message ?? 'Semillas mejoradas.', 'success');
+        this.cb.onToast(data.message ?? 'Mejora de Planta Senzu iniciada.', 'success');
         return { ok: true, message: data.message };
       }
-      this.cb.onToast(data.reason ?? 'No se pudo mejorar las Semillas.', 'warn');
+      this.cb.onToast(data.reason ?? 'No se pudo mejorar la Planta Senzu.', 'warn');
       return { ok: false, message: data.reason };
     } catch {
       this.cb.onToast('Error al mejorar Semillas del Ermitaño.', 'warn');
@@ -3134,6 +3284,60 @@ export class DragonBallEngine {
       }, 1050);
     } catch {
       this.cb.onToast('Error al salir de la Excursión.', 'warn');
+    }
+  }
+
+  async challengeMrPopo(): Promise<boolean> {
+    if (!this.playerState) return false;
+    try {
+      const res = await fetch('/api/time-chamber/challenge-popo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        mob?: MobState;
+        alreadyActive?: boolean;
+      };
+      if (!data.ok || !data.mob) {
+        this.cb.onToast(data.reason ?? 'No se pudo invocar a Mr. Popo.', 'warn');
+        return false;
+      }
+      this.upsertMob(data.mob);
+      this.lockedMobId = data.mob.instanceId;
+      this.cb.onTargetUpdate({ ...data.mob });
+      if (!data.alreadyActive) {
+        const spawnVec = new THREE.Vector3(
+          data.mob.position.x,
+          data.mob.position.y,
+          data.mob.position.z,
+        );
+        this.vfx.spawnEnergyPillar(spawnVec, '#dc2626', { height: 22, radius: 1.85, duration: 0.9 });
+        this.vfx.spawnLightningStrike(spawnVec, '#facc15', 2.4, 5);
+        this.vfx.spawnHitFlash(spawnVec, '#ffffff', 7.0, 0.34, 1.2);
+        this.vfx.spawnShockwaveRing(spawnVec, '#facc15', {
+          startScale: 0.6,
+          endScale: 8.5,
+          duration: 0.55,
+        });
+        this.vfx.spawnDustPuff(spawnVec, '#f8fafc', 7, {
+          spread: 1.8,
+          speed: 5.2,
+          scale: 1.35,
+          duration: 0.5,
+        });
+        soundEngine.playTransform(true);
+      }
+      if (data.message) {
+        this.cb.onToast(data.message, data.alreadyActive ? 'info' : 'success');
+      }
+      return true;
+    } catch {
+      this.cb.onToast('Error al desafiar a Mr. Popo.', 'warn');
+      return false;
     }
   }
 
@@ -3564,46 +3768,56 @@ export class DragonBallEngine {
       const vfx = data.vfx ?? '';
       if (vfx === 'melee') {
         if (data.damageEvents.length > 0) {
-          soundEngine.playMeleeHit(data.comboStep ?? 0, data.damageEvents.some((e) => e.isCrit));
+          const anyCrit = data.damageEvents.some((e) => e.isCrit);
+          const comboStep = data.comboStep ?? 0;
+          soundEngine.playMeleeHit(comboStep, anyCrit);
           const hitPos = data.damageEvents[0].position;
-          this.vfx.spawnShockwaveRing(hitPos, '#ffffff', {
+          const hitCol = anyCrit ? '#facc15' : comboStep >= 3 ? '#fbbf24' : '#ffffff';
+          this.vfx.spawnHitFlash(hitPos, hitCol, anyCrit ? 4.8 : comboStep >= 3 ? 4.2 : 2.9, anyCrit ? 0.24 : 0.17, 1.05);
+          this.vfx.spawnShockwaveRing(hitPos, hitCol, {
             startScale: 0.3,
-            endScale: (data.comboStep ?? 0) >= 3 ? 3.2 : 1.9,
-            duration: 0.22,
+            endScale: comboStep >= 3 || anyCrit ? 3.8 : 2.2,
+            duration: 0.24,
             vertical: true,
             yaw: this.cameraYaw,
             heightOffset: 1.1,
           });
+          this.vfx.spawnImpactSparks(hitPos, hitCol, anyCrit ? 18 : 10, anyCrit ? 16 : 12, 1.05);
+          this.vfx.spawnKiMotes(hitPos, hitCol, anyCrit ? 10 : 5, { speed: anyCrit ? 7.5 : 5.2, scale: anyCrit ? 0.68 : 0.48, heightOffset: 1.05, duration: 0.36 });
+          if (comboStep >= 3 || anyCrit) {
+            this.vfx.spawnDustPuff(hitPos, '#e2e8f0', 4, { spread: 1.2, speed: 4.5, scale: 1.15, duration: 0.38 });
+          }
         } else {
           soundEngine.playMeleeSwing();
         }
       } else if (vfx === 'rush' && data.vfxTarget) {
+        const rushCol = data.vfxColor ?? '#fb923c';
         soundEngine.playMeleeHit(3, true);
-        this.vfx.spawnAfterimage(this.playerRig.group, data.vfxColor ?? '#fb923c', 0.3);
+        const startPos = {
+          x: this.playerRig.group.position.x,
+          y: this.playerRig.group.position.y,
+          z: this.playerRig.group.position.z,
+        };
+        this.vfx.spawnAfterimage(this.playerRig.group, rushCol, 0.34);
         this.playerRig.group.position.set(
           data.player.position.x,
           data.player.position.y,
           data.player.position.z,
         );
-        this.vfx.spawnAfterimage(this.playerRig.group, '#ffffff', 0.24);
-        this.vfx.spawnSlashArc(data.player.position, this.playerRig.group.rotation.y, data.vfxColor ?? '#fb923c', {
-          heightOffset: 1.45,
-          startScale: 0.9,
-          endScale: 2.8,
-          duration: 0.28,
-        });
-        this.vfx.spawnExplosionDome(data.vfxTarget, data.vfxColor ?? '#fb923c', 5.2, 0.36);
-        this.vfx.spawnImpactSparks(data.vfxTarget, '#fef08a', 20, 16);
-        this.fovKick = Math.max(this.fovKick, 6.0);
+        this.vfx.spawnAfterimage(this.playerRig.group, '#ffffff', 0.26);
+        this.vfx.spawnMeleeFlurry(startPos, data.vfxTarget, rushCol, 4);
+        this.fovKick = Math.max(this.fovKick, 6.8);
       } else if (vfx === 'transform') {
         soundEngine.playTransform(data.player.transformed);
         const tCol = data.vfxColor ?? '#facc15';
-        this.vfx.spawnExplosionDome(p, tCol, 13, 0.55);
-        this.vfx.spawnEnergyPillar(p, tCol, { height: 22, radius: 1.85, duration: 0.78 });
-        this.vfx.spawnLightningStrike(p, '#fef08a', 2.4, 4);
-        this.vfx.spawnDebrisBurst(p, 12, 2.2);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
-        this.fovKick = Math.max(this.fovKick, 7.5);
+        this.vfx.spawnHitFlash(p, '#ffffff', 9.0, 0.36, 1.4);
+        this.vfx.spawnExplosionDome(p, tCol, 14, 0.58);
+        this.vfx.spawnEnergyPillar(p, tCol, { height: 24, radius: 1.95, duration: 0.86 });
+        this.vfx.spawnLightningStrike(p, '#fef08a', 2.6, 5);
+        this.vfx.spawnDebrisBurst(p, 14, 2.5);
+        this.vfx.spawnKiMotes(p, tCol, 22, { speed: 9.5, rise: 8.5, scale: 0.82, duration: 0.72 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.7);
+        this.fovKick = Math.max(this.fovKick, 8.2);
       } else if (vfx) {
         this.playVfxEvent(
           vfx,
@@ -3634,281 +3848,325 @@ export class DragonBallEngine {
   ): void {
     switch (vfx) {
       case 'ki_blast':
-      case 'dodonpa':
+      case 'dodonpa': {
         soundEngine.playKiBlast();
-        this.vfx.spawnEnergyOrb(origin, target, color || '#38bdf8', {
-          radius: vfx === 'dodonpa' ? 0.3 : 0.45,
+        const kCol = color || '#38bdf8';
+        const yaw = Math.atan2(target.x - origin.x, target.z - origin.z);
+        this.vfx.spawnEnergyOrb(origin, target, kCol, {
+          radius: vfx === 'dodonpa' ? 0.34 : 0.48,
           duration: vfx === 'dodonpa' ? 0.14 : 0.22,
         });
-        this.vfx.spawnShockwaveRing(origin, color || '#38bdf8', {
+        this.vfx.spawnHitFlash(origin, kCol, vfx === 'dodonpa' ? 3.2 : 2.6, 0.16, 0);
+        this.vfx.spawnShockwaveRing(origin, kCol, {
           startScale: 0.25,
-          endScale: 1.8,
-          duration: 0.18,
+          endScale: 2.0,
+          duration: 0.2,
           vertical: true,
-          yaw: Math.atan2(target.x - origin.x, target.z - origin.z),
+          yaw,
           heightOffset: 0,
         });
+        if (vfx === 'dodonpa') {
+          this.vfx.spawnSpeedLines(origin, yaw, kCol, 5, 0);
+        }
         break;
+      }
       case 'beam':
       case 'spiral_beam':
       case 'super_beam': {
         soundEngine.playBeam();
         const isSuper = vfx === 'super_beam';
         const isSpiral = vfx === 'spiral_beam';
-        this.vfx.spawnAnimeBeam(origin, target, color || '#0ea5e9', {
-          thickness: isSuper ? 1.05 : isSpiral ? 0.85 : 0.72,
-          duration: isSuper ? 0.72 : 0.56,
+        const bCol = color || '#0ea5e9';
+        const bYaw = Math.atan2(target.x - origin.x, target.z - origin.z);
+        this.vfx.spawnAnimeBeam(origin, target, bCol, {
+          thickness: isSuper ? 1.12 : isSpiral ? 0.9 : 0.78,
+          duration: isSuper ? 0.76 : 0.62,
           spiralColor: isSpiral ? '#facc15' : '#fef08a',
-          rings: isSuper ? 6 : 4,
+          rings: isSuper ? 7 : 5,
         });
-        this.vfx.spawnShockwaveRing(origin, '#ffffff', { startScale: 0.5, endScale: 4.5, duration: 0.36 });
+        this.vfx.spawnShockwaveRing(origin, '#ffffff', { startScale: 0.5, endScale: 5.2, duration: 0.38 });
+        this.vfx.spawnSpeedLines(origin, bYaw, bCol, isSuper ? 10 : 6, 0.2);
+        this.vfx.spawnKiMotes(origin, bCol, isSuper ? 16 : 10, { speed: 7.5, scale: 0.72, heightOffset: 0.2 });
         if (isSpiral || isSuper) {
-          this.vfx.spawnLightningStrike(origin, color || '#facc15', 1.8, 2);
-          this.vfx.spawnDebrisBurst(origin, 6, 1.8);
-          this.fovKick = Math.max(this.fovKick, isSuper ? 7.2 : 5.0);
+          this.vfx.spawnLightningStrike(origin, bCol, 2.0, 3);
+          this.vfx.spawnDebrisBurst(origin, 8, 2.1);
+          this.fovKick = Math.max(this.fovKick, isSuper ? 7.8 : 5.4);
         } else {
-          this.fovKick = Math.max(this.fovKick, 3.8);
+          this.fovKick = Math.max(this.fovKick, 4.2);
         }
-        this.shakeIntensity = Math.max(this.shakeIntensity, isSuper ? 0.62 : isSpiral ? 0.48 : 0.32);
+        this.shakeIntensity = Math.max(this.shakeIntensity, isSuper ? 0.68 : isSpiral ? 0.52 : 0.36);
         break;
       }
       case 'barrage':
       case 'vegeta_barrage': {
-        const shots = Math.max(5, Math.min(11, hitCount || 7));
+        const shots = Math.max(6, Math.min(12, hitCount || 8));
+        const brCol = color || '#facc15';
         soundEngine.playKiBlast();
         for (let i = 0; i < shots; i++) {
           const jitterTarget = {
-            x: target.x + (Math.random() - 0.5) * 4.4,
-            y: target.y + (Math.random() - 0.5) * 1.6,
-            z: target.z + (Math.random() - 0.5) * 4.4,
+            x: target.x + (Math.random() - 0.5) * 4.8,
+            y: target.y + (Math.random() - 0.5) * 1.8,
+            z: target.z + (Math.random() - 0.5) * 4.8,
           };
           const jitterOrigin = {
-            x: origin.x + (Math.random() - 0.5) * 0.9,
-            y: origin.y + (Math.random() - 0.5) * 0.6,
-            z: origin.z + (Math.random() - 0.5) * 0.9,
+            x: origin.x + (Math.random() - 0.5) * 1.1,
+            y: origin.y + (Math.random() - 0.5) * 0.7,
+            z: origin.z + (Math.random() - 0.5) * 1.1,
           };
-          this.vfx.spawnEnergyOrb(jitterOrigin, jitterTarget, color || '#facc15', {
-            radius: 0.36,
-            duration: 0.16 + i * 0.042,
+          this.vfx.spawnEnergyOrb(jitterOrigin, jitterTarget, brCol, {
+            radius: 0.4,
+            duration: 0.15 + i * 0.04,
           });
+          if (i % 2 === 0) {
+            this.vfx.spawnHitFlash(jitterOrigin, brCol, 2.2, 0.14, 0);
+          }
         }
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.4);
-        this.fovKick = Math.max(this.fovKick, 4.2);
+        this.vfx.spawnDustPuff(origin, '#e2e8f0', 5, { spread: 1.5, speed: 5.5, scale: 1.15 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.46);
+        this.fovKick = Math.max(this.fovKick, 4.6);
         break;
       }
       case 'kienzan':
         soundEngine.playKiBlast();
         this.vfx.spawnKienzanDisc(origin, target, color || '#facc15');
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
-        this.fovKick = Math.max(this.fovKick, 3.2);
+        this.vfx.spawnHitFlash(origin, '#fef08a', 3.8, 0.2, 0.3);
+        this.vfx.spawnSpeedLines(origin, Math.atan2(target.x - origin.x, target.z - origin.z), color || '#facc15', 5, 0.4);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
+        this.fovKick = Math.max(this.fovKick, 3.6);
         break;
       case 'light_grenade':
         soundEngine.playKiBlast();
         this.vfx.spawnLightGrenadeRing(target, color || '#10b981');
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.46);
-        this.fovKick = Math.max(this.fovKick, 4.8);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
+        this.fovKick = Math.max(this.fovKick, 5.2);
         break;
       case 'tri_beam':
         soundEngine.playBeam();
         this.vfx.spawnTriBeamBlast(origin, target, color || '#f59e0b');
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
-        this.fovKick = Math.max(this.fovKick, 9.0);
+        this.vfx.spawnSpeedLines(origin, Math.atan2(target.x - origin.x, target.z - origin.z), '#fef08a', 9, 0.3);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.92);
+        this.fovKick = Math.max(this.fovKick, 9.6);
         break;
       case 'stretch_punch':
         soundEngine.playMeleeHit(2, true);
         this.vfx.spawnStretchPunchEffect(origin, target, color || '#22c55e');
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+        this.vfx.spawnSpeedLines(origin, Math.atan2(target.x - origin.x, target.z - origin.z), color || '#22c55e', 5, 1.2);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
         break;
       case 'explosive_wave':
         soundEngine.playExplosion();
         this.vfx.spawnExplosiveWave(origin, color || '#facc15');
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
-        this.fovKick = Math.max(this.fovKick, 6.8);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.7);
+        this.fovKick = Math.max(this.fovKick, 7.4);
         break;
       case 'galick_beam':
         soundEngine.playBeam();
         this.vfx.spawnAnimeBeam(origin, target, color || '#a855f7', {
-          thickness: 0.9,
-          duration: 0.62,
+          thickness: 0.96,
+          duration: 0.68,
           spiralColor: '#f472b6',
-          rings: 5,
+          rings: 6,
         });
-        this.vfx.spawnShockwaveRing(origin, '#f472b6', { startScale: 0.5, endScale: 4.8, duration: 0.36 });
-        this.vfx.spawnLightningStrike(origin, '#e879f9', 2.0, 3);
-        this.vfx.spawnDebrisBurst(origin, 7, 1.9);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.54);
-        this.fovKick = Math.max(this.fovKick, 6.0);
+        this.vfx.spawnShockwaveRing(origin, '#f472b6', { startScale: 0.5, endScale: 5.4, duration: 0.38 });
+        this.vfx.spawnSpeedLines(origin, Math.atan2(target.x - origin.x, target.z - origin.z), '#f472b6', 8, 0.2);
+        this.vfx.spawnLightningStrike(origin, '#e879f9', 2.2, 4);
+        this.vfx.spawnDebrisBurst(origin, 9, 2.2);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.6);
+        this.fovKick = Math.max(this.fovKick, 6.5);
         break;
       case 'masenko_beam':
         soundEngine.playBeam();
         this.vfx.spawnAnimeBeam(origin, target, color || '#facc15', {
-          thickness: 0.72,
-          duration: 0.52,
+          thickness: 0.8,
+          duration: 0.58,
           spiralColor: '#4ade80',
-          rings: 4,
+          rings: 5,
         });
-        this.vfx.spawnShockwaveRing(origin, '#fef08a', { startScale: 0.45, endScale: 3.9, duration: 0.32 });
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
-        this.fovKick = Math.max(this.fovKick, 4.2);
+        this.vfx.spawnShockwaveRing(origin, '#fef08a', { startScale: 0.45, endScale: 4.4, duration: 0.34 });
+        this.vfx.spawnSpeedLines(origin, Math.atan2(target.x - origin.x, target.z - origin.z), '#fef08a', 6, 0.2);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
+        this.fovKick = Math.max(this.fovKick, 4.8);
         break;
       case 'big_bang': {
         soundEngine.playChargeUp();
         const bbCol = color || '#38bdf8';
+        this.vfx.spawnHitFlash(origin, bbCol, 4.5, 0.22, 1.5);
         this.vfx.spawnEnergyOrb({ x: origin.x, y: origin.y + 1.8, z: origin.z }, target, bbCol, {
-          radius: 1.75,
+          radius: 1.85,
           duration: 0.44,
           onImpact: (pos) => {
             const p = { x: pos.x, y: pos.y, z: pos.z };
             soundEngine.playExplosion();
-            this.vfx.spawnExplosionDome(p, bbCol, 18, 0.7);
-            this.vfx.spawnEnergyPillar(p, '#fef08a', { height: 28, radius: 3.1, duration: 0.82 });
-            this.vfx.spawnLightningStrike(p, '#fef08a', 3.8, 5);
-            this.vfx.spawnDebrisBurst(p, 16, 3.2);
-            this.vfx.spawnImpactSparks(p, '#ffffff', 26, 22);
-            this.shakeIntensity = Math.max(this.shakeIntensity, 0.92);
-            this.fovKick = Math.max(this.fovKick, 9.4);
+            this.vfx.spawnHitFlash(p, '#ffffff', 10.5, 0.38, 0.8);
+            this.vfx.spawnExplosionDome(p, bbCol, 19, 0.72);
+            this.vfx.spawnEnergyPillar(p, '#fef08a', { height: 30, radius: 3.3, duration: 0.86 });
+            this.vfx.spawnLightningStrike(p, '#fef08a', 4.0, 5);
+            this.vfx.spawnDebrisBurst(p, 18, 3.5);
+            this.vfx.spawnDustPuff(p, '#e2e8f0', 12, { spread: 3.2, speed: 9.2, scale: 2.3, duration: 0.68 });
+            this.vfx.spawnImpactSparks(p, '#ffffff', 28, 24);
+            this.vfx.spawnKiMotes(p, bbCol, 22, { speed: 11, scale: 0.9, duration: 0.68 });
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.96);
+            this.fovKick = Math.max(this.fovKick, 9.8);
           },
         });
         break;
       }
       case 'solar_flare':
         soundEngine.playStunFlash();
-        this.vfx.spawnExplosionDome(origin, color || '#fef08a', 14, 0.52);
-        this.vfx.spawnShockwaveRing(origin, '#ffffff', { startScale: 0.8, endScale: 16, duration: 0.48 });
-        this.vfx.spawnImpactSparks(origin, '#fef08a', 18, 16);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.38);
-        this.fovKick = Math.max(this.fovKick, 5.2);
+        this.vfx.spawnHitFlash(origin, '#ffffff', 11.5, 0.38, 1.6);
+        this.vfx.spawnExplosionDome(origin, color || '#fef08a', 15, 0.56);
+        this.vfx.spawnShockwaveRing(origin, '#ffffff', { startScale: 0.8, endScale: 17, duration: 0.5 });
+        this.vfx.spawnImpactSparks(origin, '#fef08a', 20, 18);
+        this.vfx.spawnKiMotes(origin, '#fef08a', 16, { speed: 9.2, scale: 0.78, duration: 0.52 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
+        this.fovKick = Math.max(this.fovKick, 5.8);
         break;
       case 'genkidama':
       case 'atomic_orb': {
         soundEngine.playChargeUp();
         const col = color || '#38bdf8';
+        this.vfx.spawnHitFlash({ x: origin.x, y: origin.y + 4.4, z: origin.z }, '#ffffff', 6.5, 0.28, 0);
         this.vfx.spawnEnergyOrb({ x: origin.x, y: origin.y + 4.4, z: origin.z }, target, col, {
-          radius: 1.55,
+          radius: 1.7,
           duration: 0.46,
           onImpact: (pos) => {
             const p = { x: pos.x, y: pos.y, z: pos.z };
             soundEngine.playExplosion();
-            this.vfx.spawnExplosionDome(p, col, 16, 0.65);
-            this.vfx.spawnEnergyPillar(p, col, { height: 26, radius: 2.8, duration: 0.78 });
-            this.vfx.spawnLightningStrike(p, '#fef08a', 3.4, 4);
-            this.vfx.spawnDebrisBurst(p, 14, 3.0);
-            this.vfx.spawnImpactSparks(p, '#ffffff', 24, 20);
-            this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
-            this.fovKick = Math.max(this.fovKick, 8.8);
+            this.vfx.spawnHitFlash(p, '#ffffff', 11.0, 0.4, 0.8);
+            this.vfx.spawnExplosionDome(p, col, 17.5, 0.7);
+            this.vfx.spawnEnergyPillar(p, col, { height: 28, radius: 3.0, duration: 0.84 });
+            this.vfx.spawnLightningStrike(p, '#fef08a', 3.6, 5);
+            this.vfx.spawnDebrisBurst(p, 16, 3.2);
+            this.vfx.spawnDustPuff(p, '#e2e8f0', 12, { spread: 3.0, speed: 9.0, scale: 2.2, duration: 0.65 });
+            this.vfx.spawnImpactSparks(p, '#ffffff', 26, 22);
+            this.vfx.spawnKiMotes(p, col, 22, { speed: 10.5, scale: 0.9, duration: 0.66 });
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.9);
+            this.fovKick = Math.max(this.fovKick, 9.2);
           },
         });
         break;
       }
       case 'self_destruct':
         soundEngine.playExplosion();
-        this.vfx.spawnExplosionDome(origin, color || '#fb923c', 18, 0.72);
-        this.vfx.spawnEnergyPillar(origin, color || '#fb923c', { height: 28, radius: 3.2, duration: 0.85 });
-        this.vfx.spawnLightningStrike(origin, '#fef08a', 3.8, 5);
-        this.vfx.spawnDebrisBurst(origin, 16, 3.4);
-        this.vfx.spawnImpactSparks(origin, '#fef08a', 26, 20);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.95);
-        this.fovKick = Math.max(this.fovKick, 9.5);
+        this.vfx.spawnHitFlash(origin, '#fef08a', 12.0, 0.42, 1.4);
+        this.vfx.spawnExplosionDome(origin, color || '#fb923c', 19, 0.76);
+        this.vfx.spawnEnergyPillar(origin, color || '#fb923c', { height: 30, radius: 3.4, duration: 0.9 });
+        this.vfx.spawnLightningStrike(origin, '#fef08a', 4.0, 6);
+        this.vfx.spawnDebrisBurst(origin, 18, 3.6);
+        this.vfx.spawnDustPuff(origin, '#f1f5f9', 12, { spread: 3.4, speed: 9.5, scale: 2.4, duration: 0.7 });
+        this.vfx.spawnImpactSparks(origin, '#fef08a', 28, 22);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.98);
+        this.fovKick = Math.max(this.fovKick, 10.0);
         break;
       case 'vortex':
         soundEngine.playVortex();
-        this.vfx.spawnVortexSwirl(origin, color || '#a855f7', 3.8, 0.82);
-        this.vfx.spawnExplosionDome(origin, color || '#a855f7', 11, 0.5);
-        this.vfx.spawnImpactSparks(origin, '#e9d5ff', 22, 16);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
-        this.fovKick = Math.max(this.fovKick, 5.5);
+        this.vfx.spawnVortexSwirl(origin, color || '#a855f7', 4.2, 0.88);
+        this.vfx.spawnExplosionDome(origin, color || '#a855f7', 12, 0.54);
+        this.vfx.spawnImpactSparks(origin, '#e9d5ff', 24, 18);
+        this.vfx.spawnKiMotes(origin, color || '#a855f7', 18, { speed: 6.5, rise: 7.5, scale: 0.75 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.56);
+        this.fovKick = Math.max(this.fovKick, 6.0);
         break;
       case 'chocolate':
         soundEngine.playChocolate();
-        this.vfx.spawnAnimeBeam(origin, target, color || '#ec4899', { thickness: 0.52, duration: 0.45, spiralColor: '#fbcfe8', rings: 3 });
-        this.vfx.spawnVortexSwirl(target, '#f472b6', 2.2, 0.65);
+        this.vfx.spawnAnimeBeam(origin, target, color || '#ec4899', { thickness: 0.56, duration: 0.48, spiralColor: '#fbcfe8', rings: 4 });
+        this.vfx.spawnVortexSwirl(target, '#f472b6', 2.4, 0.7);
         this.vfx.spawnImpactSparks(target, '#78350f', 16, 12);
         break;
       case 'bind':
         soundEngine.playChargeUp();
-        this.vfx.spawnAnimeBeam(origin, target, color || '#22d3ee', { thickness: 0.36, duration: 0.48, spiralColor: '#a5f3fc', rings: 5 });
-        this.vfx.spawnVortexSwirl(target, color || '#22d3ee', 2.0, 0.8);
+        this.vfx.spawnAnimeBeam(origin, target, color || '#22d3ee', { thickness: 0.4, duration: 0.52, spiralColor: '#a5f3fc', rings: 6 });
+        this.vfx.spawnVortexSwirl(target, color || '#22d3ee', 2.2, 0.85);
         break;
       case 'shield':
         soundEngine.playChargeUp();
-        this.vfx.spawnExplosionDome(origin, color || '#38bdf8', 5.5, 0.45);
-        this.vfx.spawnVortexSwirl(origin, color || '#7dd3fc', 2.1, 0.6);
+        this.vfx.spawnExplosionDome(origin, color || '#38bdf8', 5.8, 0.48);
+        this.vfx.spawnVortexSwirl(origin, color || '#7dd3fc', 2.3, 0.65);
+        this.vfx.spawnKiMotes(origin, '#7dd3fc', 14, { speed: 4.5, rise: 4.2, scale: 0.65 });
         break;
       case 'heal':
       case 'regen':
         soundEngine.playHeal();
-        this.vfx.spawnEnergyPillar(origin, color || '#4ade80', { height: 14, radius: 1.5, duration: 0.65 });
-        this.vfx.spawnVortexSwirl(origin, '#bbf7d0', 1.9, 0.65);
-        this.vfx.spawnImpactSparks(origin, color || '#4ade80', 16, 9);
+        this.vfx.spawnEnergyPillar(origin, color || '#4ade80', { height: 16, radius: 1.65, duration: 0.72 });
+        this.vfx.spawnVortexSwirl(origin, '#bbf7d0', 2.1, 0.7);
+        this.vfx.spawnKiMotes(origin, color || '#4ade80', 18, { speed: 3.5, rise: 8.5, scale: 0.72, duration: 0.68 });
         break;
       case 'egg_summon':
         soundEngine.playTransform(true);
-        this.vfx.spawnEnergyPillar(origin, '#4ade80', { height: 12, radius: 1.25, duration: 0.55 });
-        this.vfx.spawnImpactSparks(origin, '#bbf7d0', 18, 12);
+        this.vfx.spawnEnergyPillar(origin, '#4ade80', { height: 13, radius: 1.35, duration: 0.6 });
+        this.vfx.spawnHitFlash(origin, '#bbf7d0', 5.2, 0.28, 0.8);
+        this.vfx.spawnImpactSparks(origin, '#bbf7d0', 20, 14);
         break;
       case 'kaioken':
         soundEngine.playTransform(true);
-        this.vfx.spawnExplosionDome(origin, '#ef4444', 10, 0.48);
-        this.vfx.spawnEnergyPillar(origin, '#ef4444', { height: 20, radius: 1.7, duration: 0.68 });
-        this.vfx.spawnLightningStrike(origin, '#fca5a5', 2.0, 3);
-        this.vfx.spawnDebrisBurst(origin, 8, 1.9);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
-        this.fovKick = Math.max(this.fovKick, 6.2);
+        this.vfx.spawnHitFlash(origin, '#fca5a5', 7.5, 0.3, 1.3);
+        this.vfx.spawnExplosionDome(origin, '#ef4444', 11.5, 0.52);
+        this.vfx.spawnEnergyPillar(origin, '#ef4444', { height: 22, radius: 1.85, duration: 0.75 });
+        this.vfx.spawnLightningStrike(origin, '#fca5a5', 2.3, 4);
+        this.vfx.spawnDebrisBurst(origin, 10, 2.2);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+        this.fovKick = Math.max(this.fovKick, 6.8);
         break;
       case 'rage_whistle':
         soundEngine.playStunFlash();
-        this.vfx.spawnExplosionDome(origin, '#f97316', 11, 0.45);
-        this.vfx.spawnShockwaveRing(origin, '#fdba74', { startScale: 0.5, endScale: 12, duration: 0.42 });
-        this.vfx.spawnDebrisBurst(origin, 8, 1.9);
+        this.vfx.spawnHitFlash(origin, '#fdba74', 6.8, 0.26, 1.3);
+        this.vfx.spawnExplosionDome(origin, '#f97316', 12, 0.48);
+        this.vfx.spawnShockwaveRing(origin, '#fdba74', { startScale: 0.5, endScale: 13, duration: 0.44 });
+        this.vfx.spawnDebrisBurst(origin, 10, 2.1);
         break;
       case 'dance_flash':
       case 'potara_flash': {
         soundEngine.playFusion();
         const fCol = vfx === 'potara_flash' ? '#facc15' : '#e0f2fe';
-        this.vfx.spawnExplosionDome(origin, fCol, 16, 0.68);
-        this.vfx.spawnEnergyPillar(origin, fCol, { height: 28, radius: 2.6, duration: 0.85 });
-        this.vfx.spawnLightningStrike(origin, '#fef08a', 3.2, 5);
-        this.vfx.spawnImpactSparks(origin, '#fef08a', 26, 20);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.75);
-        this.fovKick = Math.max(this.fovKick, 8.2);
+        this.vfx.spawnHitFlash(origin, '#ffffff', 11.0, 0.4, 1.5);
+        this.vfx.spawnExplosionDome(origin, fCol, 17, 0.72);
+        this.vfx.spawnEnergyPillar(origin, fCol, { height: 30, radius: 2.8, duration: 0.9 });
+        this.vfx.spawnLightningStrike(origin, '#fef08a', 3.4, 6);
+        this.vfx.spawnImpactSparks(origin, '#fef08a', 28, 22);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.8);
+        this.fovKick = Math.max(this.fovKick, 8.8);
         break;
       }
       case 'book_learn':
         soundEngine.playBookLearn();
-        this.vfx.spawnEnergyPillar(origin, '#facc15', { height: 15, radius: 1.4, duration: 0.7 });
-        this.vfx.spawnImpactSparks(origin, '#fef08a', 22, 13);
+        this.vfx.spawnEnergyPillar(origin, '#facc15', { height: 16, radius: 1.5, duration: 0.75 });
+        this.vfx.spawnKiMotes(origin, '#fef08a', 22, { speed: 5.5, rise: 7.5, scale: 0.72, duration: 0.65 });
         break;
       case 'mob_strike':
         soundEngine.playMeleeSwing();
         this.vfx.spawnSlashArc(origin, Math.atan2(target.x - origin.x, target.z - origin.z), color || '#fb923c', {
           heightOffset: 0.3,
-          startScale: 0.65,
-          endScale: 1.85,
-          duration: 0.22,
+          startScale: 0.7,
+          endScale: 2.1,
+          duration: 0.24,
         });
-        this.vfx.spawnImpactSparks(target, color || '#fb923c', 12, 12);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.18);
+        this.vfx.spawnHitFlash(target, color || '#fb923c', 3.2, 0.18, 0.3);
+        this.vfx.spawnImpactSparks(target, color || '#fb923c', 12, 13);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.2);
         break;
       case 'mob_ki_blast':
         soundEngine.playKiBlast();
-        this.vfx.spawnEnergyOrb(origin, target, color || '#fb923c', { radius: 0.38, duration: 0.26 });
+        this.vfx.spawnEnergyOrb(origin, target, color || '#fb923c', { radius: 0.42, duration: 0.26 });
         break;
       case 'mob_skill':
         soundEngine.playChargeUp();
         soundEngine.playExplosion();
-        this.vfx.spawnExplosionDome(origin, color || '#ef4444', 12, 0.56);
-        this.vfx.spawnEnergyPillar(origin, color || '#ef4444', { height: 18, radius: 2.0, duration: 0.64 });
-        this.vfx.spawnLightningStrike(origin, '#facc15', 2.6, 3);
-        this.vfx.spawnDebrisBurst(origin, 10, 2.2);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
+        this.vfx.spawnHitFlash(origin, color || '#ef4444', 6.8, 0.3, 1.0);
+        this.vfx.spawnExplosionDome(origin, color || '#ef4444', 13, 0.6);
+        this.vfx.spawnEnergyPillar(origin, color || '#ef4444', { height: 20, radius: 2.2, duration: 0.7 });
+        this.vfx.spawnLightningStrike(origin, '#facc15', 2.8, 4);
+        this.vfx.spawnDebrisBurst(origin, 12, 2.4);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.56);
         break;
       case 'disciple_melee':
         soundEngine.playMeleeSwing();
-        this.vfx.spawnImpactSparks(target, color || '#fef08a', 11, 11, 0.2);
+        this.vfx.spawnHitFlash(target, color || '#fef08a', 3.2, 0.18, 0.3);
+        this.vfx.spawnImpactSparks(target, color || '#fef08a', 12, 13, 0.2);
+        this.vfx.spawnKiMotes(target, color || '#fef08a', 6, { speed: 5.5, scale: 0.5, heightOffset: 0.25 });
         this.vfx.spawnShockwaveRing(target, color || '#fef08a', {
-          startScale: 0.25,
-          endScale: 1.8,
-          duration: 0.2,
+          startScale: 0.28,
+          endScale: 2.1,
+          duration: 0.22,
           vertical: true,
           yaw: this.cameraYaw,
           heightOffset: 0.2,
@@ -4248,14 +4506,23 @@ export class DragonBallEngine {
       );
       this.chargePulseTimer -= dt;
       if (this.chargePulseTimer <= 0) {
-        this.chargePulseTimer = 0.42;
+        this.chargePulseTimer = 0.32;
         const pCol = player.transformed ? cfg.transformation.auraColor : cfg.auraColor;
         this.vfx.spawnShockwaveRing(pPos, pCol, {
           startScale: 0.55,
-          endScale: 3.4,
-          duration: 0.36,
+          endScale: 3.8,
+          duration: 0.38,
           heightOffset: 0.14,
         });
+        this.vfx.spawnKiMotes(pPos, pCol, 7, {
+          speed: 2.8,
+          rise: 7.5,
+          scale: 0.62,
+          spread: 1.35,
+          duration: 0.52,
+        });
+        this.vfx.spawnInwardKiParticle({ x: pPos.x, y: pPos.y + 1.25, z: pPos.z }, pCol, 3, 3.0);
+        this.vfx.spawnDustPuff(pPos, '#e2e8f0', 2, { spread: 1.25, speed: 3.4, scale: 0.95, duration: 0.38 });
         this.vfx.spawnImpactSparks(pPos, pCol, 5, 7, 0.3);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
       }
@@ -4341,8 +4608,9 @@ export class DragonBallEngine {
     for (const entry of this.mobRigs.values()) {
       const m = entry.state;
       const g = entry.rig.group;
-      g.visible = m.alive;
-      if (!m.alive) {
+      const visibleHere = m.alive && this.isMobVisibleHere(m);
+      g.visible = visibleHere;
+      if (!visibleHere) {
         this.mobAnimStates.delete(m.instanceId);
         continue;
       }
@@ -4486,6 +4754,46 @@ export class DragonBallEngine {
       const ratio = clamp(m.hp / Math.max(1, m.maxHp), 0, 1);
       entry.rig.hpFill.scale.x = Math.max(0.001, ratio);
       entry.rig.hpFill.position.x = -(1 - ratio) * 0.84;
+
+      // Story boss charging alert emblem (!) & taunt dialogue bubble
+      if (entry.rig.alertGroup && entry.rig.alertFill && entry.rig.alertIconSprite) {
+        const alertProg = clamp(m.aggroAlertProgress ?? 0, 0, 1);
+        const dialogText = m.aggroDialogText ?? '';
+        const showAlert = alertProg > 0.01 || dialogText.length > 0;
+        entry.rig.alertGroup.visible = showAlert;
+        if (showAlert) {
+          entry.rig.alertGroup.lookAt(this.camera.position);
+          const fillRatio = Math.max(0.02, alertProg);
+          entry.rig.alertFill.scale.x = fillRatio;
+          entry.rig.alertFill.position.x = -(1 - fillRatio) * 0.66;
+          const fillMat = entry.rig.alertFill.material as THREE.MeshBasicMaterial;
+          if (alertProg >= 0.68) {
+            fillMat.color.set('#ef4444');
+          } else if (alertProg >= 0.34) {
+            fillMat.color.set('#f97316');
+          } else {
+            fillMat.color.set('#facc15');
+          }
+          const pulseScale = 0.88 + alertProg * 0.36 + Math.sin(this.elapsed * 16) * (0.06 + alertProg * 0.09);
+          entry.rig.alertIconSprite.scale.set(pulseScale, pulseScale, 1);
+
+          if (dialogText !== (entry.rig.lastAlertText ?? '')) {
+            entry.rig.lastAlertText = dialogText;
+            if (entry.rig.alertBubbleSprite) {
+              entry.rig.alertGroup.remove(entry.rig.alertBubbleSprite);
+              this.disposeSprite(entry.rig.alertBubbleSprite);
+              entry.rig.alertBubbleSprite = null;
+            }
+            if (dialogText.length > 0) {
+              const bubble = this.createSpeechBubbleSprite(dialogText);
+              bubble.position.set(0, 1.55, 0);
+              bubble.scale.set(5.2, 1.3, 1);
+              entry.rig.alertGroup.add(bubble);
+              entry.rig.alertBubbleSprite = bubble;
+            }
+          }
+        }
+      }
     }
 
     // 4. Remote players interpolation, sub-zone isolation, real-time gear/buffs/actions & speech bubbles
@@ -4561,7 +4869,12 @@ export class DragonBallEngine {
         let facingTarget: THREE.Vector3 | null = null;
         if (d.mode === 'attack' || d.mode === 'protect') {
           const nearest = [...this.mobRigs.values()]
-            .filter((m) => m.state.alive && distance3D(pPos, m.state.position) < 22)
+            .filter(
+              (m) =>
+                m.state.alive &&
+                this.isMobVisibleHere(m.state) &&
+                distance3D(pPos, m.state.position) < 22,
+            )
             .sort((a, b) => distance3D(this.discipleRig!.group.position, a.state.position) - distance3D(this.discipleRig!.group.position, b.state.position))[0];
           if (nearest) {
             const mp = nearest.state.position;
@@ -4650,6 +4963,23 @@ export class DragonBallEngine {
     animateNpcRig(this.karinMasterRig, 2.0, 1.6);
     animateNpcRig(this.kamiMasterRig, 1.6, 2.2);
     animateNpcRig(this.kaioMasterRig, 2.4, 3.1);
+    if (this.senzuPlantRig) {
+      const spNow = Date.now();
+      const { plant: spState } = syncSenzuPlantState(
+        this.playerState?.senzuPlant,
+        this.playerState?.senzuLevel,
+        spNow,
+      );
+      const isUpg = Boolean(spState.upgradingToLevel && spState.upgradeEndsAt && spState.upgradeEndsAt > spNow);
+      this.senzuPlantRig.update(
+        this.elapsed,
+        dt,
+        spState.readyBeans,
+        spState.maxBeans,
+        spState.level,
+        isUpg,
+      );
+    }
     if (this.currentWorld?.animatedProps) {
       for (const ap of this.currentWorld.animatedProps) {
         if (ap.spinY) ap.obj.rotation.y += dt * ap.spinY;
@@ -4702,15 +5032,18 @@ export class DragonBallEngine {
       }
     }
 
-    // 6d. Shenlong sky serpent animation (20s)
-    if (this.shenlongGroup) {
-      this.shenlongGroup.rotation.y += dt * 0.22;
-      if (nowEpoch >= this.shenlongUntil) {
-        this.scene.remove(this.shenlongGroup);
-        this.shenlongGroup = null;
-        const z = ZONES[this.currentZoneId];
-        this.keyLight.intensity = z.sunIntensity;
-        this.hemiLight.intensity = 0.9;
+    // 6d. Shenlong sky serpent multi-phase animation
+    if (this.shenlongRig) {
+      const done = updateShenlongRig(
+        this.shenlongRig,
+        nowEpoch,
+        dt,
+        this.keyLight,
+        this.hemiLight,
+      );
+      if (done) {
+        disposeShenlongRig(this.shenlongRig, this.scene);
+        this.shenlongRig = null;
       }
     }
 
@@ -4808,7 +5141,13 @@ export class DragonBallEngine {
         break;
       }
     }
-    if (!prompt && zone.altarPos && Math.hypot(pPos.x - zone.altarPos.x, pPos.z - zone.altarPos.z) < 5.8) {
+    if (
+      !prompt &&
+      this.currentZoneId === 'pueblo_aru' &&
+      (player.currentSubZoneId ?? 'aldea_aru') === 'aldea_aru' &&
+      zone.altarPos &&
+      Math.hypot(pPos.x - zone.altarPos.x, pPos.z - zone.altarPos.z) < 6.0
+    ) {
       prompt = {
         kind: 'altar',
         label:
@@ -4817,13 +5156,33 @@ export class DragonBallEngine {
             : `Altar de Shenlong (${player.dragonBalls.length}/7 Esferas)`,
       };
     }
+    if (
+      !prompt &&
+      this.currentZoneId === 'pueblo_aru' &&
+      (player.currentSubZoneId ?? 'aldea_aru') === 'aldea_aru' &&
+      this.senzuPlantRig &&
+      Math.hypot(pPos.x - ARU_SENZU_PLANT_POS.x, pPos.z - ARU_SENZU_PLANT_POS.z) < 6.2
+    ) {
+      const { plant: spState } = syncSenzuPlantState(player.senzuPlant, player.senzuLevel, Date.now());
+      prompt = {
+        kind: 'senzu_plant',
+        label:
+          spState.readyBeans > 0
+            ? `Planta Senzu · ${spState.readyBeans}/${spState.maxBeans} listas (E)`
+            : `Planta Senzu · Nv.${spState.level} (E)`,
+      };
+    }
     if (!prompt && Math.hypot(pPos.x - zone.spaceshipPos.x, pPos.z - zone.spaceshipPos.z) < 6.2) {
       prompt = {
         kind: 'spaceship',
         label: 'Nave Espacial · Elegir Planeta (E)',
       };
     }
-    if (!prompt && Math.hypot(pPos.x - zone.npc.position.x, pPos.z - zone.npc.position.z) < 6.2) {
+    if (
+      !prompt &&
+      player.currentSubZoneId !== 'torre_karin' &&
+      Math.hypot(pPos.x - zone.npc.position.x, pPos.z - zone.npc.position.z) < 6.2
+    ) {
       prompt = {
         kind: 'npc',
         label:
@@ -4832,10 +5191,16 @@ export class DragonBallEngine {
             : `Hablar con ${zone.npc.name} (E)`,
       };
     }
-    if (!prompt && Math.hypot(pPos.x - this.adventureNpcPos.x, pPos.z - this.adventureNpcPos.z) < 6.2) {
+    if (
+      !prompt &&
+      this.adventureNpcPos &&
+      this.adventureNpcRig &&
+      Math.hypot(pPos.x - this.adventureNpcPos.x, pPos.z - this.adventureNpcPos.z) < 6.2 &&
+      Math.abs(pPos.y - this.adventureNpcPos.y) < 6.0
+    ) {
       prompt = {
         kind: 'adventure_npc',
-        label: 'Guía de Aventuras · Excursiones y Patrulla Roja (E)',
+        label: 'Yajirobe · Excursiones y Patrulla Roja (E)',
       };
     }
     if (
@@ -4872,7 +5237,9 @@ export class DragonBallEngine {
         if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 5.2)) < 5.6) {
           prompt = {
             kind: 'master_override',
-            label: 'Maestro Karin · Libros y Técnicas (E)',
+            label: this.hasReadyKarinQuest()
+              ? 'Maestro Karin · Entregar Misión (E)'
+              : 'Maestro Karin · Misiones y Libros (E)',
             masterInfo: {
               name: 'Maestro Karin',
               title: 'Sabio de la Torre Sagrada',
@@ -4894,7 +5261,9 @@ export class DragonBallEngine {
         } else if (Math.hypot(pPos.x - (KARIN_TOWER_POS.x + 8.2), pPos.z - (KARIN_TOWER_POS.z - 3.6)) < 5.4) {
           prompt = {
             kind: 'master_override',
-            label: 'Kaiosama · Libros y Técnicas (E)',
+            label: this.playerState?.timeChamberUnlocked
+              ? 'Kaiosama · Mr. Popo y Libros (E)'
+              : 'Kaiosama · Prueba Mr. Popo (E)',
             masterInfo: {
               name: 'Kaiosama del Norte',
               title: 'Maestro Celestial',
@@ -4904,7 +5273,9 @@ export class DragonBallEngine {
         } else if (Math.hypot(pPos.x - KARIN_TOWER_POS.x, pPos.z - (KARIN_TOWER_POS.z - 12.8)) < 5.8) {
           prompt = {
             kind: 'time_chamber_enter',
-            label: 'Entrar a la Habitación del Tiempo (AFK) (E)',
+            label: this.playerState?.timeChamberUnlocked
+              ? 'Entrar a la Habitación del Tiempo (AFK) (E)'
+              : 'Habitación del Tiempo (Bloqueada · Vence a Mr. Popo)',
           };
         }
       } else if (Math.hypot(pPos.x - KARIN_TOWER_NPC_POS.x, pPos.z - KARIN_TOWER_NPC_POS.z) < 6.4) {
@@ -5051,37 +5422,111 @@ export class DragonBallEngine {
           ? 1
           : 0
         : req.kind === 'boss'
-          ? prog.bossKills
-          : prog.kills;
-    if (curVal >= req.target) return null;
+          ? Math.min(req.target, prog.bossKills)
+          : Math.min(req.target, prog.kills);
+    const progressText = `${curVal}/${req.target}`;
+    const meetsPL = player.powerLevel >= q.requiredPL;
 
     let tx: number | null = null;
     let tz: number | null = null;
     let label = '';
     let kind: ObjectiveGuide['kind'] = 'mob';
 
-    if (inTargetZone) {
-      if (req.kind === 'explore') return null;
-      let bestDist = Infinity;
-      for (const entry of this.mobRigs.values()) {
-        const m = entry.state;
-        if (!m.alive) continue;
-        if (req.kind === 'boss') {
-          const isBoss = m.archetype === 'boss' || Boolean(m.isSuperBoss);
-          if (!isBoss) continue;
-        }
-        const d = Math.hypot(entry.rig.group.position.x - pPos.x, entry.rig.group.position.z - pPos.z);
-        if (d < bestDist) {
-          bestDist = d;
-          tx = entry.rig.group.position.x;
-          tz = entry.rig.group.position.z;
-          label = req.kind === 'boss' ? req.bossName ?? m.name : req.subZoneName;
-          kind = req.kind === 'boss' ? 'boss' : 'mob';
-        }
-      }
-      // Fallback to nearest mob if boss hasn't spawned right now
-      if (tx === null) {
+    // Objective completed -> guide player to NPC to turn in (if in zone)
+    if (curVal >= req.target) {
+      if (!meetsPL) {
         return null;
+      }
+      const zone = ZONES[player.zoneId];
+      if (inTargetZone && q.subZoneId === 'torre_karin') {
+        if (this.elevatedDeck === 'karin') {
+          tx = KARIN_TOWER_POS.x;
+          tz = KARIN_TOWER_POS.z - 5.2;
+          label = `Entrega a ${q.npcName}`;
+        } else if (this.elevatedDeck === 'kami') {
+          tx = KARIN_TOWER_POS.x;
+          tz = KARIN_TOWER_POS.z;
+          label = 'Baja al Santuario de Karin';
+        } else {
+          tx = KARIN_TOWER_NPC_POS.x;
+          tz = KARIN_TOWER_NPC_POS.z;
+          label = `Sube con Upa → Entrega a ${q.npcName}`;
+        }
+        kind = 'npc';
+      } else if (inTargetZone && zone?.npc?.position) {
+        tx = zone.npc.position.x;
+        tz = zone.npc.position.z;
+        label = `Entrega a ${q.npcName}`;
+        kind = 'npc';
+      } else {
+        return null;
+      }
+    } else if (inTargetZone) {
+      if (req.kind === 'explore') {
+        const zone = ZONES[player.zoneId];
+        if (q.subZoneId === 'torre_karin') {
+          if (this.elevatedDeck === 'karin') {
+            tx = KARIN_TOWER_POS.x;
+            tz = KARIN_TOWER_POS.z - 5.2;
+            label = `Habla con ${q.npcName}`;
+          } else {
+            tx = KARIN_TOWER_NPC_POS.x;
+            tz = KARIN_TOWER_NPC_POS.z;
+            label = `Sube con Upa → ${q.npcName}`;
+          }
+          kind = 'npc';
+        } else if (zone?.npc?.position) {
+          tx = zone.npc.position.x;
+          tz = zone.npc.position.z;
+          label = `Habla con ${q.npcName}`;
+          kind = 'npc';
+        }
+      } else {
+        let bestDist = Infinity;
+        let respawningBoss: MobState | null = null;
+        for (const entry of this.mobRigs.values()) {
+          const m = entry.state;
+          if (!this.isMobVisibleHere(m)) continue;
+          if (req.kind === 'boss') {
+            const isExactStoryBoss =
+              Boolean(m.isStoryBoss) && m.regionalSubZoneId === q.subZoneId;
+            if (!m.alive) {
+              if (isExactStoryBoss) respawningBoss = m;
+              continue;
+            }
+            const isBoss = isExactStoryBoss || m.archetype === 'boss' || Boolean(m.isSuperBoss);
+            if (!isBoss) continue;
+            const d = Math.hypot(entry.rig.group.position.x - pPos.x, entry.rig.group.position.z - pPos.z);
+            const scoreDist = isExactStoryBoss ? d - 1000 : d;
+            if (scoreDist < bestDist) {
+              bestDist = scoreDist;
+              tx = entry.rig.group.position.x;
+              tz = entry.rig.group.position.z;
+              label = `Derrota a ${isExactStoryBoss ? m.name : req.bossName ?? m.name}`;
+              kind = 'boss';
+            }
+          } else {
+            if (!m.alive) continue;
+            const d = Math.hypot(entry.rig.group.position.x - pPos.x, entry.rig.group.position.z - pPos.z);
+            if (d < bestDist) {
+              bestDist = d;
+              tx = entry.rig.group.position.x;
+              tz = entry.rig.group.position.z;
+              label = `Derrota enemigos (${req.subZoneName})`;
+              kind = 'mob';
+            }
+          }
+        }
+        if (tx === null && respawningBoss) {
+          const remSec = Math.max(1, Math.ceil((respawningBoss.respawnAt - Date.now()) / 1000));
+          tx = respawningBoss.spawnPos.x;
+          tz = respawningBoss.spawnPos.z;
+          label = `${respawningBoss.name} reaparece en ${remSec}s`;
+          kind = 'boss';
+        }
+        if (tx === null) {
+          return null;
+        }
       }
     } else if (currentSub && targetSub && currentSub.regionId === targetSub.regionId) {
       const nextHopId = this.findNextSubZoneHop(currentSub.id, targetSub.id);
@@ -5090,7 +5535,7 @@ export class DragonBallEngine {
         if (portalEntry) {
           tx = portalEntry.group.position.x;
           tz = portalEntry.group.position.z;
-          label = SUB_ZONE_MAP[nextHopId]?.name ?? portalEntry.portal.label;
+          label = `Portal → ${SUB_ZONE_MAP[nextHopId]?.name ?? portalEntry.portal.label}`;
           kind = 'portal';
         }
       }
@@ -5115,7 +5560,7 @@ export class DragonBallEngine {
     const fwdDot = dx * fwdX + dz * fwdZ;
     const rightDot = dx * rightX + dz * rightZ;
     const angleDeg = (Math.atan2(rightDot, fwdDot) * 180) / Math.PI;
-    return { angleDeg, distanceM, label, kind };
+    return { angleDeg, distanceM, label, progressText, kind };
   }
 
   private async attemptLootPickup(lootId: string): Promise<void> {
@@ -5362,9 +5807,10 @@ export class DragonBallEngine {
       }
     }
 
-    // Always reset arm scale so stretched Namekiano arms never remain stuck
+    // Always reset arm scale & body lunge offset so stretched arms / punch lunges never remain stuck
     rig.leftArm.scale.setScalar(1);
     rig.rightArm.scale.setScalar(1);
+    rig.body.position.z = 0;
 
     // Body pose — multi-stage Dragon Ball martial arts choreography (local AND remote!)
     if (remoteEntry && remoteEntry.actionTimer > 0) {
@@ -5374,65 +5820,31 @@ export class DragonBallEngine {
       if (remoteEntry.actionVfx === 'stretch_punch') {
         const stretch = Math.sin(progress * Math.PI);
         rig.rightArm.rotation.set(-1.58, 0, 0.06);
-        rig.rightArm.scale.set(1.06, 1 + stretch * 1.65, 1.06);
-        rig.leftArm.rotation.set(0.45 * stretch, 0, -0.38);
-        rig.leftLeg.rotation.set(-0.42 * stretch, 0, 0);
-        rig.rightLeg.rotation.set(0.35 * stretch, 0, 0);
-        rig.body.rotation.set(0.28 * stretch, 0.32 * stretch, 0);
-        rig.body.position.y = 0.88 + stretch * 0.1;
-        rig.body.scale.set(1.04, 0.96, 1.08);
+        rig.rightArm.scale.set(1.06, 1 + stretch * 1.75, 1.06);
+        rig.leftArm.rotation.set(0.5 * stretch, 0, -0.4);
+        rig.leftLeg.rotation.set(-0.46 * stretch, 0, 0);
+        rig.rightLeg.rotation.set(0.38 * stretch, 0, 0);
+        rig.body.rotation.set(0.32 * stretch, 0.36 * stretch, 0);
+        rig.body.position.set(0, 0.88 + stretch * 0.12, stretch * 0.38);
+        rig.body.scale.set(1.06, 0.95, 1.1);
       } else if (remoteEntry.actionKind === 'melee') {
-        const swing = Math.sin(progress * Math.PI);
-        const step = remoteEntry.actionComboStep;
-        if (step === 0) {
-          rig.leftArm.rotation.set(-swing * 2.15, 0, -0.1);
-          rig.rightArm.rotation.set(0.45 * swing, 0, 0.32);
-          rig.leftLeg.rotation.x = -0.34 * swing;
-          rig.rightLeg.rotation.x = 0.24 * swing;
-          rig.body.rotation.set(0.18 * swing, -0.48 * swing, 0);
-          rig.body.position.y = 0.92 + swing * 0.08;
-          rig.body.scale.set(1.06, 0.96, 1.08);
-        } else if (step === 1) {
-          rig.rightArm.rotation.set(-swing * 2.25, 0, 0.12);
-          rig.leftArm.rotation.set(0.5 * swing, 0, -0.38);
-          rig.leftLeg.rotation.x = 0.26 * swing;
-          rig.rightLeg.rotation.x = -0.38 * swing;
-          rig.body.rotation.set(0.24 * swing, 0.68 * swing, 0);
-          rig.body.position.y = 0.92 + swing * 0.1;
-          rig.body.scale.set(1.08, 0.95, 1.1);
-        } else if (step === 2) {
-          rig.rightLeg.rotation.set(-swing * 1.85, 0, 0.2);
-          rig.leftLeg.rotation.set(0.32 * swing, 0, -0.12);
-          rig.rightArm.rotation.set(0.4, 0, 0.6);
-          rig.leftArm.rotation.set(-0.4, 0, -0.6);
-          rig.body.rotation.set(-0.28 * swing, progress * Math.PI * 2, 0.2 * swing);
-          rig.body.position.y = 1.0 + swing * 0.44;
-          rig.body.scale.set(1.08, 0.98, 1.08);
-        } else {
-          rig.rightArm.rotation.set(-swing * 2.85, 0, 0.18);
-          rig.leftArm.rotation.set(0.6 * swing, 0, -0.38);
-          rig.leftLeg.rotation.set(-0.35 * swing, 0, 0);
-          rig.rightLeg.rotation.set(0.42 * swing, 0, 0);
-          rig.body.rotation.set(-0.22 * swing, swing * 0.85, 0);
-          rig.body.position.y = 0.95 + swing * 0.62;
-          rig.body.scale.set(1.12, 0.95, 1.12);
-        }
+        this.applyMeleeComboPose(rig, remoteEntry.actionComboStep, progress);
       } else if (remoteEntry.actionKind === 'ki_blast') {
         const thrust = progress < 0.24 ? progress / 0.24 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
         const isRight = remoteEntry.actionComboStep % 2 === 0;
-        const recoil = progress > 0.24 && progress < 0.45 ? Math.sin(((progress - 0.24) / 0.21) * Math.PI) * 0.14 : 0;
+        const recoil = progress > 0.24 && progress < 0.45 ? Math.sin(((progress - 0.24) / 0.21) * Math.PI) * 0.16 : 0;
         if (isRight) {
-          rig.rightArm.rotation.set(-1.62 * thrust + recoil * 0.5, -0.1 * thrust, 0.08);
+          rig.rightArm.rotation.set(-1.62 * thrust + recoil * 0.55, -0.1 * thrust, 0.08);
           rig.leftArm.rotation.set(0.52 * thrust, 0, -0.45 * thrust);
         } else {
-          rig.leftArm.rotation.set(-1.62 * thrust + recoil * 0.5, 0.1 * thrust, -0.08);
+          rig.leftArm.rotation.set(-1.62 * thrust + recoil * 0.55, 0.1 * thrust, -0.08);
           rig.rightArm.rotation.set(0.52 * thrust, 0, 0.45 * thrust);
         }
-        rig.leftLeg.rotation.set(isRight ? -0.34 * thrust : 0.28 * thrust, 0, -0.08);
-        rig.rightLeg.rotation.set(isRight ? 0.28 * thrust : -0.34 * thrust, 0, 0.08);
-        rig.body.rotation.set(0.22 * thrust - recoil, (isRight ? 0.42 : -0.42) * thrust, 0);
-        rig.body.position.y = 0.90 - recoil * 0.08;
-        rig.body.scale.set(1.04 + recoil * 0.25, 0.97, 1.07 + thrust * 0.04);
+        rig.leftLeg.rotation.set(isRight ? -0.36 * thrust : 0.3 * thrust, 0, -0.08);
+        rig.rightLeg.rotation.set(isRight ? 0.3 * thrust : -0.36 * thrust, 0, 0.08);
+        rig.body.rotation.set(0.24 * thrust - recoil, (isRight ? 0.46 : -0.46) * thrust, 0);
+        rig.body.position.set(0, 0.9 - recoil * 0.08, thrust * 0.12 - recoil * 0.85);
+        rig.body.scale.set(1.05 + recoil * 0.28, 0.96, 1.08 + thrust * 0.05);
       } else {
         this.applySkillPose(rig, remoteEntry.actionCategory, remoteEntry.actionVfx, progress, vibe, false);
       }
@@ -5443,55 +5855,16 @@ export class DragonBallEngine {
     } else if (this.attackAnimTimer > 0 && isLocal) {
       this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
       const progress = clamp(1 - this.attackAnimTimer / Math.max(0.01, this.attackAnimMax), 0, 1);
-      const swing = Math.sin(progress * Math.PI);
-      const step = this.attackComboVis;
-      if (step === 0) {
-        // Hit 1: Snappy Left Jab with forward shoulder lunge
-        rig.leftArm.rotation.set(-swing * 2.15, 0, -0.1);
-        rig.rightArm.rotation.set(0.45 * swing, 0, 0.32);
-        rig.leftLeg.rotation.x = -0.34 * swing;
-        rig.rightLeg.rotation.x = 0.24 * swing;
-        rig.body.rotation.set(0.18 * swing, -0.48 * swing, 0);
-        rig.body.position.y = 0.92 + swing * 0.08;
-        rig.body.scale.set(1.06, 0.96, 1.08);
-      } else if (step === 1) {
-        // Hit 2: Deep Twisting Right Cross
-        rig.rightArm.rotation.set(-swing * 2.25, 0, 0.12);
-        rig.leftArm.rotation.set(0.5 * swing, 0, -0.38);
-        rig.leftLeg.rotation.x = 0.26 * swing;
-        rig.rightLeg.rotation.x = -0.38 * swing;
-        rig.body.rotation.set(0.24 * swing, 0.68 * swing, 0);
-        rig.body.position.y = 0.92 + swing * 0.1;
-        rig.body.scale.set(1.08, 0.95, 1.1);
-      } else if (step === 2) {
-        // Hit 3: Airborne 360° Spinning High Kick!
-        rig.rightLeg.rotation.set(-swing * 1.85, 0, 0.2);
-        rig.leftLeg.rotation.set(0.32 * swing, 0, -0.12);
-        rig.rightArm.rotation.set(0.4, 0, 0.6);
-        rig.leftArm.rotation.set(-0.4, 0, -0.6);
-        rig.body.rotation.set(-0.28 * swing, progress * Math.PI * 2, 0.2 * swing);
-        rig.body.position.y = 1.0 + swing * 0.44;
-        rig.body.scale.set(1.08, 0.98, 1.08);
-      } else {
-        // Hit 4: Explosive Dragon Uppercut Finisher!
-        const rise = Math.sin(progress * Math.PI);
-        rig.rightArm.rotation.set(-rise * 2.85, 0, 0.18);
-        rig.leftArm.rotation.set(0.6 * rise, 0, -0.38);
-        rig.leftLeg.rotation.set(-0.35 * rise, 0, 0);
-        rig.rightLeg.rotation.set(0.42 * rise, 0, 0);
-        rig.body.rotation.set(-0.22 * rise, rise * 0.85, 0);
-        rig.body.position.y = 0.95 + rise * 0.62;
-        rig.body.scale.set(1.12, 0.95, 1.12);
-      }
+      this.applyMeleeComboPose(rig, this.attackComboVis, progress);
     } else if (isLocal && this.kiBlastAnimTimer > 0) {
-      // Crisp Dragon Ball Ki Blast (K) pose: snap coil -> explosive palm thrust + recoil
+      // Crisp Dragon Ball Ki Blast pose: snap coil -> explosive palm thrust + recoil kickback
       this.kiBlastAnimTimer = Math.max(0, this.kiBlastAnimTimer - dt);
       const progress = clamp(1 - this.kiBlastAnimTimer / Math.max(0.01, this.kiBlastAnimMax), 0, 1);
-      const thrust = progress < 0.24 ? progress / 0.24 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
+      const thrust = progress < 0.22 ? progress / 0.22 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
       const isRight = this.kiBlastHand === 0;
-      const recoil = progress > 0.24 && progress < 0.45 ? Math.sin(((progress - 0.24) / 0.21) * Math.PI) * 0.14 : 0;
-      const fireArmRotX = -1.62 * thrust + recoil * 0.5;
-      const backArmRotX = 0.52 * thrust;
+      const recoil = progress > 0.22 && progress < 0.44 ? Math.sin(((progress - 0.22) / 0.22) * Math.PI) * 0.18 : 0;
+      const fireArmRotX = -1.64 * thrust + recoil * 0.58;
+      const backArmRotX = 0.54 * thrust;
       if (isRight) {
         rig.rightArm.rotation.set(fireArmRotX, -0.1 * thrust, 0.08);
         rig.leftArm.rotation.set(backArmRotX, 0, -0.45 * thrust);
@@ -5499,48 +5872,22 @@ export class DragonBallEngine {
         rig.leftArm.rotation.set(fireArmRotX, 0.1 * thrust, -0.08);
         rig.rightArm.rotation.set(backArmRotX, 0, 0.45 * thrust);
       }
-      rig.leftLeg.rotation.set(isRight ? -0.34 * thrust : 0.28 * thrust, 0, -0.08);
-      rig.rightLeg.rotation.set(isRight ? 0.28 * thrust : -0.34 * thrust, 0, 0.08);
-      rig.body.rotation.set(0.22 * thrust - recoil, (isRight ? 0.42 : -0.42) * thrust, 0);
-      rig.body.position.y = 0.90 - recoil * 0.08;
-      rig.body.scale.set(1.04 + recoil * 0.25, 0.97, 1.07 + thrust * 0.04);
+      rig.leftLeg.rotation.set(isRight ? -0.36 * thrust : 0.3 * thrust, 0, -0.08);
+      rig.rightLeg.rotation.set(isRight ? 0.3 * thrust : -0.36 * thrust, 0, 0.08);
+      rig.body.rotation.set(0.24 * thrust - recoil, (isRight ? 0.46 : -0.46) * thrust, 0);
+      rig.body.position.set(0, 0.9 - recoil * 0.09, thrust * 0.14 - recoil * 0.9);
+      rig.body.scale.set(1.05 + recoil * 0.3, 0.96, 1.08 + thrust * 0.05);
     } else if (isDisciple && this.discipleAttackTimer > 0) {
       this.discipleAttackTimer = Math.max(0, this.discipleAttackTimer - dt);
       const progress = clamp(1 - this.discipleAttackTimer / Math.max(0.01, this.discipleAttackMax), 0, 1);
       const swing = Math.sin(progress * Math.PI);
       const step = this.discipleComboVis;
       if (this.discipleAnimKind === 'melee') {
-        if (step === 2) {
-          // Disciple Airborne 360° Spinning High Kick!
-          rig.rightLeg.rotation.set(-swing * 1.82, 0, 0.18);
-          rig.leftLeg.rotation.set(0.32 * swing, 0, -0.1);
-          rig.rightArm.rotation.set(0.35, 0, 0.55);
-          rig.leftArm.rotation.set(-0.35, 0, -0.55);
-          rig.body.rotation.set(-0.28 * swing, progress * Math.PI * 2, 0.18 * swing);
-          rig.body.position.y = 0.98 + swing * 0.42;
-        } else if (step === 3) {
-          // Disciple Flying Dragon Uppercut Finisher!
-          rig.rightArm.rotation.set(-swing * 2.8, 0, 0.16);
-          rig.leftArm.rotation.set(-swing * 2.1, 0, -0.35);
-          rig.leftLeg.rotation.x = -0.38 * swing;
-          rig.rightLeg.rotation.x = 0.44 * swing;
-          rig.body.rotation.set(-0.2 * swing, swing * 0.78, 0);
-          rig.body.position.y = 0.95 + swing * 0.54;
-        } else {
-          // Disciple Jab / Cross combo punch with full torso torque
-          const isRight = step === 1;
-          rig.rightArm.rotation.set(isRight ? -swing * 2.2 : 0.42 * swing, 0, 0.14);
-          rig.leftArm.rotation.set(!isRight ? -swing * 2.2 : 0.42 * swing, 0, -0.14);
-          rig.leftLeg.rotation.x = isRight ? -0.34 * swing : 0.24 * swing;
-          rig.rightLeg.rotation.x = isRight ? 0.24 * swing : -0.34 * swing;
-          rig.body.rotation.set(swing * 0.26, (isRight ? 1 : -1) * swing * 0.62, 0);
-          rig.body.position.y = 0.92 + swing * 0.14;
-        }
-        rig.body.scale.set(1.08, 0.96, 1.1);
+        this.applyMeleeComboPose(rig, step, progress);
         this.discipleAfterimageTimer -= dt;
         if (step >= 2 && this.discipleAfterimageTimer <= 0) {
-          this.discipleAfterimageTimer = 0.11;
-          this.vfx.spawnAfterimage(rig.group, RACE_CONFIGS[rig.race].auraColor, 0.2);
+          this.discipleAfterimageTimer = 0.1;
+          this.vfx.spawnAfterimage(rig.group, RACE_CONFIGS[rig.race].auraColor, 0.22);
         }
       } else if (this.discipleAnimKind === 'beam') {
         // Two-stage Kamehameha charge -> thrust!
@@ -5622,6 +5969,66 @@ export class DragonBallEngine {
     }
   }
 
+  /**
+   * Reworked 4-hit Dragon Ball martial arts choreography with snappy anticipation ->
+   * explosive strike -> follow-through easing, real forward lunge & torso torque.
+   */
+  private applyMeleeComboPose(rig: FighterRig, step: number, progress: number): void {
+    // Non-linear anime impact curve: brief wind-up -> instant snap strike -> brief hold -> crisp recovery
+    const snapCurve = (p: number): number => {
+      if (p < 0.16) return -(p / 0.16) * 0.34; // coil back
+      if (p < 0.34) return -0.34 + ((p - 0.16) / 0.18) * 1.34; // whip forward!
+      if (p < 0.62) return 1.0 - ((p - 0.34) / 0.28) * 0.08; // hold impact frame
+      return 0.92 * (1 - (p - 0.62) / 0.38); // recover
+    };
+    const hit = snapCurve(progress);
+    const arc = Math.sin(progress * Math.PI);
+    const lunge = Math.max(0, hit);
+
+    if (step === 0) {
+      // Hit 1: Snappy Left Jab with shoulder whip & forward lunge
+      rig.leftArm.rotation.set(-lunge * 2.25 + Math.min(0, hit) * -0.8, 0.12 * lunge, -0.08);
+      rig.rightArm.rotation.set(0.55 * lunge - 0.35 * Math.min(0, hit), 0, 0.36);
+      rig.leftLeg.rotation.set(-0.42 * lunge, 0, -0.08);
+      rig.rightLeg.rotation.set(0.32 * lunge, 0, 0.08);
+      rig.body.rotation.set(0.24 * lunge, -0.58 * hit, 0.08 * lunge);
+      rig.body.position.set(0, 0.9 - Math.max(0, -hit) * 0.16 + lunge * 0.09, lunge * 0.44);
+      rig.body.scale.set(1.06 + lunge * 0.04, 0.95, 1.08 + lunge * 0.06);
+    } else if (step === 1) {
+      // Hit 2: Deep Twisting Right Cross with full hip torque & heavy lunge
+      rig.rightArm.rotation.set(-lunge * 2.38, -0.15 * lunge, 0.12);
+      rig.leftArm.rotation.set(0.65 * lunge, 0, -0.44);
+      rig.leftLeg.rotation.set(0.34 * lunge, 0, -0.1);
+      rig.rightLeg.rotation.set(-0.48 * lunge, 0, 0.1);
+      rig.body.rotation.set(0.28 * lunge, 0.84 * hit, -0.1 * lunge);
+      rig.body.position.set(0, 0.88 - Math.max(0, -hit) * 0.18 + lunge * 0.12, lunge * 0.56);
+      rig.body.scale.set(1.08 + lunge * 0.05, 0.94, 1.12 + lunge * 0.06);
+    } else if (step === 2) {
+      // Hit 3: Airborne 360° Hurricane High Kick with tilted axis!
+      const rise = Math.sin(progress * Math.PI);
+      const kickExt = progress < 0.18 ? progress / 0.18 : progress < 0.76 ? 1 : 1 - (progress - 0.76) / 0.24;
+      rig.rightLeg.rotation.set(-kickExt * 2.05, 0, 0.26 * kickExt);
+      rig.leftLeg.rotation.set(0.45 * kickExt, 0, -0.18);
+      rig.rightArm.rotation.set(0.35, 0, 0.78);
+      rig.leftArm.rotation.set(-0.45, 0, -0.78);
+      rig.body.rotation.set(-0.32 * rise, progress * Math.PI * 2.1, 0.34 * rise);
+      rig.body.position.set(0, 0.98 + rise * 0.58, rise * 0.36);
+      rig.body.scale.set(1.08, 0.96, 1.1);
+    } else {
+      // Hit 4: Explosive Sky-Piercing Dragon Uppercut Finisher!
+      const crouch = progress < 0.2 ? Math.sin((progress / 0.2) * Math.PI * 0.5) : 0;
+      const launch = progress < 0.18 ? 0 : Math.sin(clamp((progress - 0.18) / 0.82, 0, 1) * Math.PI);
+      const punch = progress < 0.16 ? 0.3 : progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28;
+      rig.rightArm.rotation.set(-punch * 3.05, 0.12 * launch, 0.18);
+      rig.leftArm.rotation.set(0.7 * launch - crouch * 0.5, 0, -0.45);
+      rig.leftLeg.rotation.set(-0.62 * launch + crouch * 0.45, 0, -0.08);
+      rig.rightLeg.rotation.set(0.55 * launch - crouch * 0.35, 0, 0.08);
+      rig.body.rotation.set(0.28 * crouch - 0.28 * launch, -0.5 * crouch + 1.05 * launch, -0.12 * launch);
+      rig.body.position.set(0, 0.92 - crouch * 0.26 + launch * 0.92, launch * 0.42);
+      rig.body.scale.set(1.12 + arc * 0.04, 0.92 + launch * 0.1, 1.12);
+    }
+  }
+
   private applySkillPose(
     rig: FighterRig,
     cat: string,
@@ -5632,160 +6039,153 @@ export class DragonBallEngine {
   ): void {
     const beamCut = isLocal ? 0.72 : 0.5;
     if (vfx === 'stretch_punch') {
-      // Namekiano: Estiramiento de Brazos (deep forward lunge + elongated arm)
+      // Namekiano: Estiramiento de Brazos (coil -> elastic rocket punch)
       const stretch = Math.sin(progress * Math.PI);
       rig.rightArm.rotation.set(-1.58, 0, 0.06);
-      rig.rightArm.scale.set(1.06, 1 + stretch * 1.65, 1.06);
-      rig.leftArm.rotation.set(0.45 * stretch, 0, -0.38);
-      rig.leftLeg.rotation.set(-0.42 * stretch, 0, 0);
-      rig.rightLeg.rotation.set(0.35 * stretch, 0, 0);
-      rig.body.rotation.set(0.28 * stretch, 0.32 * stretch, 0);
-      rig.body.position.y = 0.88 + stretch * 0.1;
-      rig.body.scale.set(1.04, 0.96, 1.08);
+      rig.rightArm.scale.set(1.06, 1 + stretch * 1.85, 1.06);
+      rig.leftArm.rotation.set(0.5 * stretch, 0, -0.42);
+      rig.leftLeg.rotation.set(-0.46 * stretch, 0, 0);
+      rig.rightLeg.rotation.set(0.38 * stretch, 0, 0);
+      rig.body.rotation.set(0.32 * stretch, 0.38 * stretch, 0);
+      rig.body.position.set(0, 0.88 + stretch * 0.12, stretch * 0.38);
+      rig.body.scale.set(1.06, 0.95, 1.1);
     } else if (vfx === 'kienzan') {
-      // Terrícola: Kienzan — right hand raised high overhead spinning disc -> whip throw
-      const throwT = progress > 0.55 ? clamp((progress - 0.55) / 0.25, 0, 1) : 0;
+      // Terrícola: Kienzan — overhead spinning razor stance -> explosive whip throw
+      const throwT = progress > 0.55 ? clamp((progress - 0.55) / 0.22, 0, 1) : 0;
       const hold = 1 - throwT;
-      rig.rightArm.rotation.set(-2.85 * hold - 1.55 * throwT, -0.35 * throwT, 0.25 * hold);
-      rig.leftArm.rotation.set(-0.45 * hold + 0.35 * throwT, 0, -0.48);
-      rig.leftLeg.rotation.set(-0.28, 0, 0);
-      rig.rightLeg.rotation.set(0.32, 0, 0);
-      rig.body.rotation.set(-0.14 * hold + 0.26 * throwT, -0.38 * hold + 0.62 * throwT, 0);
-      rig.body.position.y = 0.94 + vibe * 0.6;
-      rig.body.scale.set(1.03, 1.0, 1.05);
+      rig.rightArm.rotation.set(-2.9 * hold - 1.52 * throwT, -0.38 * throwT, 0.28 * hold);
+      rig.leftArm.rotation.set(-0.48 * hold + 0.4 * throwT, 0, -0.5);
+      rig.leftLeg.rotation.set(-0.32, 0, 0);
+      rig.rightLeg.rotation.set(0.36, 0, 0);
+      rig.body.rotation.set(-0.16 * hold + 0.32 * throwT, -0.44 * hold + 0.72 * throwT, 0);
+      rig.body.position.set(0, 0.94 + vibe * 0.6, throwT * 0.34);
+      rig.body.scale.set(1.04, 1.0, 1.06);
     } else if (vfx === 'tri_beam') {
-      // Terrícola: Kikoho (Tri-Rayo) — elbows flared framing triangle hands in front of face
-      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
-      rig.leftArm.rotation.set(-1.72 - fire * 0.18, 0.62, -0.42);
-      rig.rightArm.rotation.set(-1.72 - fire * 0.18, -0.62, 0.42);
-      rig.leftLeg.rotation.set(-0.48, 0, -0.18);
-      rig.rightLeg.rotation.set(0.42, 0, 0.18);
-      rig.body.rotation.set(0.18 * fire - 0.08 * (1 - fire), 0, 0);
-      rig.body.position.y = 1.02 + Math.sin(progress * Math.PI) * 0.42 + vibe;
-      rig.body.scale.set(1.08 + fire * 0.08, 0.96, 1.1);
+      // Terrícola: Kikoho (Tri-Rayo) — airborne braced triangle blast with recoil
+      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.15, 0, 1) : 0;
+      rig.leftArm.rotation.set(-1.74 - fire * 0.22, 0.64, -0.44);
+      rig.rightArm.rotation.set(-1.74 - fire * 0.22, -0.64, 0.44);
+      rig.leftLeg.rotation.set(-0.5, 0, -0.2);
+      rig.rightLeg.rotation.set(0.45, 0, 0.2);
+      rig.body.rotation.set(0.2 * fire - 0.12 * (1 - fire), 0, 0);
+      rig.body.position.set(0, 1.04 + Math.sin(progress * Math.PI) * 0.5 + vibe, -fire * 0.32);
+      rig.body.scale.set(1.1 + fire * 0.08, 0.95, 1.12);
     } else if (vfx === 'big_bang') {
-      // Saiyajin: Bomba Big Bang — proud calm single-palm forward stance -> blast recoil
-      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
-      rig.rightArm.rotation.set(-1.58 + fire * 0.22, -0.05, 0.08);
-      rig.leftArm.rotation.set(0.32, 0, -0.42);
-      rig.leftLeg.rotation.set(-0.22, 0, -0.12);
-      rig.rightLeg.rotation.set(0.28, 0, 0.12);
-      rig.body.rotation.set(-0.08 * fire + 0.12 * (1 - fire), 0.36, 0);
-      rig.body.position.y = 0.92 + vibe * 0.7;
-      rig.body.scale.set(1.06 + fire * 0.06, 0.98, 1.08);
+      // Saiyajin: Bomba Big Bang — proud calm single-palm stance -> heavy kickback
+      const fire = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      rig.rightArm.rotation.set(-1.6 + fire * 0.28, -0.05, 0.08);
+      rig.leftArm.rotation.set(0.38, 0, -0.46);
+      rig.leftLeg.rotation.set(-0.26, 0, -0.12);
+      rig.rightLeg.rotation.set(0.32, 0, 0.12);
+      rig.body.rotation.set(-0.14 * fire + 0.12 * (1 - fire), 0.42, 0);
+      rig.body.position.set(0, 0.92 + vibe * 0.7, -fire * 0.28);
+      rig.body.scale.set(1.07 + fire * 0.06, 0.97, 1.08);
     } else if (vfx === 'masenko_beam') {
-      // Namekiano: Masenko — both hands raised above forehead -> fierce double-palm push
-      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
+      // Namekiano: Masenko — raised forehead charge -> ferocious double-palm push + recoil
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
       const coil = 1 - thrust;
-      rig.leftArm.rotation.set(-2.55 * coil - 1.52 * thrust, 0.26, -0.18);
-      rig.rightArm.rotation.set(-2.55 * coil - 1.52 * thrust, -0.26, 0.18);
-      rig.leftLeg.rotation.set(-0.36, 0, 0);
-      rig.rightLeg.rotation.set(0.38, 0, 0);
-      rig.body.rotation.set(-0.18 * coil + 0.34 * thrust, 0, 0);
-      rig.body.position.y = 0.88 + vibe;
-      rig.body.scale.set(1.06, 0.96, 1.08);
+      rig.leftArm.rotation.set(-2.62 * coil - 1.54 * thrust, 0.28, -0.18);
+      rig.rightArm.rotation.set(-2.62 * coil - 1.54 * thrust, -0.28, 0.18);
+      rig.leftLeg.rotation.set(-0.4, 0, 0);
+      rig.rightLeg.rotation.set(0.42, 0, 0);
+      rig.body.rotation.set(-0.22 * coil + 0.36 * thrust, 0, 0);
+      rig.body.position.set(0, 0.88 + vibe, thrust * 0.22 - Math.sin(thrust * Math.PI) * 0.28);
+      rig.body.scale.set(1.08, 0.95, 1.1);
     } else if (vfx === 'spiral_beam') {
-      // Namekiano: Makankosappo — fingers raised to temple -> piercing right-arm thrust
-      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      // Namekiano: Makankosappo — temple charge -> piercing forward thrust
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.14, 0, 1) : 0;
       const coil = 1 - thrust;
-      rig.rightArm.rotation.set(-2.15 * coil - 1.62 * thrust, -0.25 * coil, 0.16);
-      rig.leftArm.rotation.set(-0.55 * coil + 0.48 * thrust, 0, -0.45);
-      rig.leftLeg.rotation.set(-0.32, 0, -0.12);
-      rig.rightLeg.rotation.set(0.36, 0, 0.12);
-      rig.body.rotation.set(0.06 * coil + 0.26 * thrust, -0.28 * coil + 0.42 * thrust, 0);
-      rig.body.position.y = 0.9 + vibe;
-      rig.body.scale.set(1.05, 0.98, 1.06);
+      rig.rightArm.rotation.set(-2.18 * coil - 1.62 * thrust, -0.26 * coil, 0.16);
+      rig.leftArm.rotation.set(-0.55 * coil + 0.52 * thrust, 0, -0.46);
+      rig.leftLeg.rotation.set(-0.36, 0, -0.12);
+      rig.rightLeg.rotation.set(0.4, 0, 0.12);
+      rig.body.rotation.set(0.06 * coil + 0.3 * thrust, -0.32 * coil + 0.48 * thrust, 0);
+      rig.body.position.set(0, 0.9 + vibe, thrust * 0.3 - Math.sin(thrust * Math.PI) * 0.22);
+      rig.body.scale.set(1.06, 0.97, 1.08);
     } else if (vfx === 'galick_beam') {
-      // Saiyajin: Ráfaga Galick — dramatic twisted high-side coil -> roaring purple surge
-      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
+      // Saiyajin: Ráfaga Galick — dramatic twisted coil -> roaring purple beam recoil
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.15, 0, 1) : 0;
       const coil = 1 - thrust;
-      rig.leftArm.rotation.set(-1.15 * coil - 1.56 * thrust, 0.55 * coil + 0.18 * thrust, 0.35 * coil);
-      rig.rightArm.rotation.set(-1.25 * coil - 1.56 * thrust, 0.45 * coil - 0.18 * thrust, 0.32 * coil);
-      rig.leftLeg.rotation.set(-0.46, 0, -0.14);
-      rig.rightLeg.rotation.set(0.46, 0, 0.14);
-      rig.body.rotation.set(-0.18 * coil + 0.38 * thrust, -0.78 * coil, 0.12 * coil);
-      rig.body.position.y = 0.82 + vibe;
-      rig.body.scale.set(1.1 + thrust * 0.08, 0.92, 1.12);
+      rig.leftArm.rotation.set(-1.18 * coil - 1.56 * thrust, 0.58 * coil + 0.18 * thrust, 0.36 * coil);
+      rig.rightArm.rotation.set(-1.28 * coil - 1.56 * thrust, 0.48 * coil - 0.18 * thrust, 0.32 * coil);
+      rig.leftLeg.rotation.set(-0.48, 0, -0.14);
+      rig.rightLeg.rotation.set(0.48, 0, 0.14);
+      rig.body.rotation.set(-0.22 * coil + 0.4 * thrust, -0.84 * coil, 0.14 * coil);
+      rig.body.position.set(0, 0.82 + vibe, thrust * 0.16 - Math.sin(thrust * Math.PI) * 0.34);
+      rig.body.scale.set(1.12 + thrust * 0.08, 0.92, 1.14);
     } else if (vfx === 'solar_flare') {
       // Terrícola: Taiyoken — hands snapped beside eyes/temples, radiant flare
       const flare = Math.sin(progress * Math.PI);
-      rig.leftArm.rotation.set(-2.05, 0.52, -0.28);
-      rig.rightArm.rotation.set(-2.05, -0.52, 0.28);
-      rig.leftLeg.rotation.set(-0.22, 0, -0.12);
-      rig.rightLeg.rotation.set(0.22, 0, 0.12);
-      rig.body.rotation.set(-0.18 * flare, 0, 0);
-      rig.body.position.y = 0.96 + flare * 0.18 + vibe;
-      rig.body.scale.set(1.06 + flare * 0.06, 1.0, 1.06);
+      rig.leftArm.rotation.set(-2.08, 0.54, -0.28);
+      rig.rightArm.rotation.set(-2.08, -0.54, 0.28);
+      rig.leftLeg.rotation.set(-0.24, 0, -0.12);
+      rig.rightLeg.rotation.set(0.24, 0, 0.12);
+      rig.body.rotation.set(-0.2 * flare, 0, 0);
+      rig.body.position.set(0, 0.96 + flare * 0.22 + vibe, 0);
+      rig.body.scale.set(1.08 + flare * 0.06, 1.0, 1.08);
     } else if (vfx === 'light_grenade') {
       // Namekiano: Granadas de Luz — arms crossed over chest -> wide sweeping toss
-      const open = progress > 0.45 ? clamp((progress - 0.45) / 0.35, 0, 1) : 0;
+      const open = progress > 0.45 ? clamp((progress - 0.45) / 0.3, 0, 1) : 0;
       const cross = 1 - open;
-      rig.leftArm.rotation.set(-1.35 * cross - 1.48 * open, 0.65 * cross - 0.25 * open, -0.35 - open * 0.55);
-      rig.rightArm.rotation.set(-1.35 * cross - 1.48 * open, -0.65 * cross + 0.25 * open, 0.35 + open * 0.55);
-      rig.leftLeg.rotation.set(-0.28, 0, 0);
-      rig.rightLeg.rotation.set(0.32, 0, 0);
-      rig.body.rotation.set(-0.14 * cross + 0.24 * open, 0, 0);
-      rig.body.position.y = 0.94 + Math.sin(progress * Math.PI) * 0.22 + vibe;
-      rig.body.scale.set(1.06, 0.97, 1.08);
+      rig.leftArm.rotation.set(-1.38 * cross - 1.5 * open, 0.68 * cross - 0.26 * open, -0.35 - open * 0.58);
+      rig.rightArm.rotation.set(-1.38 * cross - 1.5 * open, -0.68 * cross + 0.26 * open, 0.35 + open * 0.58);
+      rig.leftLeg.rotation.set(-0.3, 0, 0);
+      rig.rightLeg.rotation.set(0.34, 0, 0);
+      rig.body.rotation.set(-0.16 * cross + 0.26 * open, 0, 0);
+      rig.body.position.set(0, 0.94 + Math.sin(progress * Math.PI) * 0.26 + vibe, open * 0.2);
+      rig.body.scale.set(1.07, 0.96, 1.09);
     } else if (vfx === 'explosive_wave') {
       // Saiyajin: Onda Explosiva — crouched roaring outward burst
       const burst = Math.sin(progress * Math.PI);
-      rig.leftArm.rotation.set(-0.6 - burst * 0.5, 0, -1.25 - burst * 0.32);
-      rig.rightArm.rotation.set(-0.6 - burst * 0.5, 0, 1.25 + burst * 0.32);
-      rig.leftLeg.rotation.set(-0.46, 0, -0.26);
-      rig.rightLeg.rotation.set(0.46, 0, 0.26);
-      rig.body.rotation.set(-0.26 * burst, 0, 0);
-      rig.body.position.y = 0.8 + burst * 0.26 + vibe * 1.4;
-      rig.body.scale.set(1.16, 0.9, 1.16);
+      rig.leftArm.rotation.set(-0.6 - burst * 0.55, 0, -1.28 - burst * 0.35);
+      rig.rightArm.rotation.set(-0.6 - burst * 0.55, 0, 1.28 + burst * 0.35);
+      rig.leftLeg.rotation.set(-0.48, 0, -0.28);
+      rig.rightLeg.rotation.set(0.48, 0, 0.28);
+      rig.body.rotation.set(-0.3 * burst, 0, 0);
+      rig.body.position.set(0, 0.8 + burst * 0.32 + vibe * 1.4, 0);
+      rig.body.scale.set(1.18, 0.89, 1.18);
     } else if (cat === 'ultimate_aoe') {
       // Genkidama: dramatic levitation gathering overhead, then downward release throw
       const release = progress > 0.72 ? clamp((progress - 0.72) / 0.14, 0, 1) : 0;
       const lift = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.5) * (1 - release * 0.6);
-      rig.leftArm.rotation.set(-2.95 + release * 1.5, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
-      rig.rightArm.rotation.set(-2.95 + release * 1.5, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
-      rig.leftLeg.rotation.set(-0.22 - lift * 0.14, 0, 0);
-      rig.rightLeg.rotation.set(0.22 + lift * 0.1, 0, 0);
-      rig.body.rotation.set(-0.22 * lift + release * 0.35, Math.sin(progress * 3) * 0.08 * (1 - release), 0);
-      rig.body.position.y = 0.96 + lift * 0.52 + vibe;
-      rig.body.scale.set(1.06 + lift * 0.06, 1.02, 1.06 + lift * 0.06);
+      rig.leftArm.rotation.set(-2.98 + release * 1.56, 0, (-0.35 - (1 - lift) * 0.35) * (1 - release * 0.6));
+      rig.rightArm.rotation.set(-2.98 + release * 1.56, 0, (0.35 + (1 - lift) * 0.35) * (1 - release * 0.6));
+      rig.leftLeg.rotation.set(-0.24 - lift * 0.14, 0, 0);
+      rig.rightLeg.rotation.set(0.24 + lift * 0.1, 0, 0);
+      rig.body.rotation.set(-0.24 * lift + release * 0.38, Math.sin(progress * 3) * 0.08 * (1 - release), 0);
+      rig.body.position.set(0, 0.96 + lift * 0.6 + vibe, release * 0.34);
+      rig.body.scale.set(1.08 + lift * 0.06, 1.02, 1.08 + lift * 0.06);
     } else if (cat === 'beam' || cat === 'pierce_beam' || cat === 'secret_line' || cat === 'aoe_orb') {
-      // Classic Kamehameha: coil cleanly at right hip -> thrust straight forward
-      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.18, 0, 1) : 0;
+      // Classic Kamehameha: deep hip coil -> explosive forward thrust + kickback recoil
+      const thrust = progress > beamCut ? clamp((progress - beamCut) / 0.16, 0, 1) : 0;
       const coil = 1 - thrust;
-      rig.leftArm.rotation.set(-1.55 * thrust - 0.7 * coil, 0.22 * thrust + 0.55 * coil, -0.06 * thrust + 0.25 * coil);
-      rig.rightArm.rotation.set(-1.55 * thrust - 0.55 * coil, -0.22 * thrust - 0.25 * coil, 0.06 * thrust + 0.3 * coil);
-      rig.leftLeg.rotation.set(-0.45 * thrust - 0.3 * coil, 0, 0);
-      rig.rightLeg.rotation.set(0.45 * thrust + 0.3 * coil, 0, 0);
-      rig.body.rotation.set(0.32 * thrust - 0.1 * coil, -0.62 * coil, 0);
-      rig.body.position.y = 0.84 + vibe;
-      rig.body.scale.set(1.08 + thrust * 0.06, 0.94, 1.12);
+      rig.leftArm.rotation.set(-1.56 * thrust - 0.72 * coil, 0.24 * thrust + 0.56 * coil, -0.06 * thrust + 0.26 * coil);
+      rig.rightArm.rotation.set(-1.56 * thrust - 0.56 * coil, -0.24 * thrust - 0.26 * coil, 0.06 * thrust + 0.32 * coil);
+      rig.leftLeg.rotation.set(-0.48 * thrust - 0.34 * coil, 0, 0);
+      rig.rightLeg.rotation.set(0.48 * thrust + 0.34 * coil, 0, 0);
+      rig.body.rotation.set(0.36 * thrust - 0.12 * coil, -0.68 * coil, 0);
+      rig.body.position.set(0, 0.84 + vibe, thrust * 0.2 - Math.sin(thrust * Math.PI) * 0.3);
+      rig.body.scale.set(1.1 + thrust * 0.06, 0.93, 1.14);
     } else if (cat === 'heal' || cat === 'regen_channel' || cat === 'shield' || cat === 'party_buff') {
       const lift = Math.sin(progress * Math.PI);
-      rig.leftArm.rotation.set(-1.35 - lift * 0.4, 0, -0.68 - lift * 0.18);
-      rig.rightArm.rotation.set(-1.35 - lift * 0.4, 0, 0.68 + lift * 0.18);
-      rig.leftLeg.rotation.set(0.14, 0, 0);
-      rig.rightLeg.rotation.set(-0.14, 0, 0);
-      rig.body.rotation.set(-0.1, Math.sin(progress * Math.PI * 2) * 0.08, 0);
-      rig.body.position.y = 1.02 + lift * 0.38 + vibe;
-      rig.body.scale.setScalar(1.03 + lift * 0.04);
+      rig.leftArm.rotation.set(-1.38 - lift * 0.44, 0, -0.7 - lift * 0.2);
+      rig.rightArm.rotation.set(-1.38 - lift * 0.44, 0, 0.7 + lift * 0.2);
+      rig.leftLeg.rotation.set(0.16, 0, 0);
+      rig.rightLeg.rotation.set(-0.16, 0, 0);
+      rig.body.rotation.set(-0.12, Math.sin(progress * Math.PI * 2) * 0.08, 0);
+      rig.body.position.set(0, 1.02 + lift * 0.42 + vibe, 0);
+      rig.body.scale.setScalar(1.04 + lift * 0.05);
     } else if (cat === 'melee') {
-      const swing = Math.sin(progress * Math.PI);
-      rig.rightArm.rotation.set(-swing * 2.25, 0, 0.15);
-      rig.leftArm.rotation.set(0.45 * swing, 0, -0.3);
-      rig.leftLeg.rotation.set(-0.45 * swing, 0, 0);
-      rig.rightLeg.rotation.set(0.32 * swing, 0, 0);
-      rig.body.rotation.set(swing * 0.34, swing * 0.72, 0);
-      rig.body.position.y = 0.92 + swing * 0.22;
-      rig.body.scale.set(1.1, 0.94, 1.14);
+      this.applyMeleeComboPose(rig, Math.floor(progress * 4) % 4, (progress * 2) % 1);
     } else {
       const burst = Math.sin(progress * Math.PI);
-      rig.leftArm.rotation.set(-0.85 - burst * 0.6, 0, -1.05 - burst * 0.25);
-      rig.rightArm.rotation.set(-0.85 - burst * 0.6, 0, 1.05 + burst * 0.25);
-      rig.leftLeg.rotation.set(-0.38, 0, 0);
-      rig.rightLeg.rotation.set(0.38, 0, 0);
-      rig.body.rotation.set(-0.18 - burst * 0.1, 0, 0);
-      rig.body.position.y = 0.9 + burst * 0.28 + vibe;
-      rig.body.scale.set(1.12, 0.94, 1.12);
+      rig.leftArm.rotation.set(-0.88 - burst * 0.65, 0, -1.08 - burst * 0.28);
+      rig.rightArm.rotation.set(-0.88 - burst * 0.65, 0, 1.08 + burst * 0.28);
+      rig.leftLeg.rotation.set(-0.4, 0, 0);
+      rig.rightLeg.rotation.set(0.4, 0, 0);
+      rig.body.rotation.set(-0.2 - burst * 0.12, 0, 0);
+      rig.body.position.set(0, 0.9 + burst * 0.34 + vibe, 0);
+      rig.body.scale.set(1.14, 0.93, 1.14);
     }
   }
 
