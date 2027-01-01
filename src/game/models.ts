@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { APPEARANCE_PALETTES, RACE_CONFIGS, RARITY_CONFIG } from '../shared/gameConfig.ts';
 import type {
   AppearanceConfig,
+  DiscipleEquippedState,
   EquipmentRollData,
   EquippedState,
   ItemId,
@@ -24,8 +25,10 @@ export interface FighterRig {
   giMat: THREE.MeshStandardMaterial;
   accentMat: THREE.MeshStandardMaterial;
   skinMat: THREE.MeshStandardMaterial;
+  baseSkinColor: string;
   hairMat: THREE.MeshStandardMaterial;
   baseHairColor: string;
+  eyeMat: THREE.MeshBasicMaterial;
   auraGroup: THREE.Group;
   auraInner: THREE.Mesh;
   auraOuter: THREE.Mesh;
@@ -52,7 +55,15 @@ export interface FighterRig {
     gravityBootMat: THREE.MeshStandardMaterial;
     radarGroup: THREE.Group;
     radarScreenMat: THREE.MeshBasicMaterial;
+    potaraEarringsGroup: THREE.Group;
   };
+}
+
+export interface FusionVisualState {
+  active: boolean;
+  kind: 'none' | 'pothala' | 'dance';
+  partnerRace?: RaceId;
+  partnerEquipped?: DiscipleEquippedState;
 }
 
 /**
@@ -207,6 +218,26 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
   scouterDot.position.set(-0.33, 0.06, 0.09);
   scouterGroup.add(scouterEar, scouterBand, scouterLens, scouterDot);
   headGroup.add(scouterGroup);
+
+  // Twin luminous gold Potara earrings (visible during Potara fusion)
+  const potaraEarringsGroup = new THREE.Group();
+  potaraEarringsGroup.visible = false;
+  const potaraEarMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    emissive: '#eab308',
+    emissiveIntensity: 0.9,
+    roughness: 0.15,
+    metalness: 0.85,
+  });
+  for (const side of [-1, 1]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.01, 6, 12), potaraEarMat);
+    ring.position.set(side * 0.28, -0.02, 0.03);
+    ring.rotation.y = Math.PI / 2;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), potaraEarMat);
+    orb.position.set(side * 0.29, -0.08, 0.03);
+    potaraEarringsGroup.add(ring, orb);
+  }
+  headGroup.add(potaraEarringsGroup);
 
   // 4. Race Hair / Antennae crown
   const hairGroup = new THREE.Group();
@@ -512,8 +543,10 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
     giMat,
     accentMat,
     skinMat,
+    baseSkinColor: skinColor,
     hairMat,
     baseHairColor: hairColor,
+    eyeMat,
     auraGroup,
     auraInner,
     auraOuter,
@@ -540,8 +573,81 @@ export function buildFighterRig(race: RaceId, appearance?: AppearanceConfig): Fi
       gravityBootMat: leftLeg.userData.gBootMat as THREE.MeshStandardMaterial,
       radarGroup,
       radarScreenMat,
+      potaraEarringsGroup,
     },
   };
+}
+
+function resolveOutfitPalette(
+  equipped: EquippedState | DiscipleEquippedState | undefined,
+  baseGi: string,
+  baseAccent: string,
+): { gi: string; accent: string } {
+  let giColor = baseGi;
+  let accentColor = baseAccent;
+  if (equipped?.armor === 'armadura_divina_yardrat') {
+    giColor = '#4c1d95';
+    accentColor = '#facc15';
+  } else if (equipped?.armor === 'armadura_dios_destruccion') {
+    giColor = '#3b0764';
+    accentColor = '#e879f9';
+  } else if (equipped?.armor === 'ropa_broly_legendario') {
+    giColor = '#dc2626';
+    accentColor = '#a3e635';
+  } else if (equipped?.armor === 'coraza_cell') {
+    giColor = '#15803d';
+    accentColor = '#a855f7';
+  } else if (equipped?.armor === 'armadura_cooler') {
+    giColor = '#581c87';
+    accentColor = '#f8fafc';
+  } else if (equipped?.armor === 'armadura_freezer') {
+    giColor = '#f8fafc';
+    accentColor = '#7e22ce';
+  } else if (equipped?.armor === 'traje_ginyu') {
+    giColor = '#1e1b4b';
+    accentColor = '#facc15';
+  } else if (equipped?.armor === 'chaqueta_androide') {
+    giColor = '#1d4ed8';
+    accentColor = '#0f172a';
+  } else if (equipped?.armor === 'armadura_raditz') {
+    giColor = '#1e293b';
+    accentColor = '#dc2626';
+  } else if (equipped?.armor === 'traje_tao_pai_pai') {
+    giColor = '#db2777';
+    accentColor = '#0f172a';
+  } else if (equipped?.armor === 'armadura_saiyan') {
+    giColor = '#1e293b';
+    accentColor = '#eab308';
+  } else if (equipped?.armor === 'traje_entrenamiento') {
+    giColor = '#ea580c';
+    accentColor = '#1d4ed8';
+  }
+  if (!equipped?.armor) {
+    if (equipped?.pants === 'pantalones_broly') accentColor = '#dc2626';
+    else if (equipped?.pants === 'pantalones_majin_buu') accentColor = '#ec4899';
+    else if (equipped?.pants === 'pantalones_entrenamiento') accentColor = '#2563eb';
+  }
+  if (
+    equipped?.gloves === 'guantes_ki' ||
+    equipped?.gloves === 'guantes_espirales' ||
+    equipped?.boots === 'botas_gravedad' ||
+    equipped?.boots === 'botas_teletransporte'
+  ) {
+    accentColor =
+      equipped?.armor === 'armadura_divina_yardrat'
+        ? '#f472b6'
+        : equipped?.armor === 'armadura_saiyan'
+          ? '#38bdf8'
+          : '#facc15';
+  }
+  return { gi: giColor, accent: accentColor };
+}
+
+function blendHex(hexA: string, hexB: string, ratio: number): string {
+  const cA = new THREE.Color(hexA);
+  const cB = new THREE.Color(hexB);
+  cA.lerp(cB, ratio);
+  return `#${cA.getHexString()}`;
 }
 
 export function applyAppearanceToRig(
@@ -550,6 +656,7 @@ export function applyAppearanceToRig(
   appearance?: AppearanceConfig,
   equipped?: EquippedState,
   equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>,
+  fusionVisual?: FusionVisualState,
 ): void {
   const pal = APPEARANCE_PALETTES[race];
   const cfg = RACE_CONFIGS[race];
@@ -560,25 +667,40 @@ export function applyAppearanceToRig(
   rig.hairMat.color.set(hair);
   rig.baseHairColor = hair;
 
-  // Fase 14: 3D equipment visual override for equipped armor/pants/boots/gloves/scouter/radar
-  let giColor = outfit.gi;
-  let accentColor = outfit.accent;
-  if (equipped?.armor === 'armadura_divina_yardrat') {
-    giColor = '#4c1d95';
-    accentColor = '#facc15';
-  } else if (equipped?.armor === 'armadura_saiyan') {
-    giColor = '#1e293b';
-    accentColor = '#eab308';
-  } else if (equipped?.armor === 'traje_entrenamiento') {
-    giColor = '#ea580c';
-    accentColor = '#1d4ed8';
+  const isFused = Boolean(fusionVisual?.active);
+  const pEq = isFused ? fusionVisual?.partnerEquipped : undefined;
+  const partnerRaceCfg = fusionVisual?.partnerRace ? RACE_CONFIGS[fusionVisual.partnerRace] : cfg;
+
+  // Player base palette
+  const basePalette = resolveOutfitPalette(equipped, outfit.gi, outfit.accent);
+  let giColor = basePalette.gi;
+  let accentColor = basePalette.accent;
+
+  // Merge visible 3D equipment slots from disciple when fused so both outfits visibly mix
+  const effectiveEquipped: EquippedState = isFused
+    ? {
+        ...equipped,
+        armor: equipped?.armor ?? pEq?.armor,
+        pants: equipped?.pants ?? pEq?.pants,
+        gloves: equipped?.gloves ?? pEq?.gloves,
+        boots: equipped?.boots ?? pEq?.boots,
+        radar: equipped?.radar ?? pEq?.radar,
+      }
+    : equipped ?? {};
+
+  if (isFused) {
+    const partnerPalette = resolveOutfitPalette(pEq, partnerRaceCfg.giColor, partnerRaceCfg.accentColor);
+    if (fusionVisual?.kind === 'dance') {
+      // Metamoru Dance vest: iconic dark vest blended with partner accent & gold trim
+      giColor = blendHex('#18181b', partnerPalette.gi, 0.3);
+      accentColor = blendHex('#facc15', partnerPalette.accent, 0.42);
+    } else if (fusionVisual?.kind === 'pothala') {
+      // Potara: true 50/50 mix of both fighters' armor & accent colors with royal gold tint
+      giColor = blendHex(basePalette.gi, partnerPalette.gi, 0.5);
+      accentColor = blendHex(blendHex(basePalette.accent, partnerPalette.accent, 0.55), '#facc15', 0.25);
+    }
   }
-  if (equipped?.pants === 'pantalones_entrenamiento' && !equipped?.armor) {
-    accentColor = '#2563eb';
-  }
-  if (equipped?.gloves === 'guantes_ki' || equipped?.gloves === 'guantes_espirales' || equipped?.boots === 'botas_gravedad' || equipped?.boots === 'botas_teletransporte') {
-    accentColor = equipped?.armor === 'armadura_divina_yardrat' ? '#f472b6' : equipped?.armor === 'armadura_saiyan' ? '#38bdf8' : '#facc15';
-  }
+
   rig.giMat.color.set(giColor);
   rig.accentMat.color.set(accentColor);
 
@@ -589,6 +711,12 @@ export function applyAppearanceToRig(
     rig.giMat.emissiveIntensity = Math.min(0.45, 0.08 + armorMeta.stars * 0.045);
     rig.accentMat.emissive.set(rHex);
     rig.accentMat.emissiveIntensity = Math.min(0.5, 0.1 + armorMeta.stars * 0.05);
+  } else if (isFused) {
+    const fHex = fusionVisual?.kind === 'pothala' ? '#facc15' : '#38bdf8';
+    rig.giMat.emissive.set(fHex);
+    rig.giMat.emissiveIntensity = 0.12;
+    rig.accentMat.emissive.set(fHex);
+    rig.accentMat.emissiveIntensity = 0.22;
   } else {
     rig.giMat.emissive.set('#000000');
     rig.giMat.emissiveIntensity = 0;
@@ -596,21 +724,44 @@ export function applyAppearanceToRig(
     rig.accentMat.emissiveIntensity = 0;
   }
 
-  // Toggle visible 3D gear meshes for all 6 equipment slots with rarity tinting
+  // Toggle visible 3D gear meshes for all 6 equipment slots (blended when fused)
   const gm = rig.gearMeshes;
   if (!gm) return;
 
-  // 1. Armor overlay
-  const isSaiyanArmor = equipped?.armor === 'armadura_saiyan' || equipped?.armor === 'armadura_divina_yardrat';
-  const isTrainingGi = equipped?.armor === 'traje_entrenamiento';
-  gm.saiyanPlateGroup.visible = isSaiyanArmor;
-  gm.trainingVestGroup.visible = isTrainingGi;
+  // Potara earrings visible on both ears during Potara Fusion
+  gm.potaraEarringsGroup.visible = Boolean(isFused && fusionVisual?.kind === 'pothala');
+
+  // 1. Armor overlay (mix both shoulder/chest plates & training vest when fused!)
+  const hasSaiyanArmorSelf =
+    equipped?.armor === 'armadura_saiyan' || equipped?.armor === 'armadura_divina_yardrat';
+  const hasSaiyanArmorPartner =
+    pEq?.armor === 'armadura_saiyan' || pEq?.armor === 'armadura_divina_yardrat';
+  const hasTrainingGiSelf = equipped?.armor === 'traje_entrenamiento';
+  const hasTrainingGiPartner = pEq?.armor === 'traje_entrenamiento';
+  gm.saiyanPlateGroup.visible = Boolean(hasSaiyanArmorSelf || (isFused && hasSaiyanArmorPartner));
+  gm.trainingVestGroup.visible = Boolean(
+    hasTrainingGiSelf || (isFused && (hasTrainingGiPartner || fusionVisual?.kind === 'dance')),
+  );
+  if (isFused) {
+    const pPal = resolveOutfitPalette(pEq, partnerRaceCfg.giColor, partnerRaceCfg.accentColor);
+    gm.saiyanPlateMat.color.set(blendHex('#f8fafc', pPal.gi, 0.35));
+    gm.trainingTrimMat.color.set(blendHex('#facc15', pPal.accent, 0.4));
+  } else {
+    gm.saiyanPlateMat.color.set('#f8fafc');
+    gm.trainingTrimMat.color.set('#facc15');
+  }
   if (armorMeta && armorMeta.rarity !== 'comun') {
     const aHex = RARITY_CONFIG[armorMeta.rarity].colorHex;
     gm.saiyanPlateMat.emissive.set(aHex);
     gm.saiyanPlateMat.emissiveIntensity = Math.min(0.45, 0.12 + armorMeta.stars * 0.04);
     gm.trainingTrimMat.emissive.set(aHex);
     gm.trainingTrimMat.emissiveIntensity = Math.min(0.42, 0.1 + armorMeta.stars * 0.04);
+  } else if (isFused) {
+    const fHex = fusionVisual?.kind === 'pothala' ? '#facc15' : '#38bdf8';
+    gm.saiyanPlateMat.emissive.set(fHex);
+    gm.saiyanPlateMat.emissiveIntensity = 0.2;
+    gm.trainingTrimMat.emissive.set(fHex);
+    gm.trainingTrimMat.emissiveIntensity = 0.24;
   } else {
     gm.saiyanPlateMat.emissive.set('#000000');
     gm.saiyanPlateMat.emissiveIntensity = 0;
@@ -619,65 +770,84 @@ export function applyAppearanceToRig(
   }
 
   // 2. Scouter Táctico (accessory slot)
-  const hasScouter = Boolean(equipped?.accessory);
+  const hasScouter = Boolean(effectiveEquipped.accessory);
   gm.scouterGroup.visible = hasScouter;
   if (hasScouter) {
-    const sMeta = equipped?.accessory ? equipmentMeta?.[equipped.accessory] : undefined;
+    const sMeta = effectiveEquipped.accessory ? equipmentMeta?.[effectiveEquipped.accessory] : undefined;
     gm.scouterLensMat.color.set(
       sMeta && sMeta.rarity !== 'comun' ? RARITY_CONFIG[sMeta.rarity].colorHex : '#22c55e',
     );
   }
 
   // 3. Heavy Pants (pants slot)
-  const hasPants = Boolean(equipped?.pants);
-  const pMeta = equipped?.pants ? equipmentMeta?.[equipped.pants] : undefined;
-  const pColor = pMeta && pMeta.rarity !== 'comun' ? RARITY_CONFIG[pMeta.rarity].colorHex : '#2563eb';
+  const hasPants = Boolean(effectiveEquipped.pants);
+  const pMeta = effectiveEquipped.pants ? equipmentMeta?.[effectiveEquipped.pants] : undefined;
+  let pColor = pMeta && pMeta.rarity !== 'comun' ? RARITY_CONFIG[pMeta.rarity].colorHex : '#2563eb';
+  if (isFused && pEq?.pants) {
+    const pPartnerCol =
+      pEq.pants === 'pantalones_broly'
+        ? '#dc2626'
+        : pEq.pants === 'pantalones_majin_buu'
+          ? '#ec4899'
+          : '#38bdf8';
+    pColor = equipped?.pants ? blendHex(pColor, pPartnerCol, 0.5) : pPartnerCol;
+  }
   for (const pm of gm.pantsGuardsGroup) {
     pm.visible = hasPants;
     pm.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material.color.set(pColor);
-        obj.material.emissive.set(pMeta && pMeta.rarity !== 'comun' ? pColor : '#000000');
-        obj.material.emissiveIntensity = pMeta && pMeta.rarity !== 'comun' ? 0.25 : 0;
+        obj.material.emissive.set(
+          pMeta && pMeta.rarity !== 'comun' ? pColor : isFused ? pColor : '#000000',
+        );
+        obj.material.emissiveIntensity = pMeta && pMeta.rarity !== 'comun' ? 0.25 : isFused ? 0.16 : 0;
       }
     });
   }
 
   // 4. Ki Gloves (gloves slot)
-  const hasGloves = Boolean(equipped?.gloves);
-  const gMeta = equipped?.gloves ? equipmentMeta?.[equipped.gloves] : undefined;
-  const gColor = gMeta && gMeta.rarity !== 'comun' ? RARITY_CONFIG[gMeta.rarity].colorHex : '#facc15';
+  const hasGloves = Boolean(effectiveEquipped.gloves);
+  const gMeta = effectiveEquipped.gloves ? equipmentMeta?.[effectiveEquipped.gloves] : undefined;
+  let gColor = gMeta && gMeta.rarity !== 'comun' ? RARITY_CONFIG[gMeta.rarity].colorHex : '#facc15';
+  if (isFused && pEq?.gloves) {
+    const gPartnerCol = pEq.gloves === 'guantes_espirales' ? '#c084fc' : '#38bdf8';
+    gColor = equipped?.gloves ? blendHex(gColor, gPartnerCol, 0.5) : gPartnerCol;
+  }
   for (const gg of gm.kiGlovesGroup) {
     gg.visible = hasGloves;
     gg.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material.color.set(gColor);
         obj.material.emissive.set(gColor);
-        obj.material.emissiveIntensity = gMeta && gMeta.rarity !== 'comun' ? 0.42 : 0.18;
+        obj.material.emissiveIntensity = gMeta && gMeta.rarity !== 'comun' ? 0.42 : 0.22;
       }
     });
   }
 
   // 5. Gravity Boots (boots slot)
-  const hasBoots = Boolean(equipped?.boots);
-  const bMeta = equipped?.boots ? equipmentMeta?.[equipped.boots] : undefined;
-  const bColor = bMeta && bMeta.rarity !== 'comun' ? RARITY_CONFIG[bMeta.rarity].colorHex : '#38bdf8';
+  const hasBoots = Boolean(effectiveEquipped.boots);
+  const bMeta = effectiveEquipped.boots ? equipmentMeta?.[effectiveEquipped.boots] : undefined;
+  let bColor = bMeta && bMeta.rarity !== 'comun' ? RARITY_CONFIG[bMeta.rarity].colorHex : '#38bdf8';
+  if (isFused && pEq?.boots) {
+    const bPartnerCol = pEq.boots === 'botas_teletransporte' ? '#f472b6' : '#facc15';
+    bColor = equipped?.boots ? blendHex(bColor, bPartnerCol, 0.5) : bPartnerCol;
+  }
   for (const bg of gm.gravityBootsGroup) {
     bg.visible = hasBoots;
     bg.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material.color.set(bColor);
         obj.material.emissive.set(bColor);
-        obj.material.emissiveIntensity = bMeta && bMeta.rarity !== 'comun' ? 0.36 : 0.16;
+        obj.material.emissiveIntensity = bMeta && bMeta.rarity !== 'comun' ? 0.36 : 0.2;
       }
     });
   }
 
   // 6. Dragon Radar (radar slot)
-  const hasRadar = Boolean(equipped?.radar);
+  const hasRadar = Boolean(effectiveEquipped.radar);
   gm.radarGroup.visible = hasRadar;
   if (hasRadar) {
-    const rMeta = equipped?.radar ? equipmentMeta?.[equipped.radar] : undefined;
+    const rMeta = effectiveEquipped.radar ? equipmentMeta?.[effectiveEquipped.radar] : undefined;
     gm.radarScreenMat.color.set(
       rMeta && rMeta.rarity !== 'comun' ? RARITY_CONFIG[rMeta.rarity].colorHex : '#22c55e',
     );

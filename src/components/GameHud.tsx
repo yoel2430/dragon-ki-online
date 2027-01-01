@@ -35,6 +35,7 @@ import {
   COMBAT_CONSTANTS,
   QUEST_CHAIN,
   RACE_CONFIGS,
+  UNIQUE_TRANSFORM_CONFIGS,
   ZONES,
   formatAmuletRemaining,
   getPowerLimitForTier,
@@ -93,6 +94,7 @@ interface GameHudProps {
   onChargeStart: () => void;
   onChargeEnd: () => void;
   onToggleFlight: () => void;
+  onToggleUniqueTransform?: () => void;
   onSkill: (slot: SkillSlot) => void;
   onUseSenzu: () => void;
   onInteractPrompt: () => void;
@@ -143,6 +145,7 @@ export function GameHud({
   onChargeStart,
   onChargeEnd,
   onToggleFlight,
+  onToggleUniqueTransform,
   onSkill,
   onUseSenzu,
   onInteractPrompt,
@@ -494,6 +497,14 @@ export function GameHud({
             {player.transformed && (
               <span className="text-amber-300">{player.transformation.name}</span>
             )}
+            {player.uniqueTransformUnlocked && player.uniqueTransformActive && (
+              <span
+                className="rounded px-1.5 py-0.5 font-bold text-slate-950"
+                style={{ backgroundColor: UNIQUE_TRANSFORM_CONFIGS[player.race].auraColor }}
+              >
+                {UNIQUE_TRANSFORM_CONFIGS[player.race].name}
+              </span>
+            )}
             {(player.hasShenlongPower || player.shenlongAuraEquipped) && (
               <span className="text-emerald-300">Aura Divina</span>
             )}
@@ -516,8 +527,8 @@ export function GameHud({
           const targetSub = activeStory ? SUB_ZONE_MAP[activeStory.subZoneId] : undefined;
           const inZone = Boolean(
             activeStory &&
-              (player.currentSubZoneId === activeStory.subZoneId ||
-                (targetSub && player.zoneId === targetSub.zoneId)),
+              (player.currentSubZoneId ?? 'aldea_aru') === activeStory.subZoneId &&
+              (!targetSub || player.zoneId === targetSub.zoneId),
           );
           const curVal =
             activeStory && req
@@ -1107,12 +1118,14 @@ export function GameHud({
                 onClick={onMelee}
                 disabled={meleeRem > 0}
                 className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90 text-[10px] font-semibold text-white hover:border-orange-400 disabled:border-white/10 disabled:opacity-75"
-                title={`Golpe cuerpo a cuerpo (${formatKeyShort(kb.melee)})`}
+                title={`Combo M1 (3 golpes · ${formatKeyShort(kb.melee)} · 1.0s CD tras finisher)`}
               >
                 {meleeRem > 0 && (
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/65"
-                    style={{ height: `${cdPct(meleeRem, COMBAT_CONSTANTS.MELEE_COOLDOWN_MS)}%` }}
+                    style={{
+                      height: `${cdPct(meleeRem, COMBAT_CONSTANTS.MELEE_COMBO_FINISHER_COOLDOWN_MS)}%`,
+                    }}
                   />
                 )}
                 <Swords className="relative h-4 w-4 text-orange-400" />
@@ -1283,6 +1296,40 @@ export function GameHud({
           <Heart className="h-4 w-4 text-emerald-400" />
           <span className="font-mono-num mt-0.5">{senzuCount}</span>
         </button>
+
+        {player.uniqueTransformUnlocked && onToggleUniqueTransform && (() => {
+          const uCfg = UNIQUE_TRANSFORM_CONFIGS[player.race];
+          const active = Boolean(player.uniqueTransformActive);
+          return (
+            <button
+              type="button"
+              onClick={onToggleUniqueTransform}
+              title={`Activar o desactivar ${uCfg.name} (Tecla T)`}
+              className={`relative flex h-12 min-w-[66px] shrink-0 flex-col items-center justify-center rounded-lg border px-1.5 text-[9px] font-bold transition ${
+                active
+                  ? 'border-white bg-slate-900/90 text-white shadow-lg'
+                  : 'border-white/20 bg-slate-900/80 text-slate-100 hover:border-amber-300'
+              }`}
+              style={
+                active
+                  ? {
+                      borderColor: uCfg.auraColor,
+                      boxShadow: `0 0 14px ${uCfg.auraColor}80`,
+                    }
+                  : undefined
+              }
+            >
+              <span
+                className="absolute -top-1.5 -right-1 rounded px-1 font-mono-num text-[8px] font-bold text-slate-950"
+                style={{ backgroundColor: uCfg.auraColor }}
+              >
+                T
+              </span>
+              <Sparkles className="h-3.5 w-3.5" style={{ color: uCfg.auraColor }} />
+              <span className="mt-0.5 max-w-[62px] truncate">{uCfg.name}</span>
+            </button>
+          );
+        })()}
       </div>
       </div>
       )}

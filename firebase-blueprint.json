@@ -1,0 +1,231 @@
+{
+  "entities": {
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Reserva atómica de nombre de usuario único vinculada al UID del jugador en Firebase Auth.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID único de Firebase Authentication del propietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario visible del jugador (conserva mayúsculas).",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Nombre de usuario normalizado en minúsculas (coincide con el ID del documento).",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp del servidor al crear la reserva."
+        }
+      },
+      "required": ["uid", "username", "usernameLower", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado de cuenta del jugador sin contraseña ni correo real.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID único de Firebase Authentication del propietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario único del personaje.",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Nombre de usuario en minúsculas.",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "race": {
+          "type": "string",
+          "description": "Raza elegida para el personaje.",
+          "enum": ["terricola", "namekiano", "saiyan"]
+        },
+        "powerLevel": {
+          "type": "number",
+          "description": "Nivel de poder actual del personaje."
+        },
+        "zoneId": {
+          "type": "string",
+          "description": "Última zona visitada.",
+          "enum": [
+            "pueblo_aru",
+            "montana_paozu",
+            "planeta_namek",
+            "planeta_yardrat",
+            "yermo_guerreros",
+            "planeta_kaio",
+            "mundo_androide",
+            "reino_supremo",
+            "planeta_bills",
+            "excursion_dimensional",
+            "cuartel_patrulla_roja",
+            "habitacion_tiempo",
+            "raid_futuro"
+          ]
+        },
+        "appearance": {
+          "type": "object",
+          "description": "Índices de personalización visual (piel, cabello, atuendo)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de última actualización en servidor."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "race",
+        "powerLevel",
+        "zoneId",
+        "appearance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CharacterSave": {
+      "title": "CharacterSave",
+      "description": "Estado completo y persistente del personaje único vinculado al usuario.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID del propietario del personaje.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario único.",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9_]{3,18}$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Nombre de usuario normalizado en minúsculas.",
+          "minLength": 3,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_]{3,18}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre visible del guerrero.",
+          "minLength": 1,
+          "maxLength": 18
+        },
+        "race": {
+          "type": "string",
+          "description": "Raza del guerrero.",
+          "enum": ["terricola", "namekiano", "saiyan"]
+        },
+        "powerLevel": {
+          "type": "number",
+          "description": "Nivel de poder del guerrero."
+        },
+        "zeni": {
+          "type": "number",
+          "description": "Moneda Zeni del guerrero."
+        },
+        "gems": {
+          "type": "number",
+          "description": "Cristales divinos del guerrero."
+        },
+        "zoneId": {
+          "type": "string",
+          "description": "Zona actual o última zona segura.",
+          "enum": [
+            "pueblo_aru",
+            "montana_paozu",
+            "planeta_namek",
+            "planeta_yardrat",
+            "yermo_guerreros",
+            "planeta_kaio",
+            "mundo_androide",
+            "reino_supremo",
+            "planeta_bills",
+            "excursion_dimensional",
+            "cuartel_patrulla_roja",
+            "habitacion_tiempo",
+            "raid_futuro"
+          ]
+        },
+        "saveData": {
+          "type": "object",
+          "description": "Mapa nativo con el progreso serializado del personaje (inventario, equipo, discípulo, misiones, habilidades)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación en servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de último guardado en servidor."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "name",
+        "race",
+        "powerLevel",
+        "zeni",
+        "gems",
+        "zoneId",
+        "saveData",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Bloqueo de unicidad para garantizar un solo personaje por nombre de usuario."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado de cuenta de usuario."
+    },
+    "/users/{uid}/character/{characterId}": {
+      "schema": { "$ref": "#/entities/CharacterSave" },
+      "description": "Guardado persistente del personaje único (documento 'main')."
+    }
+  }
+}

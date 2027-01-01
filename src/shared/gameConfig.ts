@@ -278,7 +278,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     kind: 'key',
     priceZeni: 0,
     description:
-      'Artefacto Supremo de los Kaioshin (120 Cristales): pulsa "Usar" en tu inventario para fusionarte con tu Discípulo SIN cooldown.',
+      'Artefacto Supremo de los Kaioshin (1.000 Cristales): pulsa "Usar" en tu inventario para fusionarte con tu Discípulo SIN cooldown.',
     inShop: false,
   },
   piedra_mejora: {
@@ -413,6 +413,154 @@ export const ITEM_CATALOG: Record<ItemId, ItemDefinition> = {
     description: 'Forjada con Esencia Hakai por Uranai Baba: +145 ATK, +115 DEF, +920 HP y +260 KI.',
     inShop: false,
     bonuses: { attack: 145, defense: 115, maxHp: 920, maxKi: 260 },
+  },
+  // === Atuendos Exclusivos de Jefes (Drops según rareza) ===
+  ropa_broly_legendario: {
+    id: 'ropa_broly_legendario',
+    name: 'Atuendo Legendario de Broly',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Vestimenta del Super Saiyajin Legendario: +68 ATK, +46 DEF, +420 HP y +110 KI.',
+    inShop: false,
+    bonuses: { attack: 68, defense: 46, maxHp: 420, maxKi: 110 },
+  },
+  pantalones_broly: {
+    id: 'pantalones_broly',
+    name: 'Pantalones de Broly',
+    kind: 'equipment',
+    slot: 'pants',
+    priceZeni: 0,
+    description: 'Pantalones con faja carmesí de Broly: +32 ATK, +28 DEF y +260 HP.',
+    inShop: false,
+    bonuses: { attack: 32, defense: 28, maxHp: 260 },
+  },
+  corona_control_broly: {
+    id: 'corona_control_broly',
+    name: 'Diadema de Control Saiyajin',
+    kind: 'equipment',
+    slot: 'accessory',
+    priceZeni: 0,
+    description: 'Corona dorada de contención usada por Broly (Base): +42 ATK, +18 DEF y +120 KI.',
+    inShop: false,
+    bonuses: { attack: 42, defense: 18, maxKi: 120 },
+  },
+  casco_rey_ox: {
+    id: 'casco_rey_ox',
+    name: 'Casco Cornudo del Rey Ox',
+    kind: 'equipment',
+    slot: 'accessory',
+    priceZeni: 0,
+    description: 'Yelmo guerrero del Rey Ox: +22 ATK, +24 DEF y +160 HP.',
+    inShop: false,
+    bonuses: { attack: 22, defense: 24, maxHp: 160 },
+  },
+  traje_tao_pai_pai: {
+    id: 'traje_tao_pai_pai',
+    name: 'Túnica Carmesí de Tao Pai Pai',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Túnica clásica del asesino de la Patrulla Roja: +30 ATK, +18 DEF, +170 HP y +55 KI.',
+    inShop: false,
+    bonuses: { attack: 30, defense: 18, maxHp: 170, maxKi: 55 },
+  },
+  armadura_raditz: {
+    id: 'armadura_raditz',
+    name: 'Armadura Saiyajin de Raditz',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Coraza de combate de Raditz: +38 ATK, +30 DEF y +230 HP.',
+    inShop: false,
+    bonuses: { attack: 38, defense: 30, maxHp: 230 },
+  },
+  armadura_freezer: {
+    id: 'armadura_freezer',
+    name: 'Armadura Imperial de Freezer',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Blindaje real del Imperio de Freezer: +56 ATK, +44 DEF, +340 HP y +95 KI.',
+    inShop: false,
+    bonuses: { attack: 56, defense: 44, maxHp: 340, maxKi: 95 },
+  },
+  traje_ginyu: {
+    id: 'traje_ginyu',
+    name: 'Armadura Élite Ginyu',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Equipo táctico de las Fuerzas Especiales Ginyu: +52 ATK, +48 DEF, +310 HP y +80 KI.',
+    inShop: false,
+    bonuses: { attack: 52, defense: 48, maxHp: 310, maxKi: 80 },
+  },
+  chaqueta_androide: {
+    id: 'chaqueta_androide',
+    name: 'Chaqueta Cibernética 17/18',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Vestimenta urbana de energía infinita de los Androides: +64 ATK, +52 DEF, +390 HP y +135 KI.',
+    inShop: false,
+    bonuses: { attack: 64, defense: 52, maxHp: 390, maxKi: 135 },
+  },
+  coraza_cell: {
+    id: 'coraza_cell',
+    name: 'Coraza Bio-Perfecta de Cell',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Exoesqueleto esmeralda del ser perfecto: +82 ATK, +66 DEF, +520 HP y +150 KI.',
+    inShop: false,
+    bonuses: { attack: 82, defense: 66, maxHp: 520, maxKi: 150 },
+  },
+  armadura_cooler: {
+    id: 'armadura_cooler',
+    name: 'Blindaje Forma Final Cooler',
+    kind: 'equipment',
+    slot: 'armor',
+    priceZeni: 0,
+    description: 'Coraza metálica de la Forma Final de Cooler: +88 ATK, +72 DEF, +560 HP y +165 KI.',
+    inShop: false,
+    bonuses: { attack: 88, defense: 72, maxHp: 560, maxKi: 165 },
+  },
+  pantalones_majin_buu: {
+    id: 'pantalones_majin_buu',
+    name: 'Pantalones Bombachos Majin',
+    kind: 'equipment',
+    slot: 'pants',
+    priceZeni: 0,
+    description: 'Vestimenta elástica del temible Majin Buu: +58 ATK, +50 DEF, +480 HP y +140 KI.',
+    inShop: false,
+    bonuses: { attack: 58, defense: 50, maxHp: 480, maxKi: 140 },
+  },
+  pergamino_namek_bestia: {
+    id: 'pergamino_namek_bestia',
+    name: 'Pergamino: Modo Bestia (Namek)',
+    kind: 'consumable',
+    priceZeni: 0,
+    description:
+      'Deseo único de Shenlong para Namekianos. Desbloquea el Modo Bestia: gran aumento muscular, +85% HP, +80% DEF, +70% ATK y ×2.35 daño.',
+    inShop: false,
+  },
+  pergamino_ssj_blue: {
+    id: 'pergamino_ssj_blue',
+    name: 'Pergamino: SSJ Dios Blue',
+    kind: 'consumable',
+    priceZeni: 0,
+    description:
+      'Deseo único de Shenlong para Saiyajin. Desbloquea el Super Saiyajin Dios Blue: cabello azul erizado, +95% ATK, +55% HP, +20% Crítico y ×2.65 daño.',
+    inShop: false,
+  },
+  pergamino_gohan_bestia: {
+    id: 'pergamino_gohan_bestia',
+    name: 'Pergamino: Gohan Bestia',
+    kind: 'consumable',
+    priceZeni: 0,
+    description:
+      'Deseo único de Shenlong para Humanos. Desbloquea Gohan Bestia: cabello blanco puntiagudo, ojos rojos brillantes, +90% ATK, +60% HP, +22% Crítico y ×2.55 daño.',
+    inShop: false,
   },
   halo_angelical_celestial: {
     id: 'halo_angelical_celestial',
@@ -702,6 +850,7 @@ export interface GemShopOffer {
   qty: number;
   priceGems: number;
   highlight?: boolean;
+  badge?: string;
 }
 
 export const GEM_SHOP_ITEMS: GemShopOffer[] = [
@@ -709,34 +858,128 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     id: 'gem_potara',
     itemId: 'pendientes_pothala',
     name: 'Pendientes Pothala',
-    description: 'Ítem de inventario reutilizable: pulsa "Usar" para Fusión Potara con tu Discípulo SIN cooldown (15 min, ×1.35 stats · +15% Crit).',
+    description: 'Ítem reutilizable supremo: pulsa "Usar" para Fusión Potara con tu Discípulo SIN cooldown (15 min, +100% de todas sus stats y equipo mezclado).',
     qty: 1,
-    priceGems: 120,
+    priceGems: 1000,
     highlight: true,
+    badge: 'Supremo · Sin CD',
+  },
+  {
+    id: 'gem_llave_raid',
+    itemId: 'llave_raid_futuro',
+    name: 'Llave Temporal del Futuro',
+    description: 'Abre la Raid de Trunks del Futuro en Templo Pybara para farmear Esencia Hakai y Plumas Celestiales.',
+    qty: 1,
+    priceGems: 55,
+    highlight: true,
+    badge: 'Raid',
   },
   {
     id: 'gem_llave_exc',
     itemId: 'llave_excursion',
     name: 'Llave de Excursión',
-    description: 'Permite entrar a una Excursión Dimensional al instante sin depender del drop.',
+    description: 'Abre un portal a la Excursión Dimensional al instante sin depender del drop de jefes.',
     qty: 1,
-    priceGems: 15,
+    priceGems: 25,
+    badge: 'Portal',
+  },
+  {
+    id: 'gem_radar',
+    itemId: 'radar_dragon',
+    name: 'Radar del Dragón',
+    description: 'Muestra la ubicación exacta de las Esferas del Dragón 1★–5★ y en qué planeta han aparecido.',
+    qty: 1,
+    priceGems: 45,
+    badge: 'Único',
   },
   {
     id: 'gem_piedras_5',
     itemId: 'piedra_mejora',
     name: 'Pack Piedras de Mejora (×5)',
-    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Uranai Baba.',
+    description: 'Cinco piedras místicas para mejorar el rango ★ de tu equipo con Uranai Baba y romper límites.',
     qty: 5,
-    priceGems: 18,
+    priceGems: 20,
+  },
+  {
+    id: 'gem_piedras_20',
+    itemId: 'piedra_mejora',
+    name: 'Cofre Piedras de Mejora (×20)',
+    description: 'Veinte piedras de mejora con descuento por volumen para subir rápido tu equipamiento ★.',
+    qty: 20,
+    priceGems: 65,
+    badge: 'Ahorro',
+  },
+  {
+    id: 'gem_frag_esfera_5',
+    itemId: 'esfera_fragmento',
+    name: 'Pack Fragmentos de Esfera (×5)',
+    description: 'Cinco fragmentos energéticos para avanzar más rápido en reliquias y objetivos del dragón.',
+    qty: 5,
+    priceGems: 35,
+  },
+  {
+    id: 'gem_esencia_ki_10',
+    itemId: 'esencia_ki',
+    name: 'Pack Esencia de Ki (×10)',
+    description: 'Diez unidades de energía condensada para la forja de equipamiento en Planeta Yardrat.',
+    qty: 10,
+    priceGems: 28,
+    badge: 'Forja',
+  },
+  {
+    id: 'gem_aleacion_6',
+    itemId: 'aleacion_galactica',
+    name: 'Pack Aleación Galáctica (×6)',
+    description: 'Seis lingotes alienígenas resistentes usados por Uranai Baba para forjar equipo especial.',
+    qty: 6,
+    priceGems: 42,
+    badge: 'Forja',
+  },
+  {
+    id: 'gem_frag_estelar_3',
+    itemId: 'fragmento_estelar',
+    name: 'Pack Fragmento Estelar (×3)',
+    description: 'Tres fragmentos caídos de Jefes y Super Jefes, indispensables para recetas avanzadas.',
+    qty: 3,
+    priceGems: 58,
+    badge: 'Raro',
+  },
+  {
+    id: 'gem_nucleo_supremo',
+    itemId: 'nucleo_supremo',
+    name: 'Núcleo Supremo',
+    description: 'Reliquia rarísima de Super Jefes requerida para forjar equipo Yardrat de élite.',
+    qty: 1,
+    priceGems: 85,
+    badge: 'Legendario',
+  },
+  {
+    id: 'gem_esencia_hakai_2',
+    itemId: 'esencia_hakai',
+    name: 'Pack Esencia Divina Hakai (×2)',
+    description: 'Energía de destrucción de la Raid del Futuro para forjar armaduras de rango God y Angel.',
+    qty: 2,
+    priceGems: 140,
+    highlight: true,
+    badge: 'God',
+  },
+  {
+    id: 'gem_pluma_celestial',
+    itemId: 'pluma_celestial',
+    name: 'Pluma Celestial Angel',
+    description: 'Reliquia angelical rarísima para forjar el equipamiento más poderoso del universo.',
+    qty: 1,
+    priceGems: 260,
+    highlight: true,
+    badge: 'Angel',
   },
   {
     id: 'gem_senzu_5',
     itemId: 'senzu',
     name: 'Pack Semillas Senzu (×5)',
-    description: 'Cinco semillas milagrosas de curación inmediata en combate.',
+    description: 'Cinco semillas milagrosas de curación inmediata en combate (mejoran con tu planta de Aru).',
     qty: 5,
-    priceGems: 10,
+    priceGems: 12,
   },
   {
     id: 'gem_ki_5',
@@ -744,7 +987,7 @@ export const GEM_SHOP_ITEMS: GemShopOffer[] = [
     name: 'Pack Cápsulas Ki (×5)',
     description: 'Cinco cápsulas para recargar tu Ki al instante.',
     qty: 5,
-    priceGems: 8,
+    priceGems: 10,
   },
 ];
 
@@ -882,6 +1125,102 @@ export const STAR_UPGRADE_TABLE: Array<{
 
 export const EQUIPMENT_STAR_BONUS_PER_STAR = 0.1; // +10% stats per star
 
+export interface BossOutfitDropEntry {
+  itemId: ItemId;
+  chancePct: number;
+  highTierRoll?: boolean;
+  minRarity: EquipmentRarity;
+  maxRarity: EquipmentRarity;
+}
+
+export const BOSS_OUTFIT_DROPS: Record<string, BossOutfitDropEntry[]> = {
+  // Broly (2 fases · ropa compartida con quienes ayudaron)
+  broly_base: [
+    { itemId: 'corona_control_broly', chancePct: 24, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+    { itemId: 'pantalones_broly', chancePct: 18, highTierRoll: false, minRarity: 'comun', maxRarity: 'raro' },
+  ],
+  super_broly_ssj: [
+    { itemId: 'ropa_broly_legendario', chancePct: 28, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+    { itemId: 'pantalones_broly', chancePct: 32, highTierRoll: true, minRarity: 'poco_comun', maxRarity: 'legendario' },
+    { itemId: 'botas_gravedad', chancePct: 20, highTierRoll: true, minRarity: 'poco_comun', maxRarity: 'epico' },
+  ],
+  // Jefes Regionales / de Historia
+  boss_rey_ox: [
+    { itemId: 'casco_rey_ox', chancePct: 28, highTierRoll: false, minRarity: 'comun', maxRarity: 'raro' },
+    { itemId: 'traje_entrenamiento', chancePct: 20, highTierRoll: false, minRarity: 'comun', maxRarity: 'poco_comun' },
+  ],
+  boss_tao_pai_pai: [
+    { itemId: 'traje_tao_pai_pai', chancePct: 26, highTierRoll: false, minRarity: 'comun', maxRarity: 'epico' },
+    { itemId: 'guantes_ki', chancePct: 18, highTierRoll: false, minRarity: 'comun', maxRarity: 'raro' },
+  ],
+  boss_raditz: [
+    { itemId: 'armadura_raditz', chancePct: 24, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+    { itemId: 'scouter_tactico', chancePct: 22, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'raro' },
+  ],
+  boss_dodoria: [
+    { itemId: 'armadura_freezer', chancePct: 18, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+    { itemId: 'scouter_tactico', chancePct: 22, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+  ],
+  boss_zarbon: [
+    { itemId: 'armadura_freezer', chancePct: 20, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'legendario' },
+    { itemId: 'botas_gravedad', chancePct: 20, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+  ],
+  boss_freezer: [
+    { itemId: 'armadura_freezer', chancePct: 26, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+    { itemId: 'scouter_tactico', chancePct: 20, highTierRoll: true, minRarity: 'raro', maxRarity: 'legendario' },
+  ],
+  boss_ginyu: [
+    { itemId: 'traje_ginyu', chancePct: 26, highTierRoll: true, minRarity: 'poco_comun', maxRarity: 'legendario' },
+    { itemId: 'scouter_tactico', chancePct: 18, highTierRoll: false, minRarity: 'poco_comun', maxRarity: 'epico' },
+  ],
+  boss_androides: [
+    { itemId: 'chaqueta_androide', chancePct: 26, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+    { itemId: 'guantes_ki', chancePct: 20, highTierRoll: true, minRarity: 'raro', maxRarity: 'legendario' },
+  ],
+  boss_cell: [
+    { itemId: 'coraza_cell', chancePct: 24, highTierRoll: true, minRarity: 'epico', maxRarity: 'god' },
+    { itemId: 'botas_gravedad', chancePct: 20, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+  ],
+  // Super Jefes Aleatorios
+  cell_perfecto: [
+    { itemId: 'coraza_cell', chancePct: 30, highTierRoll: true, minRarity: 'epico', maxRarity: 'god' },
+    { itemId: 'guantes_ki', chancePct: 22, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+  ],
+  super_cooler: [
+    { itemId: 'armadura_cooler', chancePct: 30, highTierRoll: true, minRarity: 'epico', maxRarity: 'god' },
+    { itemId: 'botas_gravedad', chancePct: 22, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+  ],
+  majin_buu: [
+    { itemId: 'pantalones_majin_buu', chancePct: 30, highTierRoll: true, minRarity: 'epico', maxRarity: 'god' },
+    { itemId: 'guantes_ki', chancePct: 22, highTierRoll: true, minRarity: 'raro', maxRarity: 'mitico' },
+  ],
+};
+
+const RARITY_LADDER: EquipmentRarity[] = [
+  'comun',
+  'poco_comun',
+  'raro',
+  'epico',
+  'legendario',
+  'mitico',
+  'god',
+  'angel',
+];
+
+export function rollBossEquipmentMeta(
+  minRarity: EquipmentRarity,
+  maxRarity: EquipmentRarity,
+  highTier = false,
+): EquipmentRollData {
+  const rolled = rollEquipmentMeta(undefined, highTier);
+  const minIdx = Math.max(0, RARITY_LADDER.indexOf(minRarity));
+  const maxIdx = Math.max(minIdx, RARITY_LADDER.indexOf(maxRarity));
+  const curIdx = RARITY_LADDER.indexOf(rolled.rarity);
+  const clampedIdx = Math.min(maxIdx, Math.max(minIdx, curIdx));
+  if (clampedIdx === curIdx) return rolled;
+  return rollEquipmentMeta(RARITY_LADDER[clampedIdx], highTier);
+}
+
 export function rollEquipmentMeta(
   forcedRarity?: EquipmentRarity,
   highTier = false,
@@ -908,7 +1247,6 @@ export function rollEquipmentMeta(
       else rarity = 'comun';
     }
   }
-
   const cfg = RARITY_CONFIG[rarity];
   const pool: Array<keyof EquipmentSubStats> = [
     'critDamagePct',
@@ -1027,7 +1365,8 @@ export const RED_RIBBON_CONSTANTS = {
   BOSS_GEMS_BASE: 3,
   BOSS_STONES_BONUS: 2,
   BOSS_KEY_DROP_PCT: 22,
-  BOSS_DRAGON_BALL_BASE_PCT: 12,
+  BOSS_DRAGON_BALL_BASE_PCT: 0.9, // 0.90% exacto para esferas 6★ y 7★ en Red Ribbon
+  DRAGON_BALL_67_DROP_PCT: 0.9, // 0.90% de probabilidad de dropeo
   NORMAL_EQUIP_DROP_BASE_PCT: 30,
 };
 
@@ -1042,8 +1381,8 @@ export const EXCURSION_CONSTANTS = {
   NORMAL_CAPSULE_DROP_PCT: 18,
   NORMAL_BOSS_SHARD_DROP_PCT: 35,
   SUPER_BOSS_DRAGON_BALL_PCT: 18, // rebalanceado desde 75%
-  DRAGON_BALL_WORLD_SPAWN_CHANCE: 1.0, // las 5 esferas (1★–5★) siempre aparecen en cada oleada de 30 min
-  DRAGON_BALL_WORLD_MIN_SPAWN: 5,
+  DRAGON_BALL_WORLD_SPAWN_CHANCE: 1.0, // solo 2 esferas aleatorias (1★–5★) aparecen cada 40 min
+  DRAGON_BALL_WORLD_MIN_SPAWN: 2,
   DISCIPLE_STAT_WEIGHTS: {
     saiyan: { attack: 38, critChance: 24, maxHp: 18, maxKi: 12, defense: 8 },
     namekiano: { maxHp: 34, maxKi: 26, defense: 18, attack: 14, critChance: 8 },
@@ -1388,8 +1727,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'x2 PL/PT',
     description: 'Duplica (x2) el PowerLevel y PotentialPoints ganados en combate.',
     effectLabel: 'x2 PL y Potencial',
-    price1h: 6,
-    price8h: 32,
+    price1h: 40,
+    price8h: 220,
     color: '#a855f7',
     badgeClass: 'border-purple-400/70 bg-purple-950/75 text-purple-200',
   },
@@ -1400,8 +1739,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: '+30% ATQ',
     description: 'Aumenta +30% el daño base (BaseDamage) del jugador en todos sus ataques.',
     effectLabel: '+30% Daño Base',
-    price1h: 7,
-    price8h: 38,
+    price1h: 45,
+    price8h: 245,
     color: '#ef4444',
     badgeClass: 'border-red-400/70 bg-red-950/75 text-red-200',
   },
@@ -1412,8 +1751,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: '-30% DAÑO',
     description: 'Reduce -30% el daño recibido de enemigos, zonas peligrosas y jefes.',
     effectLabel: '-30% Daño Recibido',
-    price1h: 6,
-    price8h: 34,
+    price1h: 35,
+    price8h: 195,
     color: '#38bdf8',
     badgeClass: 'border-sky-400/70 bg-sky-950/75 text-sky-200',
   },
@@ -1424,8 +1763,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'IMÁN',
     description: 'Atrae y recoge automáticamente el Zeni y drops cercanos (60 studs).',
     effectLabel: 'Auto-loot 60 studs',
-    price1h: 5,
-    price8h: 28,
+    price1h: 25,
+    price8h: 140,
     color: '#f59e0b',
     badgeClass: 'border-amber-400/70 bg-amber-950/75 text-amber-200',
   },
@@ -1436,8 +1775,8 @@ export const AMULET_CATALOG: Record<AmuletId, AmuletDefinition> = {
     shortLabel: 'x2 ĐỆ TỬ',
     description: 'Duplica (x2) el PowerLevel que gana tu Discípulo (Đệ Tử) al entrenar.',
     effectLabel: 'x2 PL Discípulo',
-    price1h: 6,
-    price8h: 32,
+    price1h: 38,
+    price8h: 210,
     color: '#22c55e',
     badgeClass: 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200',
   },
@@ -1746,7 +2085,94 @@ export const WISH_CATALOG: WishDefinition[] = [
       'Aumenta permanentemente +20% las estadísticas de tu Discípulo (Đệ Tử) y le otorga +20 Pts.',
     accentColor: '#22d3ee',
   },
+  {
+    id: 'unique_transformation',
+    title: 'Transformación Única de Raza',
+    description:
+      'Entrega el Pergamino secreto en tu mochila: Modo Bestia (Namekiano), SSJ Dios Blue (Saiyan) o Gohan Bestia (Humano).',
+    accentColor: '#60a5fa',
+  },
 ];
+
+export interface UniqueTransformConfig {
+  formId: 'namek_bestia' | 'ssj_blue' | 'gohan_bestia';
+  scrollItemId: ItemId;
+  name: string;
+  shortDesc: string;
+  hpMult: number;
+  atkMult: number;
+  defMult: number;
+  damageMultiplier: number;
+  critBonus: number;
+  speedMultiplier: number;
+  kiDrainPerSec: number;
+  auraColor: string;
+  auraOuterColor: string;
+  hairColor: string;
+  eyeColor?: string;
+  muscleBodyScale?: [number, number, number];
+  muscleArmScale?: [number, number, number];
+  muscleLegScale?: [number, number, number];
+  lightning: boolean;
+}
+
+export const UNIQUE_TRANSFORM_CONFIGS: Record<RaceId, UniqueTransformConfig> = {
+  namekiano: {
+    formId: 'namek_bestia',
+    scrollItemId: 'pergamino_namek_bestia',
+    name: 'Modo Bestia',
+    shortDesc: 'Incremento muscular masivo, +85% HP, +80% DEF, +70% ATK y ×2.35 daño.',
+    hpMult: 1.85,
+    atkMult: 1.7,
+    defMult: 1.8,
+    damageMultiplier: 2.35,
+    critBonus: 12,
+    speedMultiplier: 1.32,
+    kiDrainPerSec: 11.5,
+    auraColor: '#f97316',
+    auraOuterColor: '#fbbf24',
+    hairColor: '#fb923c',
+    muscleBodyScale: [1.28, 1.13, 1.26],
+    muscleArmScale: [1.4, 1.08, 1.4],
+    muscleLegScale: [1.22, 1.03, 1.22],
+    lightning: true,
+  },
+  saiyan: {
+    formId: 'ssj_blue',
+    scrollItemId: 'pergamino_ssj_blue',
+    name: 'SSJ Dios Blue',
+    shortDesc: 'Cabello azul erizado hacia arriba, +95% ATK, +55% HP, +20% Crítico y ×2.65 daño.',
+    hpMult: 1.55,
+    atkMult: 1.95,
+    defMult: 1.45,
+    damageMultiplier: 2.65,
+    critBonus: 20,
+    speedMultiplier: 1.48,
+    kiDrainPerSec: 13.0,
+    auraColor: '#0ea5e9',
+    auraOuterColor: '#38bdf8',
+    hairColor: '#00c8ff',
+    lightning: true,
+  },
+  terricola: {
+    formId: 'gohan_bestia',
+    scrollItemId: 'pergamino_gohan_bestia',
+    name: 'Gohan Bestia',
+    shortDesc: 'Cabello blanco hacia arriba y ojos rojos brillantes, +90% ATK, +60% HP, +22% Crítico y ×2.55 daño.',
+    hpMult: 1.6,
+    atkMult: 1.9,
+    defMult: 1.5,
+    damageMultiplier: 2.55,
+    critBonus: 22,
+    speedMultiplier: 1.44,
+    kiDrainPerSec: 12.0,
+    auraColor: '#e2e8f0',
+    auraOuterColor: '#ef4444',
+    hairColor: '#f8fafc',
+    eyeColor: '#ff1e1e',
+    lightning: true,
+  },
+};
 
 export function getSkillsForRace(race: RaceId): Record<1 | 2 | 3 | 4 | 5, SkillDefinition> {
   const cfg = RACE_CONFIGS[race];
@@ -2511,20 +2937,21 @@ export interface PowerLimitTierConfig {
   maxPL: number;
   costZeni: number;
   costStones: number;
+  costGems: number;
   label: string;
 }
 
 export const POWER_LIMIT_TIERS: PowerLimitTierConfig[] = [
-  { tier: 0, maxPL: 5_000, costZeni: 0, costStones: 0, label: 'Límite Inicial' },
-  { tier: 1, maxPL: 15_000, costZeni: 12_000, costStones: 2, label: 'Potencial Despierto I' },
-  { tier: 2, maxPL: 40_000, costZeni: 35_000, costStones: 5, label: 'Potencial Despierto II' },
-  { tier: 3, maxPL: 100_000, costZeni: 90_000, costStones: 10, label: 'Ruptura Galáctica' },
-  { tier: 4, maxPL: 250_000, costZeni: 220_000, costStones: 18, label: 'Ruptura Suprema' },
-  { tier: 5, maxPL: 600_000, costZeni: 500_000, costStones: 30, label: 'Aura Divina' },
-  { tier: 6, maxPL: 2_000_000, costZeni: 1_200_000, costStones: 50, label: 'Límite Multiversal I' },
-  { tier: 7, maxPL: 20_000_000, costZeni: 3_000_000, costStones: 80, label: 'Límite Multiversal II' },
-  { tier: 8, maxPL: 200_000_000, costZeni: 8_000_000, costStones: 120, label: 'Dominio Celestial' },
-  { tier: 9, maxPL: 2_000_000_000, costZeni: 20_000_000, costStones: 180, label: 'Dios del Universo' },
+  { tier: 0, maxPL: 5_000, costZeni: 0, costStones: 0, costGems: 0, label: 'Límite Inicial' },
+  { tier: 1, maxPL: 15_000, costZeni: 12_000, costStones: 2, costGems: 5, label: 'Potencial Despierto I' },
+  { tier: 2, maxPL: 40_000, costZeni: 35_000, costStones: 5, costGems: 12, label: 'Potencial Despierto II' },
+  { tier: 3, maxPL: 100_000, costZeni: 90_000, costStones: 10, costGems: 25, label: 'Ruptura Galáctica' },
+  { tier: 4, maxPL: 250_000, costZeni: 220_000, costStones: 18, costGems: 45, label: 'Ruptura Suprema' },
+  { tier: 5, maxPL: 600_000, costZeni: 500_000, costStones: 30, costGems: 75, label: 'Aura Divina' },
+  { tier: 6, maxPL: 2_000_000, costZeni: 1_200_000, costStones: 50, costGems: 120, label: 'Límite Multiversal I' },
+  { tier: 7, maxPL: 20_000_000, costZeni: 3_000_000, costStones: 80, costGems: 180, label: 'Límite Multiversal II' },
+  { tier: 8, maxPL: 200_000_000, costZeni: 8_000_000, costStones: 120, costGems: 260, label: 'Dominio Celestial' },
+  { tier: 9, maxPL: 2_000_000_000, costZeni: 20_000_000, costStones: 180, costGems: 380, label: 'Dios del Universo' },
 ];
 
 export function getPowerLimitForTier(tier?: number): number {
@@ -3178,9 +3605,11 @@ export const QUEST_CHAIN: QuestDefinition[] = [
 
 export const COMBAT_CONSTANTS = {
   MELEE_RANGE: 4.9,
-  MELEE_COOLDOWN_MS: 420,
-  MELEE_COMBO_RESET_MS: 1450,
-  MELEE_COMBO_MULTIPLIERS: [1.0, 1.12, 1.26, 1.65] as const,
+  MELEE_COOLDOWN_MS: 0,
+  MELEE_COMBO_FINISHER_COOLDOWN_MS: 1000,
+  MELEE_COMBO_HITS: 3,
+  MELEE_COMBO_RESET_MS: 1200,
+  MELEE_COMBO_MULTIPLIERS: [1.0, 1.15, 1.55] as const,
   KI_BLAST_COST: 22,
   KI_BLAST_COOLDOWN_MS: 1150,
   KI_BLAST_RANGE: 32,
@@ -3194,7 +3623,7 @@ export const COMBAT_CONSTANTS = {
   LOOT_LIFETIME_MS: 60_000,
   LOOT_PICKUP_RANGE: 4.5,
   DRAGON_BALL_PICKUP_RANGE: 4.8,
-  DRAGON_BALL_RESPAWN_MS: 30 * 60 * 1000, // rebalanceado a 30 min
+  DRAGON_BALL_RESPAWN_MS: 40 * 60 * 1000, // 2 esferas aleatorias cada 40 min
   SHENLONG_DURATION_MS: 20_000,
   BOSS_TELEGRAPH_MS: 1500,
   PLAYER_RESPAWN_COOLDOWN_MS: 25_000,

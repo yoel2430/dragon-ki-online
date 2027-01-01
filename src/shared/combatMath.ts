@@ -4,8 +4,10 @@ import {
   ITEM_CATALOG,
   RACE_CONFIGS,
   RARITY_CONFIG,
+  UNIQUE_TRANSFORM_CONFIGS,
   hasActiveAmulet,
 } from './gameConfig.ts';
+import { FUSION_CONFIG } from './clanFusionConfig.ts';
 import { STAR_GEM_CATALOG, calcEnhanceStat } from './nroSkills.ts';
 import type { DiscipleState, ItemId, PlayerState, RaceId, StatKey, Vec3 } from './types.ts';
 
@@ -106,11 +108,17 @@ export function recalculateStats(player: PlayerState): void {
       ? 1 + (player.activeBuffs.furyBonusPct ?? 20) / 100
       : 1.0;
 
+  const uniqueCfg =
+    player.uniqueTransformUnlocked && player.uniqueTransformActive
+      ? UNIQUE_TRANSFORM_CONFIGS[player.race]
+      : null;
+
   const newMaxHp = Math.round(
     (cfg.baseStats.maxHp + player.upgrades.maxHp * cfg.perPointGain.maxHp + gearHp) *
       shenlongMult *
       transformHpMult *
-      furyHpMult,
+      furyHpMult *
+      (uniqueCfg ? uniqueCfg.hpMult : 1.0),
   );
   const rawMaxKi =
     (cfg.baseStats.maxKi + player.upgrades.maxKi * cfg.perPointGain.maxKi + gearKi) *
@@ -119,11 +127,13 @@ export function recalculateStats(player: PlayerState): void {
   const newMaxKi = Math.round(player.hasShenlongPower ? rawMaxKi * 1.2 : rawMaxKi);
   const newAttack = Math.round(
     (cfg.baseStats.attack + player.upgrades.attack * cfg.perPointGain.attack + gearAtk) *
-      shenlongMult,
+      shenlongMult *
+      (uniqueCfg ? uniqueCfg.atkMult : 1.0),
   );
   const newDefense = Math.round(
     (cfg.baseStats.defense + player.upgrades.defense * cfg.perPointGain.defense + gearDef) *
-      shenlongMult,
+      shenlongMult *
+      (uniqueCfg ? uniqueCfg.defMult : 1.0),
   );
   const newCritChance = Math.min(
     COMBAT_CONSTANTS.MAX_CRIT_CHANCE,
@@ -131,7 +141,8 @@ export function recalculateStats(player: PlayerState): void {
       (
         cfg.baseStats.critChance +
         player.upgrades.critChance * cfg.perPointGain.critChance +
-        gemCritBonus
+        gemCritBonus +
+        (uniqueCfg ? uniqueCfg.critBonus : 0)
       ).toFixed(1),
     ),
   );
@@ -149,15 +160,22 @@ export function recalculateStats(player: PlayerState): void {
       finalMaxKi = Math.round((finalMaxKi + player.fusion.partnerStatsBonus.maxKi) * fMult);
       finalAttack = Math.round((finalAttack + player.fusion.partnerStatsBonus.attack) * fMult);
       finalDefense = Math.round((finalDefense + player.fusion.partnerStatsBonus.defense) * fMult);
+      if (player.fusion.kind === 'pothala') {
+        finalCrit = Math.min(90, Number((finalCrit + (player.fusion.bonusCritPct ?? 15)).toFixed(1)));
+      }
     } else if (player.disciple?.unlocked) {
-      const fMult = player.fusion.kind === 'pothala' ? 1.35 : 1.2;
-      finalMaxHp = Math.round((finalMaxHp + player.disciple.stats.maxHp) * fMult);
-      finalMaxKi = Math.round((finalMaxKi + player.disciple.stats.maxKi) * fMult);
-      finalAttack = Math.round((finalAttack + player.disciple.stats.attack) * fMult);
-      finalDefense = Math.round((finalDefense + player.disciple.stats.defense) * fMult);
-    }
-    if (player.fusion.kind === 'pothala') {
-      finalCrit = Math.min(90, Number((finalCrit + (player.fusion.bonusCritPct ?? 15)).toFixed(1)));
+      const share =
+        player.fusion.kind === 'pothala'
+          ? FUSION_CONFIG.POTARA_DISCIPLE_SHARE
+          : FUSION_CONFIG.DANCE_DISCIPLE_SHARE;
+      finalMaxHp = Math.round(finalMaxHp + player.disciple.stats.maxHp * share);
+      finalMaxKi = Math.round(finalMaxKi + player.disciple.stats.maxKi * share);
+      finalAttack = Math.round(finalAttack + player.disciple.stats.attack * share);
+      finalDefense = Math.round(finalDefense + player.disciple.stats.defense * share);
+      finalCrit = Math.min(
+        COMBAT_CONSTANTS.MAX_CRIT_CHANCE,
+        Number((finalCrit + player.disciple.stats.critChance * share).toFixed(1)),
+      );
     }
   }
 
@@ -242,9 +260,12 @@ export function rollPlayerDamage(
 ): { rawDamage: number; isCrit: boolean } {
   const now = Date.now();
   const baseTransformMult = player.activeBuffs?.transformDamageMult ?? player.transformation.damageMultiplier;
-  const transformMult = player.transformed
-    ? baseTransformMult + (player.hasShenlongPower ? 0.5 : 0)
-    : 1.0;
+  const uniqueActive = Boolean(player.uniqueTransformUnlocked && player.uniqueTransformActive);
+  const transformMult = uniqueActive
+    ? UNIQUE_TRANSFORM_CONFIGS[player.race].damageMultiplier + (player.hasShenlongPower ? 0.5 : 0)
+    : player.transformed
+      ? baseTransformMult + (player.hasShenlongPower ? 0.5 : 0)
+      : 1.0;
   const fusionMult = player.fusion?.active ? player.fusion.bonusDamageMult : 1.0;
   const amuletAtkMult = hasActiveAmulet(player, 'bua_manh_me') ? 1.3 : 1.0;
   const kaiokenMult =
@@ -348,10 +369,11 @@ export function calculateHitPowerGain(
   isCrit: boolean,
   isTransformed: boolean,
 ): number {
-  const base = Math.max(0.4, damageDealt * 0.028);
-  const critBonus = isCrit ? 1 : 0;
-  const formBonus = isTransformed ? 1.15 : 1.0;
-  return Math.max(1, Math.round((base + critBonus) * formBonus));
+  const scaled = Math.max(0.3, damageDealt * 0.011);
+  const soft = scaled > 22 ? 22 + Math.sqrt(scaled - 22) * 3.1 : scaled;
+  const critBonus = isCrit ? 0.5 : 0;
+  const formBonus = isTransformed ? 1.08 : 1.0;
+  return Math.max(1, Math.round((soft + critBonus) * formBonus));
 }
 
 /**
@@ -397,7 +419,7 @@ export function calculateResourceTick(
     kiDelta += charge.kiGain;
   } else {
     // Gentle baseline Ki recovery when standing calm on ground
-    if (!player.isFlying && !player.transformed) {
+    if (!player.isFlying && !player.transformed && !player.uniqueTransformActive) {
       kiDelta += player.stats.maxKi * 0.025 * safeDt;
     }
   }
@@ -409,9 +431,12 @@ export function calculateResourceTick(
   if (player.transformed) {
     kiDelta -= player.transformation.kiDrainPerSec * safeDt;
   }
+  if (player.uniqueTransformActive && player.uniqueTransformUnlocked) {
+    kiDelta -= UNIQUE_TRANSFORM_CONFIGS[player.race].kiDrainPerSec * safeDt;
+  }
 
   const nextKi = player.stats.ki + kiDelta;
-  const shouldDeactivateTransform = player.transformed && nextKi <= 0.5;
+  const shouldDeactivateTransform = (player.transformed || Boolean(player.uniqueTransformActive)) && nextKi <= 0.5;
   const shouldStopFlight = player.isFlying && nextKi <= 0.5;
 
   return { hpDelta, kiDelta, shouldDeactivateTransform, shouldStopFlight };

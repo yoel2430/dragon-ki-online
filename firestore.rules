@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 18 && u.matches('^[a-zA-Z0-9_]{3,18}$');
+    }
+
+    function isValidUsernameLower(u) {
+      return u is string && u.size() >= 3 && u.size() <= 18 && u.matches('^[a-z0-9_]{3,18}$');
+    }
+
+    function isValidRace(r) {
+      return r in ['terricola', 'namekiano', 'saiyan'];
+    }
+
+    function isValidZoneId(z) {
+      return z in [
+        'pueblo_aru',
+        'montana_paozu',
+        'planeta_namek',
+        'planeta_yardrat',
+        'yermo_guerreros',
+        'planeta_kaio',
+        'mundo_androide',
+        'reino_supremo',
+        'planeta_bills',
+        'excursion_dimensional',
+        'cuartel_patrulla_roja',
+        'habitacion_tiempo',
+        'raid_futuro'
+      ];
+    }
+
+    function isValidAppearance(a) {
+      return a is map &&
+        a.keys().hasAll(['skinIndex', 'hairColorIndex', 'outfitIndex']) &&
+        a.keys().hasOnly(['skinIndex', 'hairColorIndex', 'outfitIndex']) &&
+        a.skinIndex is int && a.skinIndex >= 0 && a.skinIndex <= 10 &&
+        a.hairColorIndex is int && a.hairColorIndex >= 0 && a.hairColorIndex <= 10 &&
+        a.outfitIndex is int && a.outfitIndex >= 0 && a.outfitIndex <= 10;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUsernameClaim(data, docId) {
+      return data.keys().hasAll(['uid', 'username', 'usernameLower', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidUsername(data.username) &&
+        isValidUsernameLower(data.usernameLower) &&
+        data.usernameLower == docId &&
+        data.username.lower() == data.usernameLower &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'usernameLower',
+          'race',
+          'powerLevel',
+          'zoneId',
+          'appearance',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'username',
+          'usernameLower',
+          'race',
+          'powerLevel',
+          'zoneId',
+          'appearance',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.uid == request.auth.uid &&
+        isValidUsername(data.username) &&
+        isValidUsernameLower(data.usernameLower) &&
+        data.username.lower() == data.usernameLower &&
+        isValidRace(data.race) &&
+        data.powerLevel is number && data.powerLevel >= 0 && data.powerLevel <= 1000000000000 &&
+        isValidZoneId(data.zoneId) &&
+        isValidAppearance(data.appearance) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCharacterSave(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'usernameLower',
+          'name',
+          'race',
+          'powerLevel',
+          'zeni',
+          'gems',
+          'zoneId',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'username',
+          'usernameLower',
+          'name',
+          'race',
+          'powerLevel',
+          'zeni',
+          'gems',
+          'zoneId',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.uid == request.auth.uid &&
+        isValidUsername(data.username) &&
+        isValidUsernameLower(data.usernameLower) &&
+        data.username.lower() == data.usernameLower &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 18 &&
+        isValidRace(data.race) &&
+        data.powerLevel is number && data.powerLevel >= 0 && data.powerLevel <= 1000000000000 &&
+        data.zeni is number && data.zeni >= 0 && data.zeni <= 1000000000000 &&
+        data.gems is number && data.gems >= 0 && data.gems <= 1000000000 &&
+        isValidZoneId(data.zoneId) &&
+        data.saveData is map && data.saveData.size() <= 65 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /usernames/{usernameLower} ---
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidId(usernameLower) && existing().uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(usernameLower) &&
+        isValidUsernameLower(usernameLower) &&
+        isValidUsernameClaim(incoming(), usernameLower) &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/usernames/$(usernameLower)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == usernameLower;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(usernameLower) && existing().uid == request.auth.uid;
+    }
+
+    // --- Collection: /users/{uid} ---
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)) &&
+        getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == request.auth.uid;
+      allow update: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().username == existing().username &&
+        incoming().usernameLower == existing().usernameLower &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'race',
+          'powerLevel',
+          'zoneId',
+          'appearance',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(uid) && isValidId(uid);
+
+      // --- Subcollection: /users/{uid}/character/{characterId} (Master Gate) ---
+      match /character/{characterId} {
+        allow get: if isOwner(uid) &&
+          isValidId(uid) &&
+          isValidId(characterId) &&
+          characterId == 'main' &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          get(/databases/$(database)/documents/users/$(uid)).data.uid == request.auth.uid;
+        allow list: if false;
+        allow create: if isOwner(uid) &&
+          isValidId(uid) &&
+          isValidId(characterId) &&
+          characterId == 'main' &&
+          isValidCharacterSave(incoming(), uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(uid)) &&
+          getAfter(/databases/$(database)/documents/users/$(uid)).data.uid == request.auth.uid &&
+          incoming().usernameLower == getAfter(/databases/$(database)/documents/users/$(uid)).data.usernameLower &&
+          incoming().username == getAfter(/databases/$(database)/documents/users/$(uid)).data.username;
+        allow update: if isOwner(uid) &&
+          isValidId(uid) &&
+          isValidId(characterId) &&
+          characterId == 'main' &&
+          isValidCharacterSave(incoming(), uid) &&
+          incoming().uid == existing().uid &&
+          incoming().username == existing().username &&
+          incoming().usernameLower == existing().usernameLower &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'race',
+            'powerLevel',
+            'zeni',
+            'gems',
+            'zoneId',
+            'saveData',
+            'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          get(/databases/$(database)/documents/users/$(uid)).data.uid == request.auth.uid;
+        allow delete: if isOwner(uid) &&
+          isValidId(uid) &&
+          isValidId(characterId) &&
+          characterId == 'main' &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          get(/databases/$(database)/documents/users/$(uid)).data.uid == request.auth.uid;
+      }
+    }
+  }
+}

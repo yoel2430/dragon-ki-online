@@ -24,12 +24,15 @@ export function GranPatriarcaModal({
   const currentLimit = player.powerLimit ?? getPowerLimitForTier(currentTier);
   const nextTierCfg = POWER_LIMIT_TIERS[currentTier + 1] ?? null;
   const stonesCount = player.inventory.find((i) => i.id === 'piedra_mejora')?.count ?? 0;
+  const ownedGems = Math.max(0, Math.round(player.gems ?? 0));
+  const maxTierCfg = POWER_LIMIT_TIERS[POWER_LIMIT_TIERS.length - 1];
   const inNamek = player.zoneId === 'planeta_namek';
   const canAfford =
     nextTierCfg !== null &&
     inNamek &&
     player.zeni >= nextTierCfg.costZeni &&
-    stonesCount >= nextTierCfg.costStones;
+    stonesCount >= nextTierCfg.costStones &&
+    ownedGems >= nextTierCfg.costGems;
 
   const handleUnlock = async () => {
     if (!canAfford || busy) return;
@@ -55,7 +58,7 @@ export function GranPatriarcaModal({
               El Gran Patriarca
             </h2>
             <p className="mt-1 text-xs text-slate-300">
-              Tu poder está sellado temporalmente. Ofrece Zeni y Piedras ★ para despertar tu potencial oculto y elevar tu límite máximo de PL.
+              Tu poder está sellado temporalmente. Ofrece Zeni, Piedras ★ y Cristales para despertar tu potencial oculto y elevar tu límite máximo de PL.
             </p>
           </div>
           <button
@@ -88,8 +91,8 @@ export function GranPatriarcaModal({
             <div className="font-mono-num mt-1 text-sm font-bold text-amber-300">
               {player.zeni.toLocaleString('es-ES')} Zeni
             </div>
-            <div className="font-mono-num text-sm font-bold text-purple-300">
-              {stonesCount} Piedras ★
+            <div className="font-mono-num text-xs font-bold text-purple-300">
+              {stonesCount} Piedras ★ · <span className="text-cyan-300">{ownedGems.toLocaleString('es-ES')} Cristales</span>
             </div>
           </div>
         </div>
@@ -130,6 +133,14 @@ export function GranPatriarcaModal({
                     }`}
                   >
                     {nextTierCfg.costStones} Piedras ★
+                  </span>{' '}
+                  +{' '}
+                  <span
+                    className={`font-mono-num font-bold ${
+                      ownedGems >= nextTierCfg.costGems ? 'text-cyan-300' : 'text-red-400'
+                    }`}
+                  >
+                    {nextTierCfg.costGems} Cristales
                   </span>
                 </div>
               </div>
@@ -151,7 +162,7 @@ export function GranPatriarcaModal({
           </div>
         ) : (
           <div className="mt-4 rounded-xl border border-yellow-400/50 bg-yellow-950/35 p-4 text-center font-display text-sm font-bold text-yellow-200">
-            ¡Alcanzaste el Límite Multiversal máximo (1,500,000 PL)!
+            ¡Alcanzaste el límite máximo ({maxTierCfg.maxPL.toLocaleString('es-ES')} PL)!
           </div>
         )}
 
@@ -182,8 +193,9 @@ export function GranPatriarcaModal({
                 <div className="flex items-center gap-3 font-mono-num">
                   <span className="font-bold">{t.maxPL.toLocaleString('es-ES')} PL</span>
                   {t.tier > 0 && (
-                    <span className="text-[10px] opacity-80">
-                      {t.costZeni.toLocaleString('es-ES')} Z · {t.costStones}★
+                    <span className="text-[10px] opacity-85">
+                      {t.costZeni.toLocaleString('es-ES')} Z · {t.costStones}★ ·{' '}
+                      <span className="text-cyan-300">{t.costGems} C</span>
                     </span>
                   )}
                 </div>

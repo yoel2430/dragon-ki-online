@@ -91,6 +91,7 @@ import {
   normalizeRarity,
   RED_RIBBON_CONSTANTS,
   ARU_SENZU_PLANT_POS,
+  BOSS_OUTFIT_DROPS,
   BROLY_EVENT_CONSTANTS,
   SENZU_LEVEL_TABLE,
   SENZU_MAX_LEVEL,
@@ -100,6 +101,7 @@ import {
   SUPER_BOSS_CONSTANTS,
   SUPER_BOSS_IDS,
   TRUNKS_FUTURE_POS,
+  UNIQUE_TRANSFORM_CONFIGS,
   WISH_CATALOG,
   WORLD_EVENT_CONSTANTS,
   ZONES,
@@ -117,6 +119,7 @@ import {
   getSkillsForRace,
   hasActiveAmulet,
   isPlayerSkillUnlocked,
+  rollBossEquipmentMeta,
   rollEquipmentMeta,
   syncSenzuPlantState,
 } from '../src/shared/gameConfig.ts';
@@ -563,9 +566,9 @@ export class AuthoritativeGameServer {
 
   private spawnDragonBallWave(announce = true): void {
     for (const z of ZONE_ORDER) this.dragonBallsByZone.set(z, []);
-    // Solo las esferas 1★ a 5★ aparecen en los planetas; 6★ y 7★ son exclusivas del Cuartel Patrulla Roja.
-    // Cada 30 min aparecen SIEMPRE las 5 esferas distribuidas en diferentes planetas aleatorios.
-    const stars = [1, 2, 3, 4, 5];
+    // Solo 2 esferas aleatorias (1★–5★) aparecen en los planetas cada 40 min; 6★ y 7★ tienen 0.90% de drop en Cuartel Patrulla Roja.
+    const starsPool = [1, 2, 3, 4, 5].sort(() => Math.random() - 0.5);
+    const stars = starsPool.slice(0, EXCURSION_CONSTANTS.DRAGON_BALL_WORLD_MIN_SPAWN);
     const shuffledZones = [...ZONE_ORDER].sort(() => Math.random() - 0.5);
     const now = Date.now();
     for (let i = 0; i < stars.length; i++) {
@@ -611,7 +614,7 @@ export class AuthoritativeGameServer {
       this.broadcastGlobal({
         type: 'global_announcement',
         message:
-          '¡Las 5 Esferas del Dragón (1★–5★) han reaparecido en diferentes planetas! Las 6★ y 7★ se obtienen en el Cuartel Patrulla Roja.',
+          '¡2 Esferas del Dragón (1★–5★) han aparecido en distintos planetas! Aparecen cada 40 min. Las 6★ y 7★ tienen 0.90% de drop en el Cuartel Patrulla Roja.',
         tone: 'dragon',
       });
     }
@@ -997,6 +1000,8 @@ export class AuthoritativeGameServer {
         hairColor: cfg.transformation.hairColor,
         lightning: cfg.transformation.lightning,
       },
+      uniqueTransformUnlocked: Boolean(input.savedState?.uniqueTransformUnlocked),
+      uniqueTransformActive: false,
       inventory: [
         { id: 'senzu', name: 'Semilla del Ermitaño', count: 5 },
         { id: 'capsula_ki', name: 'Cápsula de Ki', count: 3 },
@@ -1280,6 +1285,7 @@ export class AuthoritativeGameServer {
       isFlying: p.isFlying,
       isCharging: p.isCharging,
       transformed: p.transformed,
+      uniqueTransformActive: Boolean(p.uniqueTransformUnlocked && p.uniqueTransformActive),
       isDead: Boolean(p.isDead),
       hasShenlongPower: p.hasShenlongPower,
       appearance: { ...p.appearance },
@@ -1287,6 +1293,8 @@ export class AuthoritativeGameServer {
       fusionActive: p.fusion.active,
       fusionKind: p.fusion.kind,
       fusionName: p.fusion.active ? p.fusion.fusionName : undefined,
+      fusionPartnerRace: p.fusion.active ? p.fusion.partnerRace : undefined,
+      fusionPartnerEquipped: p.fusion.active && p.fusion.partnerEquipped ? { ...p.fusion.partnerEquipped } : undefined,
       clanLevel: p.clanId ? this.clans.get(p.clanId)?.level : undefined,
       supremeTitle: Boolean(p.clanId && p.clanId === this.supremeClanId && now < this.supremeClanUntil),
       equipped: { ...p.equipped },
@@ -1328,6 +1336,8 @@ export class AuthoritativeGameServer {
       upgrades: { ...p.upgrades },
       position: { ...p.position },
       transformation: { ...p.transformation },
+      uniqueTransformUnlocked: Boolean(p.uniqueTransformUnlocked),
+      uniqueTransformActive: Boolean(p.uniqueTransformActive),
       cooldowns: { ...p.cooldowns },
       equipped: { ...p.equipped },
       equipmentMeta: p.equipmentMeta
@@ -1434,6 +1444,19 @@ export class AuthoritativeGameServer {
       return { ok: false, reason: 'Estadística inválida.' };
     }
 
+    const limit = this.getPlayerPowerLimit(player);
+    const currentTier = clamp(
+      Math.round(player.powerLimitTier ?? 0),
+      0,
+      POWER_LIMIT_TIERS.length - 1,
+    );
+    if (player.powerLevel >= limit && currentTier < POWER_LIMIT_TIERS.length - 1) {
+      return {
+        ok: false,
+        reason: `¡Alcanzaste tu límite de ${limit.toLocaleString('es-ES')} PL! Visita a El Gran Patriarca en el Planeta Namek para romper tu límite y volver a subir estadísticas.`,
+      };
+    }
+
     if (stat === 'critChance' && player.stats.critChance >= COMBAT_CONSTANTS.MAX_CRIT_CHANCE) {
       return { ok: false, reason: 'Probabilidad de crítico al máximo.' };
     }
@@ -1448,7 +1471,7 @@ export class AuthoritativeGameServer {
     recalculateStats(player);
 
     // Slight bonus PL when training stats directly
-    this.addPlayerPower(player, 12);
+    this.addPlayerPower(player, 5);
     this.checkPlayerSkillUnlocks(player, Date.now(), true);
     this.checkQuestAutoProgress(player);
 
@@ -1638,17 +1661,23 @@ export class AuthoritativeGameServer {
     }
 
     if (req.action === 'melee') {
-      if (now - player.lastMeleeAt < COMBAT_CONSTANTS.MELEE_COOLDOWN_MS) {
+      if (!player.actionCooldowns) player.actionCooldowns = {};
+      const meleeReadyAt = player.actionCooldowns.meleeUntil ?? 0;
+      if (meleeReadyAt > 0 && now < meleeReadyAt) {
         return baseFail('Ataque en enfriamiento.');
       }
       if (now - player.lastMeleeAt > COMBAT_CONSTANTS.MELEE_COMBO_RESET_MS) {
         player.meleeComboStep = 0;
       }
-      const step = player.meleeComboStep % 4;
-      player.meleeComboStep = (step + 1) % 4;
+      const comboHits = COMBAT_CONSTANTS.MELEE_COMBO_HITS;
+      const step = player.meleeComboStep % comboHits;
+      const isFinisher = step === comboHits - 1;
+      player.meleeComboStep = (step + 1) % comboHits;
+      const castTimeMs = isFinisher ? 340 : step === 1 ? 210 : 190;
       player.lastMeleeAt = now;
-      if (!player.actionCooldowns) player.actionCooldowns = {};
-      player.actionCooldowns.meleeUntil = now + COMBAT_CONSTANTS.MELEE_COOLDOWN_MS;
+      player.actionCooldowns.meleeUntil = isFinisher
+        ? now + COMBAT_CONSTANTS.MELEE_COMBO_FINISHER_COOLDOWN_MS
+        : 0;
       player.isCharging = false;
 
       const mult = COMBAT_CONSTANTS.MELEE_COMBO_MULTIPLIERS[step];
@@ -1665,7 +1694,7 @@ export class AuthoritativeGameServer {
       }
 
       if (hitMob && distance3D(player.position, hitMob.position) <= COMBAT_CONSTANTS.MELEE_RANGE + hitMob.scale) {
-        const res = this.applyDamageToMob(player, hitMob, mult, now, step === 3 ? 'FINISHER' : undefined);
+        const res = this.applyDamageToMob(player, hitMob, mult, now, isFinisher ? 'FINISHER' : undefined);
         damageEvents.push(res.event);
         lootSpawned.push(...res.loot);
         totalPL += res.plGain;
@@ -1676,7 +1705,7 @@ export class AuthoritativeGameServer {
         const dx = hitMob.position.x - player.position.x;
         const dz = hitMob.position.z - player.position.z;
         const len = Math.hypot(dx, dz) || 1;
-        if (step === 3 && hitMob.archetype !== 'boss') {
+        if (isFinisher && hitMob.archetype !== 'boss') {
           hitMob.position.x += (dx / len) * 2.2;
           hitMob.position.z += (dz / len) * 2.2;
         }
@@ -1687,7 +1716,7 @@ export class AuthoritativeGameServer {
           { ...player.position, y: player.position.y + 1.2 },
           { ...hitMob.position, y: hitMob.position.y + 1.2 },
           RACE_CONFIGS[player.race].auraColor,
-          { castCategory: 'melee', comboStep: step, castTimeMs: 280 },
+          { castCategory: 'melee', comboStep: step, castTimeMs },
         );
 
         return {
@@ -1701,7 +1730,7 @@ export class AuthoritativeGameServer {
           potentialGained: totalPotential,
           knockbackDir: { x: dx / len, y: 0, z: dz / len },
           comboStep: step,
-          hitstopMs: step === 3 || res.event.isCrit ? 52 : 24,
+          hitstopMs: isFinisher || res.event.isCrit ? 52 : 22,
           vfx: 'melee',
           vfxOrigin: { ...player.position },
           vfxTarget: { ...hitMob.position },
@@ -1719,7 +1748,7 @@ export class AuthoritativeGameServer {
           z: player.position.z + Math.cos(player.rotationY) * 2.8,
         },
         RACE_CONFIGS[player.race].auraColor,
-        { castCategory: 'melee', comboStep: step, castTimeMs: 280 },
+        { castCategory: 'melee', comboStep: step, castTimeMs },
       );
 
       return {
@@ -1962,8 +1991,9 @@ export class AuthoritativeGameServer {
 
       // A) MELEE (Golpe Dragón / Golpe Demoníaco / Golpe Galick)
       if (skill.category === 'melee') {
-        const step = player.meleeComboStep % 4;
-        player.meleeComboStep = (step + 1) % 4;
+        const comboHits = COMBAT_CONSTANTS.MELEE_COMBO_HITS;
+        const step = player.meleeComboStep % comboHits;
+        player.meleeComboStep = (step + 1) % comboHits;
         player.lastMeleeAt = now;
         const hitMob = pickTarget();
         if (hitMob) {
@@ -2867,7 +2897,7 @@ export class AuthoritativeGameServer {
       }
       player.kills += 1;
       this.recordDailyProgress(player, 'kills', 1);
-      this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+      this.recordStoryAndBountyKill(player, mob);
       if (tpl.archetype === 'boss') {
         this.recordDailyProgress(player, 'bossKills', 1);
       }
@@ -2880,7 +2910,7 @@ export class AuthoritativeGameServer {
       const superVarMult = mob.isSuperVariant ? 2 : 1;
       const killPlReward = this.addPlayerPower(
         player,
-        Math.max(1, Math.round(tpl.powerReward * triTueMult * eventPlMult * runModeMult * superVarMult)),
+        Math.max(1, Math.round(tpl.powerReward * 0.55 * triTueMult * eventPlMult * runModeMult * superVarMult)),
       );
       this.grantPlayerXp(
         player,
@@ -2951,25 +2981,24 @@ export class AuthoritativeGameServer {
         const ledger = this.bossDamageLedger.get(mob.instanceId);
         let topWinner = player;
         let topDamage = -1;
+        const contributors = new Set<PlayerState>([player]);
         if (ledger) {
           for (const [uid, dealt] of ledger.entries()) {
             if (dealt <= 0) continue;
             const contributor = this.players.get(uid);
             if (!contributor) continue;
+            contributors.add(contributor);
             if (dealt > topDamage) {
               topDamage = dealt;
               topWinner = contributor;
             }
             if (contributor.id !== player.id) {
-              this.addPlayerPower(contributor, tpl.powerReward);
+              this.addPlayerPower(contributor, Math.max(1, Math.round(tpl.powerReward * 0.55)));
               contributor.potentialPoints += 8;
               contributor.zeni += 1000;
               if (tpl.isSuperBoss) this.addPlayerGems(contributor, 2);
             }
             if (!tpl.isSuperBoss) {
-              if (Math.random() < 0.15) {
-                this.addInventoryItem(contributor, 'armadura_saiyan', 1);
-              }
               if (Math.random() < 0.14) {
                 this.grantRandomMissingDragonBall(contributor, mob.name);
               }
@@ -2977,6 +3006,8 @@ export class AuthoritativeGameServer {
           }
           this.bossDamageLedger.delete(mob.instanceId);
         }
+        // Roll boss-specific outfit drops independently for each participant (respecting equipment rarities)
+        this.rollAndGrantBossOutfitDrops(contributors, mob.templateId, mob.name);
         this.mobLastHitAt.delete(mob.instanceId);
         this.nextBossSpecialAt.delete(mob.instanceId);
 
@@ -3255,7 +3286,7 @@ export class AuthoritativeGameServer {
 
           if (!isRaid) {
             const ballChance = isRR
-              ? Math.min(45, RED_RIBBON_CONSTANTS.BOSS_DRAGON_BALL_BASE_PCT + exc.phase * 3)
+              ? RED_RIBBON_CONSTANTS.DRAGON_BALL_67_DROP_PCT // 0.90% exacto para esferas 6★ y 7★
               : Math.min(35, 6 + exc.phase * 2.5);
             if (Math.random() * 100 < ballChance) {
               this.grantRandomMissingDragonBall(
@@ -3276,6 +3307,19 @@ export class AuthoritativeGameServer {
               );
             }
           }
+        }
+        // Ultra-rare 0.90% chance for Dragon Balls 6★ and 7★ on Red Ribbon non-boss enemies
+        if (
+          isRR &&
+          !isPhaseBoss &&
+          !isRaid &&
+          Math.random() * 100 < RED_RIBBON_CONSTANTS.DRAGON_BALL_67_DROP_PCT
+        ) {
+          this.grantRandomMissingDragonBall(
+            player,
+            `Cuartel Patrulla Roja Fase ${exc.phase}`,
+            true,
+          );
         }
         // Decrement private run phase enemy counter
         const zoneMobs = this.mobsByZone.get(player.zoneId);
@@ -3703,14 +3747,17 @@ export class AuthoritativeGameServer {
   private advanceQuestOnKill(player: PlayerState, mob: MobState): void {
     const q = QUEST_CHAIN[player.questIndex];
     if (!q || player.questReadyToTurnIn) return;
+    if (this.isPrivateRunZone(mob.zoneId) || mob.isEventMob || mob.isPopoTrialBoss) return;
     if (q.objectiveType === 'kill_any') {
-      if (!q.targetZoneId || q.targetZoneId === player.zoneId) {
+      if (!q.targetZoneId || q.targetZoneId === mob.zoneId) {
         player.questProgress = Math.min(q.targetCount, player.questProgress + 1);
         if (player.questProgress >= q.targetCount) player.questReadyToTurnIn = true;
       }
     } else if (q.objectiveType === 'kill_boss' && mob.archetype === 'boss') {
-      player.questProgress = q.targetCount;
-      player.questReadyToTurnIn = true;
+      if (!q.targetZoneId || q.targetZoneId === mob.zoneId) {
+        player.questProgress = q.targetCount;
+        player.questReadyToTurnIn = true;
+      }
     }
     this.checkQuestAutoProgress(player);
   }
@@ -3824,8 +3871,8 @@ export class AuthoritativeGameServer {
       const sReq = getStoryQuestRequirement(sq);
       const targetSub = SUB_ZONE_MAP[sq.subZoneId];
       const inTargetZone = Boolean(
-        player.currentSubZoneId === sq.subZoneId ||
-          (targetSub && player.zoneId === targetSub.zoneId),
+        (player.currentSubZoneId ?? 'aldea_aru') === sq.subZoneId &&
+          (!targetSub || player.zoneId === targetSub.zoneId),
       );
       if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== sIdx) {
         player.storyQuestProgress = { questIndex: sIdx, kills: 0, bossKills: 0 };
@@ -3947,19 +3994,11 @@ export class AuthoritativeGameServer {
   private grantRandomMissingDragonBall(
     player: PlayerState,
     sourceLabel: string,
-    allowStars67 = false,
+    onlyStars67 = false,
   ): number | null {
-    // Las esferas 6★ y 7★ son exclusivas del Cuartel Patrulla Roja
-    const maxStar = allowStars67 ? 7 : 5;
-    const missingExclusive: number[] = [];
-    const missingPool: number[] = [];
-    for (let s = 1; s <= maxStar; s++) {
-      if (!player.dragonBalls.includes(s)) {
-        missingPool.push(s);
-        if (allowStars67 && s >= 6) missingExclusive.push(s);
-      }
-    }
-    const pickFrom = missingExclusive.length > 0 ? missingExclusive : missingPool;
+    // Las esferas 6★ y 7★ son exclusivas del Cuartel Patrulla Roja (0.90% de dropeo)
+    const candidateStars = onlyStars67 ? [6, 7] : [1, 2, 3, 4, 5];
+    const pickFrom = candidateStars.filter((s) => !player.dragonBalls.includes(s));
     if (pickFrom.length === 0) return null;
     const star = pickFrom[Math.floor(Math.random() * pickFrom.length)];
     player.dragonBalls = [...player.dragonBalls, star].sort((a, b) => a - b);
@@ -4268,6 +4307,23 @@ export class AuthoritativeGameServer {
           player.disciple.stats.hp = player.disciple.stats.maxHp;
         }
         messages.push(`Discípulo +${boost}% stats permanentes`);
+      } else if (wid === 'unique_transformation') {
+        const uCfg = UNIQUE_TRANSFORM_CONFIGS[player.race];
+        const hasScroll = player.inventory.some((i) => i.id === uCfg.scrollItemId && i.count > 0);
+        if (player.uniqueTransformUnlocked) {
+          const plGain = 40000;
+          const zeniGain = 50000;
+          this.addPlayerPower(player, plGain);
+          player.zeni += zeniGain;
+          messages.push(`Ya dominas ${uCfg.name}: +${plGain.toLocaleString('es-ES')} PL y +${zeniGain.toLocaleString('es-ES')} Zeni`);
+        } else if (hasScroll) {
+          const plGain = 25000;
+          this.addPlayerPower(player, plGain);
+          messages.push(`Ya tienes el ${ITEM_CATALOG[uCfg.scrollItemId].name} en tu mochila (+${plGain.toLocaleString('es-ES')} PL)`);
+        } else {
+          this.addInventoryItem(player, uCfg.scrollItemId, 1, false);
+          messages.push(`Pergamino obtenido en mochila: ${ITEM_CATALOG[uCfg.scrollItemId].name} (ábrelo desde tu Mochila para aprender ${uCfg.name})`);
+        }
       }
     }
 
@@ -4295,6 +4351,88 @@ export class AuthoritativeGameServer {
     return {
       ok: true,
       message,
+      player: this.clonePlayer(player),
+    };
+  }
+
+  learnUniqueTransformScroll(
+    playerId: string,
+  ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    const uCfg = UNIQUE_TRANSFORM_CONFIGS[player.race];
+    const scrollItem = player.inventory.find((i) => i.id === uCfg.scrollItemId && i.count > 0);
+    if (!scrollItem) {
+      return {
+        ok: false,
+        reason: `Necesitas el ${ITEM_CATALOG[uCfg.scrollItemId].name} (se obtiene únicamente mediante un deseo a Shenlong).`,
+      };
+    }
+    if (player.uniqueTransformUnlocked) {
+      return { ok: false, reason: `Ya desbloqueaste ${uCfg.name}.` };
+    }
+    scrollItem.count -= 1;
+    player.inventory = player.inventory.filter((i) => i.count > 0);
+    player.uniqueTransformUnlocked = true;
+    recalculateStats(player);
+    this.broadcastGlobal({
+      type: 'global_announcement',
+      message: `¡${player.name} ha aprendido la transformación única ${uCfg.name}!`,
+      tone: 'dragon',
+    });
+    return {
+      ok: true,
+      message: `¡Transformación única ${uCfg.name} aprendida! Actívala con la tecla T o el botón del HUD.`,
+      player: this.clonePlayer(player),
+    };
+  }
+
+  toggleUniqueTransform(
+    playerId: string,
+  ): { ok: boolean; reason?: string; message?: string; player?: PlayerState } {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
+    if (player.isDead) return { ok: false, reason: 'No puedes transformarte mientras estás derrotado.' };
+    const uCfg = UNIQUE_TRANSFORM_CONFIGS[player.race];
+    if (!player.uniqueTransformUnlocked) {
+      return {
+        ok: false,
+        reason: `Aún no desbloqueas ${uCfg.name}. Pide el deseo a Shenlong y aprende el pergamino.`,
+      };
+    }
+    if (player.uniqueTransformActive) {
+      player.uniqueTransformActive = false;
+      recalculateStats(player);
+      this.broadcastPlayerUpdate(player, player.id);
+      return {
+        ok: true,
+        message: `${uCfg.name} desactivado.`,
+        player: this.clonePlayer(player),
+      };
+    }
+    const minKi = Math.max(25, Math.round(player.stats.maxKi * 0.1));
+    if (player.stats.ki < minKi) {
+      return { ok: false, reason: `Necesitas al menos ${minKi} de Ki para desatar ${uCfg.name}.` };
+    }
+    // Turn off standard transformation to avoid conflicting visual forms
+    player.transformed = false;
+    player.transformation.active = false;
+    player.uniqueTransformActive = true;
+    const hpRatio = player.stats.maxHp > 0 ? player.stats.hp / player.stats.maxHp : 1;
+    recalculateStats(player);
+    player.stats.hp = Math.min(player.stats.maxHp, Math.round(player.stats.maxHp * Math.max(hpRatio, 0.75)));
+    this.broadcastPlayerUpdate(player, player.id);
+    this.emitPlayerCombatVfx(
+      player,
+      'transform',
+      { ...player.position },
+      { ...player.position },
+      uCfg.auraColor,
+      { secondaryColor: uCfg.auraOuterColor, castCategory: 'transform', castTimeMs: 420 },
+    );
+    return {
+      ok: true,
+      message: `¡${uCfg.name.toUpperCase()} ACTIVADO!`,
       player: this.clonePlayer(player),
     };
   }
@@ -4600,8 +4738,14 @@ export class AuthoritativeGameServer {
       player.stats.hp = clamp(player.stats.hp + res.hpDelta, minHp, player.stats.maxHp);
       player.stats.ki = clamp(player.stats.ki + adjustedKiDelta, 0, player.stats.maxKi);
       if (res.shouldDeactivateTransform) {
+        const hadUnique = Boolean(player.uniqueTransformActive);
         player.transformed = false;
         player.transformation.active = false;
+        player.uniqueTransformActive = false;
+        if (hadUnique) {
+          recalculateStats(player);
+          this.broadcastPlayerUpdate(player, player.id);
+        }
       }
       if (res.shouldStopFlight) {
         player.isFlying = false;
@@ -4613,6 +4757,8 @@ export class AuthoritativeGameServer {
         player.fusion.kind = 'none';
         player.fusion.bonusDamageMult = 1;
         player.fusion.fusionName = '';
+        player.fusion.partnerRace = undefined;
+        player.fusion.partnerEquipped = undefined;
         player.disciple.alive = true;
         recalculateStats(player);
         this.broadcastToZone(player.zoneId, {
@@ -4837,8 +4983,8 @@ export class AuthoritativeGameServer {
         20,
       );
       const rawPlGain = Math.max(
-        8,
-        Math.round(Math.min(p.powerLevel * 0.0015, 250 + effectiveStage * 80) + 10),
+        5,
+        Math.round(Math.min(p.powerLevel * 0.0008, 120 + effectiveStage * 40) + 5),
       );
       const gainedPl = this.addPlayerPower(p, rawPlGain);
       const gainedPt = 1;
@@ -5649,6 +5795,39 @@ export class AuthoritativeGameServer {
     return mob;
   }
 
+  private rollAndGrantBossOutfitDrops(
+    contributors: Set<PlayerState>,
+    bossTemplateId: string,
+    bossName: string,
+  ): void {
+    const table = BOSS_OUTFIT_DROPS[bossTemplateId];
+    if (!table || table.length === 0) return;
+
+    for (const participant of contributors) {
+      const wonItems: string[] = [];
+      for (const entry of table) {
+        if (Math.random() * 100 >= entry.chancePct) continue;
+        const def = ITEM_CATALOG[entry.itemId];
+        if (!def) continue;
+        const rolled = rollBossEquipmentMeta(
+          entry.minRarity,
+          entry.maxRarity,
+          Boolean(entry.highTierRoll),
+        );
+        this.addInventoryItem(participant, entry.itemId, 1, false);
+        this.applyRolledEquipmentMeta(participant, entry.itemId, rolled);
+        const rarityLabel = RARITY_CONFIG[rolled.rarity]?.label ?? rolled.rarity;
+        wonItems.push(`${def.name} (${rarityLabel})`);
+      }
+      if (wonItems.length > 0) {
+        this.pushSelfSync(
+          participant,
+          `¡Botín de ${bossName}! Obtuviste: ${wonItems.join(', ')}.`,
+        );
+      }
+    }
+  }
+
   private handleBrolyDefeated(killer: PlayerState, mob: MobState, now: number): void {
     const zoneId = mob.zoneId;
     const zMobs = this.mobsByZone.get(zoneId);
@@ -5660,6 +5839,18 @@ export class AuthoritativeGameServer {
     this.bossDamageLedger.delete(mob.instanceId);
     this.mobLastHitAt.delete(mob.instanceId);
     this.nextBossSpecialAt.delete(mob.instanceId);
+
+    const contributors = new Set<PlayerState>([killer]);
+    if (ledger) {
+      for (const [uid, dealt] of ledger.entries()) {
+        if (dealt <= 0) continue;
+        const c = this.players.get(uid);
+        if (c && c.zoneId === zoneId) contributors.add(c);
+      }
+    }
+
+    // Shared outfit drops for EVERYONE who helped (each rolls independently with drop chance & rarity)
+    this.rollAndGrantBossOutfitDrops(contributors, mob.templateId, mob.name);
 
     if (mob.templateId === 'broly_base') {
       // Transform instantaneously into Super Saiyajin phase at the exact spot!
@@ -5715,40 +5906,30 @@ export class AuthoritativeGameServer {
       return;
     }
 
-    // Phase 2 (super_broly_ssj) defeated -> unlock Disciple & schedule next spawn in 40 min
+    // Phase 2 (super_broly_ssj) defeated -> Disciple ONLY for the killing blow (killer)!
     this.activeBrolyId = null;
     this.nextBrolySpawnAt = now + BROLY_EVENT_CONSTANTS.SPAWN_INTERVAL_MS;
 
-    const unlockTargets = new Set<PlayerState>([killer]);
-    if (ledger) {
-      for (const [uid, dealt] of ledger.entries()) {
-        if (dealt <= 0) continue;
-        const c = this.players.get(uid);
-        if (c && c.zoneId === zoneId) unlockTargets.add(c);
-      }
-    }
-    for (const p of unlockTargets) {
-      if (!p.disciple.unlocked) {
-        p.disciple.unlocked = true;
-        p.disciple.alive = true;
-        p.disciple.respawnAt = 0;
-        p.disciple.stats.hp = p.disciple.stats.maxHp;
-        p.disciple.stats.ki = p.disciple.stats.maxKi;
-        p.disciple.position = {
-          x: p.position.x + 3.0,
-          y: p.position.y,
-          z: p.position.z + 0.8,
-        };
-        this.pushSelfSync(
-          p,
-          '¡Venciste a Broly Super Saiyajin! ¡Tu Discípulo (Đệ Tử) se ha activado automáticamente!',
-        );
-      }
+    if (!killer.disciple.unlocked) {
+      killer.disciple.unlocked = true;
+      killer.disciple.alive = true;
+      killer.disciple.respawnAt = 0;
+      killer.disciple.stats.hp = killer.disciple.stats.maxHp;
+      killer.disciple.stats.ki = killer.disciple.stats.maxKi;
+      killer.disciple.position = {
+        x: killer.position.x + 3.0,
+        y: killer.position.y,
+        z: killer.position.z + 0.8,
+      };
+      this.pushSelfSync(
+        killer,
+        '¡Diste el golpe de muerte a Broly Super Saiyajin! ¡Tu Discípulo (Đệ Tử) se ha activado automáticamente!',
+      );
     }
     this.addPlayerGems(killer, 2);
     this.broadcastGlobal({
       type: 'global_announcement',
-      message: `¡${killer.name} derrotó a Broly Super Saiyajin en Planeta Namek (+2 Cristales Divinos)! Próxima aparición en 40 minutos.`,
+      message: `¡${killer.name} dio el golpe final a Broly Super Saiyajin en Planeta Namek (+2 Cristales Divinos)! Próxima aparición en 40 minutos.`,
       tone: 'boss',
     });
   }
@@ -6098,6 +6279,7 @@ export class AuthoritativeGameServer {
         const tpl = MOB_TEMPLATES[targetMob.templateId];
         targetMob.alive = false;
         targetMob.respawnAt =
+          targetMob.isEventMob ||
           targetMob.isPopoTrialBoss ||
           targetMob.templateId === 'broly_base' ||
           targetMob.templateId === 'super_broly_ssj'
@@ -6124,7 +6306,7 @@ export class AuthoritativeGameServer {
         }
         d.kills += 1;
         this.recordDailyProgress(player, 'kills', 1);
-        this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+        this.recordStoryAndBountyKill(player, targetMob);
         if (tpl.archetype === 'boss') {
           this.recordDailyProgress(player, 'bossKills', 1);
         }
@@ -6558,8 +6740,9 @@ export class AuthoritativeGameServer {
       bonusDamageMult: mult,
       partnerName: player.disciple.name,
       partnerRace: player.disciple.race,
+      partnerEquipped: { ...player.disciple.equipped },
       isCopilot: false,
-      bonusCritPct: kind === 'pothala' ? FUSION_CONFIG.POTARA_BONUS_CRIT_PCT : 0,
+      bonusCritPct: 0,
       statFormula: kind === 'pothala' ? 'disciple_potara' : 'disciple_dance',
       danceStartedAt: now,
     };
@@ -6578,17 +6761,18 @@ export class AuthoritativeGameServer {
       type: 'player_updated',
       player: this.toSnapshot(player),
     });
+    const transferPct = kind === 'pothala' ? 100 : 50;
     this.broadcastGlobal({
       type: 'global_announcement',
-      message: `¡${player.name} y ${player.disciple.name} se fusionaron en ${fusionName} (${kind === 'pothala' ? 'Potara ×1.35 · +15% Crit · Sin Cooldown' : 'Danza Metamoru ×1.20'})!`,
+      message: `¡${player.name} y ${player.disciple.name} se fusionaron en ${fusionName} (${kind === 'pothala' ? 'Potara +100% Stats · Sin Cooldown' : 'Danza Metamoru +50% Stats'})!`,
       tone: 'info',
     });
     return {
       ok: true,
       message:
         kind === 'pothala'
-          ? `¡Fusión Potara ${fusionName} activa 15 min (×1.35 stats · +15% Crítico · SSJ/Kaioken habilitados)!`
-          : `¡Fusión Metamoru ${fusionName} activa 10 min (×1.20 stats · Chaleco Metamoru)!`,
+          ? `¡Fusión Potara ${fusionName} activa 15 min (+${transferPct}% de todas las stats de tu Discípulo y equipo mezclado)!`
+          : `¡Fusión Metamoru ${fusionName} activa 10 min (+${transferPct}% de todas las stats de tu Discípulo y equipo mezclado)!`,
       player: this.clonePlayer(player),
     };
   }
@@ -6603,6 +6787,8 @@ export class AuthoritativeGameServer {
     player.fusion.bonusDamageMult = 1;
     player.fusion.partnerId = undefined;
     player.fusion.partnerName = undefined;
+    player.fusion.partnerRace = undefined;
+    player.fusion.partnerEquipped = undefined;
     player.fusion.partnerStatsBonus = undefined;
     player.fusion.bonusCritPct = 0;
     player.fusion.isCopilot = false;
@@ -8031,6 +8217,13 @@ export class AuthoritativeGameServer {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     if (player.isTrading) return { ok: false, reason: 'No puedes comprar amuletos mientras comercias.' };
+    if (player.zoneId !== 'montana_paozu' || player.currentSubZoneId !== 'torre_karin') {
+      return {
+        ok: false,
+        reason:
+          'Debes hablar con Kaiosama en la Torre de Karin (Palacio de Kamisama) para comprar amuletos.',
+      };
+    }
     const def = AMULET_CATALOG[amuletId];
     if (!def) return { ok: false, reason: 'Amuleto inválido.' };
     const dur = AMULET_DURATIONS[durationKey];
@@ -8282,16 +8475,48 @@ export class AuthoritativeGameServer {
     };
   }
 
-  private recordStoryAndBountyKill(player: PlayerState, isBoss: boolean): void {
-    const qIdx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
-    if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== qIdx) {
-      player.storyQuestProgress = { questIndex: qIdx, kills: 0, bossKills: 0 };
+  private recordStoryAndBountyKill(player: PlayerState, mob: MobState): void {
+    if (this.isPrivateRunZone(mob.zoneId) || mob.isEventMob || mob.isPopoTrialBoss) {
+      return;
     }
-    player.storyQuestProgress.kills += 1;
-    if (isBoss) {
-      player.storyQuestProgress.bossKills += 1;
-      const sz = SUB_ZONE_MAP[player.currentSubZoneId ?? ''];
-      if (sz?.regionalBossId) {
+    const tpl = MOB_TEMPLATES[mob.templateId];
+    const isBoss = tpl?.archetype === 'boss' || mob.archetype === 'boss';
+    const playerSubZone = player.currentSubZoneId ?? 'aldea_aru';
+    const killSubZone = mob.regionalSubZoneId ?? playerSubZone;
+
+    const qIdx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
+    const activeStory = MAIN_QUEST_CHAIN_26[qIdx];
+    if (activeStory) {
+      if (!player.storyQuestProgress || player.storyQuestProgress.questIndex !== qIdx) {
+        player.storyQuestProgress = { questIndex: qIdx, kills: 0, bossKills: 0 };
+      }
+      const storyTargetSub = SUB_ZONE_MAP[activeStory.subZoneId];
+      const storyReq = getStoryQuestRequirement(activeStory);
+      const inStoryArea = Boolean(
+        storyTargetSub &&
+          mob.zoneId === storyTargetSub.zoneId &&
+          playerSubZone === activeStory.subZoneId &&
+          killSubZone === activeStory.subZoneId,
+      );
+      if (inStoryArea) {
+        if (storyReq.kind === 'kills') {
+          player.storyQuestProgress.kills += 1;
+        } else if (storyReq.kind === 'boss' && isBoss) {
+          const matchesStoryBoss =
+            !storyTargetSub?.regionalBossId ||
+            !mob.regionalBossId ||
+            mob.regionalBossId === storyTargetSub.regionalBossId;
+          if (matchesStoryBoss) {
+            player.storyQuestProgress.bossKills += 1;
+          }
+        }
+      }
+    }
+
+    if (isBoss && mob.regionalBossId && (!mob.regionalSubZoneId || playerSubZone === mob.regionalSubZoneId)) {
+      const bossSubId = mob.regionalSubZoneId ?? playerSubZone;
+      const sz = SUB_ZONE_MAP[bossSubId];
+      if (sz?.regionalBossId === mob.regionalBossId) {
         const list = new Set(player.defeatedRegionalBosses ?? []);
         list.add(sz.regionalBossId);
         player.defeatedRegionalBosses = [...list];
@@ -8314,10 +8539,20 @@ export class AuthoritativeGameServer {
     }
 
     if (player.activeBounty && player.activeBounty.kills < player.activeBounty.targetKills) {
-      player.activeBounty.kills = Math.min(
-        player.activeBounty.targetKills,
-        player.activeBounty.kills + 1,
-      );
+      const bounty = REPEATABLE_BOUNTIES.find((b) => b.id === player.activeBounty!.id);
+      const bountySub = bounty ? SUB_ZONE_MAP[bounty.subZoneId] : undefined;
+      if (
+        bounty &&
+        bountySub &&
+        mob.zoneId === bountySub.zoneId &&
+        playerSubZone === bounty.subZoneId &&
+        killSubZone === bounty.subZoneId
+      ) {
+        player.activeBounty.kills = Math.min(
+          player.activeBounty.targetKills,
+          player.activeBounty.kills + 1,
+        );
+      }
     }
   }
 
@@ -8331,7 +8566,7 @@ export class AuthoritativeGameServer {
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     const idx = clamp(Math.round(player.storyQuestIndex ?? 0), 0, MAIN_QUEST_CHAIN_26.length);
     if (idx >= MAIN_QUEST_CHAIN_26.length) {
-      return { ok: false, reason: '¡Completaste las 36 misiones principales de la leyenda!' };
+      return { ok: false, reason: `¡Completaste las ${MAIN_QUEST_CHAIN_26.length} misiones principales de la leyenda!` };
     }
     const q = MAIN_QUEST_CHAIN_26[idx];
     if (player.powerLevel < q.requiredPL) {
@@ -8348,8 +8583,8 @@ export class AuthoritativeGameServer {
     const targetSub = SUB_ZONE_MAP[q.subZoneId];
     if (req.kind === 'explore') {
       const inTarget =
-        player.currentSubZoneId === q.subZoneId ||
-        (targetSub && player.zoneId === targetSub.zoneId);
+        (player.currentSubZoneId ?? 'aldea_aru') === q.subZoneId &&
+        (!targetSub || player.zoneId === targetSub.zoneId);
       if (!inTarget) {
         return {
           ok: false,
@@ -8360,14 +8595,14 @@ export class AuthoritativeGameServer {
       if (player.storyQuestProgress.kills < req.target) {
         return {
           ok: false,
-          reason: `Aún te falta derrotar enemigos (${player.storyQuestProgress.kills}/${req.target}).`,
+          reason: `Aún te falta derrotar enemigos en ${req.subZoneName} (${player.storyQuestProgress.kills}/${req.target}).`,
         };
       }
     } else if (req.kind === 'boss') {
       if (player.storyQuestProgress.bossKills < req.target) {
         return {
           ok: false,
-          reason: `Debes derrotar 1 Jefe en combate (${player.storyQuestProgress.bossKills}/${req.target}).`,
+          reason: `Debes derrotar al Jefe en ${req.subZoneName} (${player.storyQuestProgress.bossKills}/${req.target}).`,
         };
       }
     }
@@ -8436,9 +8671,10 @@ export class AuthoritativeGameServer {
       kills: 0,
       targetKills: bounty.targetKills,
     };
+    const bountySubName = SUB_ZONE_MAP[bounty.subZoneId]?.name ?? bounty.subZoneId;
     return {
       ok: true,
-      message: `Caza "${bounty.title}" aceptada: derrota ${bounty.targetKills} enemigos.`,
+      message: `Caza "${bounty.title}" aceptada: derrota ${bounty.targetKills} enemigos en ${bountySubName}.`,
       player: this.clonePlayer(player),
     };
   }
@@ -8472,9 +8708,10 @@ export class AuthoritativeGameServer {
       return { ok: false, reason: 'Primero acepta esta caza para empezar a contar derrotas.' };
     }
     if (player.activeBounty.kills < player.activeBounty.targetKills) {
+      const bountySubName = SUB_ZONE_MAP[bounty.subZoneId]?.name ?? bounty.subZoneId;
       return {
         ok: false,
-        reason: `Aún te falta derrotar enemigos (${player.activeBounty.kills}/${player.activeBounty.targetKills}).`,
+        reason: `Aún te falta derrotar enemigos en ${bountySubName} (${player.activeBounty.kills}/${player.activeBounty.targetKills}).`,
       };
     }
 
@@ -8839,6 +9076,7 @@ export class AuthoritativeGameServer {
           const tpl = MOB_TEMPLATES[m.templateId];
           m.alive = false;
           m.respawnAt =
+            m.isEventMob ||
             m.isPopoTrialBoss ||
             m.templateId === 'broly_base' ||
             m.templateId === 'super_broly_ssj'
@@ -8862,7 +9100,7 @@ export class AuthoritativeGameServer {
           }
           d.kills += 1;
           this.recordDailyProgress(player, 'kills', 1);
-          this.recordStoryAndBountyKill(player, tpl.archetype === 'boss');
+          this.recordStoryAndBountyKill(player, m);
           if (tpl.archetype === 'boss') {
             this.recordDailyProgress(player, 'bossKills', 1);
           }
@@ -9584,10 +9822,20 @@ export class AuthoritativeGameServer {
         reason: `Necesitas ${cfg.costStones} Piedras ★ (tienes ${ownedStones}).`,
       };
     }
+    const ownedGems = Math.max(0, Math.round(player.gems ?? 0));
+    if (cfg.costGems > 0 && ownedGems < cfg.costGems) {
+      return {
+        ok: false,
+        reason: `Necesitas ${cfg.costGems} Cristales Divinos para romper este límite (tienes ${ownedGems}).`,
+      };
+    }
 
     player.zeni -= cfg.costZeni;
     if (cfg.costStones > 0 && stoneSlot) {
       stoneSlot.count -= cfg.costStones;
+    }
+    if (cfg.costGems > 0) {
+      player.gems = ownedGems - cfg.costGems;
     }
     player.powerLimitTier = nextTier;
     player.powerLimit = cfg.maxPL;
@@ -9619,6 +9867,13 @@ export class AuthoritativeGameServer {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, reason: 'Jugador no encontrado.' };
     if (player.isTrading) return { ok: false, reason: 'No puedes comprar mientras comercias.' };
+    if (player.zoneId !== 'montana_paozu' || player.currentSubZoneId !== 'torre_karin') {
+      return {
+        ok: false,
+        reason:
+          'Debes hablar con Kaiosama en la Torre de Karin (Palacio de Kamisama) para comprar en la Tienda de Cristales.',
+      };
+    }
     const offer = GEM_SHOP_ITEMS.find((o) => o.id === offerId);
     if (!offer) return { ok: false, reason: 'Oferta inválida.' };
     const ownedGems = Math.max(0, Math.round(player.gems ?? 0));
@@ -9632,6 +9887,12 @@ export class AuthoritativeGameServer {
       const existing = player.inventory.find((i) => i.id === 'pendientes_pothala' && i.count > 0);
       if (existing) {
         return { ok: false, reason: 'Ya posees los Pendientes Pothala.' };
+      }
+    }
+    if (offer.itemId === 'radar_dragon') {
+      const existing = player.inventory.find((i) => i.id === 'radar_dragon' && i.count > 0);
+      if (existing) {
+        return { ok: false, reason: 'Ya posees el Radar del Dragón.' };
       }
     }
     player.gems = ownedGems - offer.priceGems;

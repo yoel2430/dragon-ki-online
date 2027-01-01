@@ -17,6 +17,15 @@ import { TowerAscentModal } from './components/TowerAscentModal.tsx';
 import { TrunksRaidModal } from './components/TrunksRaidModal.tsx';
 import { UranaiBabaModal } from './components/UranaiBabaModal.tsx';
 import { ZoneMapModal } from './components/ZoneMapModal.tsx';
+import { useFirebaseAuth } from './components/FirebaseProvider.tsx';
+import {
+  loadAccountCharacter,
+  saveCharacterToCloud,
+  signOutAccount,
+  type CharacterSaveDoc,
+  type LoadedAccountResult,
+  type UserProfileDoc,
+} from './lib/characterDb.ts';
 import { soundEngine } from './game/audio.ts';
 import {
   loadGameSettings,
@@ -41,7 +50,6 @@ import type {
   RaceId,
   RaidRunSummary,
   RemotePlayerSnapshot,
-  SaveSlotId,
   SkillSlot,
   StatKey,
   WishId,
@@ -63,6 +71,14 @@ interface AnnouncementMessage {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<DragonBallEngine | null>(null);
+
+  const { user: fbUser, authReady } = useFirebaseAuth();
+  const [account, setAccount] = useState<LoadedAccountResult | null>(null);
+  const [accountLoading, setAccountLoading] = useState(false);
+  const activeProfileRef = useRef<UserProfileDoc | null>(null);
+  const lastSavedSigRef = useRef<string>('');
+  const pendingSaveTimerRef = useRef<number | null>(null);
+  const latestPlayerRef = useRef<PlayerState | null>(null);
 
   const [mode, setMode] = useState<'title' | 'playing'>('title');
   const [selectedRace, setSelectedRace] = useState<RaceId>('saiyan');
@@ -101,7 +117,7 @@ export default function App() {
   settingsRef.current = settings;
 
   const [activeModal, setActiveModal] = useState<
-    'none' | 'stats' | 'bag' | 'shop' | 'map' | 'wish' | 'senzu_plant' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower' | 'trunks_raid' | 'settings'
+    'none' | 'stats' | 'bag' | 'shop' | 'gem_shop' | 'map' | 'wish' | 'senzu_plant' | 'disciple' | 'social' | 'activities' | 'gran_patriarca' | 'master' | 'uranai_baba' | 'karin_tower' | 'trunks_raid' | 'settings'
   >('none');
   const [mapViaSpaceship, setMapViaSpaceship] = useState(false);
   const [mapInitialTab, setMapInitialTab] = useState<'map' | 'quests'>('map');
@@ -272,18 +288,193 @@ export default function App() {
     engineRef.current?.setPreviewAppearance(next);
   };
 
-  const handleStart = async (
-    name: string,
-    race: RaceId,
-    slotId: SaveSlotId,
-    appCfg: AppearanceConfig,
+  // Load Firestore profile & character whenever Firebase Auth user changes
+  useEffect(() => {
+    if (!authReady) return;
+    if (!fbUser) {
+      setAccount(null);
+      setAccountLoading(false);
+      activeProfileRef.current = null;
+      return;
+    }
+    let alive = true;
+    setAccountLoading(true);
+    loadAccountCharacter(fbUser.uid)
+      .then((res) => {
+        if (!alive) return;
+        setAccount((prev) => {
+          if (prev && prev.uid === fbUser.uid && prev.profile && res.needsCharacterSetup) {
+            return prev;
+          }
+          if (res.profile) activeProfileRef.current = res.profile;
+          return res;
+        });
+      })
+      .catch((err) => {
+        console.error('Error loading Firebase account:', err);
+        if (alive) {
+          setToast({
+            id: Date.now(),
+            text: 'No se pudo cargar tu cuenta desde Firebase.',
+            tone: 'warn',
+          });
+        }
+      })
+      .finally(() => {
+        if (alive) setAccountLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [authReady, fbUser?.uid]);
+
+  const computeSaveSignature = (p: PlayerState): string =>
+    JSON.stringify([
+      Math.round(p.powerLevel ?? 0),
+      p.powerLimitTier ?? 0,
+      Math.round(p.zeni ?? 0),
+      Math.round(p.gems ?? 0),
+      p.potentialPoints ?? 0,
+      p.kills ?? 0,
+      p.zoneId,
+      p.currentSubZoneId ?? '',
+      p.storyQuestIndex ?? 0,
+      p.storyQuestProgress?.kills ?? 0,
+      p.storyQuestProgress?.bossKills ?? 0,
+      p.questIndex ?? 0,
+      p.questProgress ?? 0,
+      p.questReadyToTurnIn ? 1 : 0,
+      p.senzuLevel ?? 1,
+      p.dragonBalls ?? [],
+      p.dragonBallsCollected ?? 0,
+      p.upgrades,
+      p.equipped,
+      p.inventory.map((i) => `${i.id}:${i.count}`),
+      p.equipmentMeta,
+      p.appearance,
+      p.disciple?.unlocked ? 1 : 0,
+      p.disciple?.name ?? '',
+      p.disciple?.race ?? '',
+      Math.round(p.disciple?.powerLevel ?? 0),
+      p.disciple?.equipped ?? {},
+      p.skillLevels ?? {},
+      p.skillBooks?.length ?? 0,
+      p.learningSkills?.length ?? 0,
+      p.scrollFragments ?? 0,
+      p.safeguardStones ?? 0,
+      p.starGems ?? {},
+      p.claimedMilestones?.length ?? 0,
+      p.defeatedRegionalBosses?.length ?? 0,
+      p.hasShenlongPower ? 1 : 0,
+      p.shenlongAuraUnlocked ? 1 : 0,
+      p.shenlongAuraEquipped ? 1 : 0,
+      p.knowsFusionDance ? 1 : 0,
+      p.uniqueTransformUnlocked ? 1 : 0,
+      p.tournamentPoints ?? 0,
+      p.tournamentWins ?? 0,
+      p.activeBounty?.id ?? '',
+      p.activeBounty?.kills ?? 0,
+      p.clanId ?? '',
+    ]);
+
+  const flushCloudSave = async (): Promise<void> => {
+    if (pendingSaveTimerRef.current !== null) {
+      window.clearTimeout(pendingSaveTimerRef.current);
+      pendingSaveTimerRef.current = null;
+    }
+    const profile = activeProfileRef.current;
+    const p = latestPlayerRef.current;
+    if (!profile || !p) return;
+    const sig = computeSaveSignature(p);
+    if (sig === lastSavedSigRef.current) return;
+    lastSavedSigRef.current = sig;
+    try {
+      await saveCharacterToCloud(profile, p);
+    } catch (err) {
+      console.error('Cloud save error:', err);
+      lastSavedSigRef.current = '';
+    }
+  };
+
+  // Fixed max-wait throttle (2.5s) so continuous combat/farming always flushes to Firestore
+  useEffect(() => {
+    latestPlayerRef.current = player;
+    if (mode !== 'playing' || !player || !activeProfileRef.current) return;
+    const sig = computeSaveSignature(player);
+    if (sig === lastSavedSigRef.current) return;
+    if (pendingSaveTimerRef.current !== null) return;
+    pendingSaveTimerRef.current = window.setTimeout(() => {
+      pendingSaveTimerRef.current = null;
+      void flushCloudSave();
+    }, 2500);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player, mode]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushCloudSave();
+      }
+    };
+    const onPageHide = () => {
+      void flushCloudSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      if (pendingSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingSaveTimerRef.current);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleEnterWorld = async (
+    profile: UserProfileDoc,
+    character: CharacterSaveDoc | null,
+    overrideSavedState?: Partial<PlayerState>,
   ) => {
     setStarting(true);
-    const ok = await engineRef.current?.startSession(name, race, slotId, appCfg);
+    activeProfileRef.current = profile;
+    const savedState = (overrideSavedState ?? character?.saveData ?? undefined) as
+      | Partial<PlayerState>
+      | undefined;
+    const effectiveRace = (savedState?.race ?? profile.race) as RaceId;
+    const effectiveAppearance = (savedState?.appearance ?? profile.appearance) as AppearanceConfig;
+    const ok = await engineRef.current?.startSession(
+      profile.username,
+      effectiveRace,
+      'Slot1',
+      effectiveAppearance,
+      {
+        playerId: profile.uid,
+        savedState,
+      },
+    );
     setStarting(false);
     if (ok) {
+      lastSavedSigRef.current = '';
       setMode('playing');
     }
+  };
+
+  const handleSignOut = async () => {
+    await flushCloudSave();
+    try {
+      await signOutAccount();
+    } catch {
+      // ignore
+    }
+    activeProfileRef.current = null;
+    latestPlayerRef.current = null;
+    lastSavedSigRef.current = '';
+    setAccount(null);
+    setPlayer(null);
+    setActiveModal('none');
+    setMode('title');
+    setToast({ id: Date.now(), text: 'Sesión cerrada y personaje guardado.', tone: 'info' });
   };
 
   const handleServerAction = async (url: string, body: Record<string, unknown>) => {
@@ -393,9 +584,13 @@ export default function App() {
         <TitleScreen
           selectedRace={selectedRace}
           appearance={appearance}
+          authReady={authReady}
+          accountLoading={accountLoading}
+          account={account}
+          onAccountChange={setAccount}
           onSelectRace={handleSelectRace}
           onChangeAppearance={handleChangeAppearance}
-          onStart={(name, race, slotId, appCfg) => void handleStart(name, race, slotId, appCfg)}
+          onEnterWorld={(profile, character) => void handleEnterWorld(profile, character)}
           starting={starting}
         />
       )}
@@ -445,6 +640,7 @@ export default function App() {
           onChargeStart={() => engineRef.current?.setCharging(true)}
           onChargeEnd={() => engineRef.current?.setCharging(false)}
           onToggleFlight={() => engineRef.current?.toggleFlight()}
+          onToggleUniqueTransform={() => void engineRef.current?.toggleUniqueTransform()}
           onSkill={(slot: SkillSlot) => void engineRef.current?.triggerSkill(slot)}
           onUseSenzu={() => void engineRef.current?.useItem('use_senzu')}
           onInteractPrompt={handleInteractPrompt}
@@ -660,10 +856,13 @@ export default function App() {
         />
       )}
 
-      {(activeModal === 'bag' || activeModal === 'shop') && player && (
+      {(activeModal === 'bag' || activeModal === 'shop' || activeModal === 'gem_shop') && player && (
         <InventoryShopModal
           player={player}
-          initialTab={activeModal === 'shop' ? 'shop' : 'bag'}
+          initialTab={
+            activeModal === 'gem_shop' ? 'gems' : activeModal === 'shop' ? 'shop' : 'bag'
+          }
+          allowGemShop={activeModal === 'gem_shop'}
           onUseConsumable={(kind) => void engineRef.current?.useItem(kind)}
           onToggleEquip={(itemId: ItemId) => void engineRef.current?.toggleEquipItem(itemId)}
           onBuy={(itemId: ItemId) => void engineRef.current?.buyShopItem(itemId)}
@@ -672,9 +871,6 @@ export default function App() {
           }
           onBuyAmulet={async (amuletId: AmuletId, durationKey: AmuletDurationKey) =>
             (await engineRef.current?.buyAmulet(amuletId, durationKey)) ?? { ok: false }
-          }
-          onUpgradeSenzu={async () =>
-            (await engineRef.current?.upgradeSenzuLevel()) ?? { ok: false }
           }
           onOpenUranaiBaba={() => setActiveModal('uranai_baba')}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
@@ -735,6 +931,10 @@ export default function App() {
           player={player}
           overrideMaster={overrideMaster}
           onChallengePopo={async () => (await engineRef.current?.challengeMrPopo()) ?? false}
+          onOpenGemShop={() => {
+            setOverrideMaster(null);
+            setActiveModal('gem_shop');
+          }}
           onPlayerSync={(p) => engineRef.current?.applyPlayerState(p)}
           onToast={(text, tone = 'info') => setToast({ id: Date.now(), text, tone })}
           onClose={() => {
@@ -840,6 +1040,8 @@ export default function App() {
           onChange={setSettings}
           onToggleMute={handleToggleMute}
           onToggleMobileMode={handleToggleMobileMode}
+          accountUsername={account?.profile?.username}
+          onSignOut={mode === 'playing' ? () => void handleSignOut() : undefined}
           onClose={() => setActiveModal('none')}
         />
       )}

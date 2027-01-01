@@ -1,4 +1,4 @@
-import { Backpack, Clock, Gem, Heart, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
+import { Backpack, Clock, Gem, Lock, Magnet, Shield, ShoppingBag, Sparkles, Star, Swords, Users, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   AMULET_CATALOG,
@@ -7,10 +7,6 @@ import {
   GEM_SHOP_ITEMS,
   ITEM_CATALOG,
   RARITY_CONFIG,
-  SENZU_LEVEL_TABLE,
-  SENZU_MAX_LEVEL,
-  formatSenzuDuration,
-  syncSenzuPlantState,
   SHOP_ITEM_IDS,
   formatAmuletRemaining,
 } from '../shared/gameConfig.ts';
@@ -47,12 +43,12 @@ import {
 interface InventoryShopModalProps {
   player: PlayerState;
   initialTab?: 'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets';
+  allowGemShop?: boolean;
   onUseConsumable: (kind: 'use_senzu' | 'use_capsule') => void;
   onToggleEquip: (itemId: ItemId) => void;
   onBuy: (itemId: ItemId) => void;
   onBuyGemOffer?: (offerId: string) => Promise<{ ok: boolean; message?: string }>;
   onBuyAmulet: (amuletId: AmuletId, durationKey: AmuletDurationKey) => Promise<{ ok: boolean; message?: string }>;
-  onUpgradeSenzu: () => Promise<{ ok: boolean; message?: string }>;
   onOpenUranaiBaba?: () => void;
   onPlayerSync?: (player: PlayerState) => void;
   onToast?: (text: string, tone?: 'info' | 'success' | 'warn') => void;
@@ -92,18 +88,20 @@ function formatSubStats(sub: EquipmentSubStats | undefined): string[] {
 export function InventoryShopModal({
   player,
   initialTab = 'bag',
+  allowGemShop = false,
   onUseConsumable,
   onToggleEquip,
   onBuy,
   onBuyGemOffer,
   onBuyAmulet,
-  onUpgradeSenzu,
   onOpenUranaiBaba,
   onPlayerSync,
   onToast,
   onClose,
 }: InventoryShopModalProps) {
-  const [tab, setTab] = useState<'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets'>(initialTab);
+  const [tab, setTab] = useState<'bag' | 'shop' | 'gems' | 'upgrade' | 'amulets'>(
+    initialTab === 'gems' && !allowGemShop ? 'bag' : initialTab,
+  );
   const [gemBusy, setGemBusy] = useState(false);
   const [nowEpoch, setNowEpoch] = useState(() => Date.now());
   const [amuletBusy, setAmuletBusy] = useState(false);
@@ -394,14 +392,21 @@ export function InventoryShopModal({
           <button
             type="button"
             onClick={() => setTab('amulets')}
+            title={
+              allowGemShop
+                ? 'Amuletos exclusivos de Kaiosama'
+                : 'Habla con Kaiosama en la Torre de Karin para comprar amuletos'
+            }
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold transition-colors ${
               tab === 'amulets'
                 ? 'bg-emerald-500 text-slate-950'
-                : 'bg-slate-900/80 text-emerald-200 hover:text-white'
+                : allowGemShop
+                  ? 'bg-slate-900/80 text-emerald-200 hover:text-white'
+                  : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Amuletos y Semillas</span>
+            {allowGemShop ? <Sparkles className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+            <span>Amuletos</span>
           </button>
           <button
             type="button"
@@ -418,13 +423,20 @@ export function InventoryShopModal({
           <button
             type="button"
             onClick={() => setTab('gems')}
+            title={
+              allowGemShop
+                ? 'Tienda de Cristales de Kaiosama'
+                : 'Habla con Kaiosama en la Torre de Karin para acceder'
+            }
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-display text-xs font-semibold transition-colors ${
               tab === 'gems'
                 ? 'bg-cyan-400 text-slate-950'
-                : 'bg-slate-900/80 text-cyan-200 hover:text-white'
+                : allowGemShop
+                  ? 'bg-slate-900/80 text-cyan-200 hover:text-white'
+                  : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Gem className="h-3.5 w-3.5" />
+            {allowGemShop ? <Gem className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
             <span>Cristales ({player.gems ?? 0})</span>
           </button>
         </div>
@@ -471,6 +483,17 @@ export function InventoryShopModal({
                     appearance={player.appearance}
                     equipped={player.equipped}
                     equipmentMeta={player.equipmentMeta}
+                    fusionVisual={
+                      player.fusion?.active
+                        ? {
+                            active: true,
+                            kind: player.fusion.kind,
+                            partnerRace: player.fusion.partnerRace ?? player.disciple?.race,
+                            partnerEquipped:
+                              player.fusion.partnerEquipped ?? player.disciple?.equipped,
+                          }
+                        : undefined
+                    }
                     name={player.name}
                   />
 
@@ -755,6 +778,18 @@ export function InventoryShopModal({
                               Usar
                             </button>
                           )}
+                        {(def.id === 'pergamino_namek_bestia' ||
+                          def.id === 'pergamino_ssj_blue' ||
+                          def.id === 'pergamino_gohan_bestia') && (
+                          <button
+                            type="button"
+                            disabled={upgradeBusy || Boolean(player.uniqueTransformUnlocked)}
+                            onClick={() => void callForgeApi('/api/transform/learn-scroll', {})}
+                            className="shrink-0 rounded-lg bg-gradient-to-r from-amber-400 via-orange-400 to-cyan-400 px-3.5 py-1.5 font-display text-xs font-bold text-slate-950 shadow hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {player.uniqueTransformUnlocked ? 'Ya aprendida' : 'Aprender'}
+                          </button>
+                        )}
                         {def.kind === 'equipment' && (
                           <button
                             type="button"
@@ -881,21 +916,26 @@ export function InventoryShopModal({
             </div>
           )}
 
-          {tab === 'amulets' && (() => {
-            const { plant: senzuPlant } = syncSenzuPlantState(player.senzuPlant, player.senzuLevel, Date.now());
-            const senzuLv = senzuPlant.level;
-            const currentSenzu = SENZU_LEVEL_TABLE[senzuLv] ?? SENZU_LEVEL_TABLE[1];
-            const nextSenzu = senzuLv < SENZU_MAX_LEVEL ? SENZU_LEVEL_TABLE[senzuLv + 1] : null;
-            const senzuCount = player.inventory.find((i) => i.id === 'senzu')?.count ?? 0;
-            const senzuUpgrading = Boolean(
-              senzuPlant.upgradingToLevel &&
-                senzuPlant.upgradeEndsAt &&
-                senzuPlant.upgradeEndsAt > Date.now(),
-            );
-            const senzuRemMs = senzuUpgrading
-              ? Math.max(0, (senzuPlant.upgradeEndsAt ?? 0) - Date.now())
-              : 0;
+          {tab === 'amulets' && !allowGemShop && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-emerald-400/35 bg-emerald-950/25 px-6 py-10 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-emerald-400/40 bg-slate-950/80 text-emerald-300">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h3 className="mt-3 font-display text-base font-bold text-white">
+                Tienda de Amuletos Exclusiva
+              </h3>
+              <p className="mt-1.5 max-w-md text-xs text-slate-300">
+                Solo puedes comprar Amuletos hablando directamente con{' '}
+                <span className="font-semibold text-cyan-300">Kaiosama del Norte</span> en la{' '}
+                <span className="font-semibold text-amber-300">Torre de Karin (Palacio de Kamisama)</span>.
+              </p>
+              <p className="mt-2 max-w-md text-[11px] text-emerald-200/80">
+                Para cosechar o mejorar tus <span className="font-semibold text-emerald-300">Semillas del Ermitaño</span>, acércate directamente al árbol en la aldea.
+              </p>
+            </div>
+          )}
 
+          {tab === 'amulets' && allowGemShop && (() => {
             const iconFor = (id: AmuletId) => {
               if (id === 'bua_tri_tue') return <Zap className="h-4 w-4 text-purple-300" />;
               if (id === 'bua_manh_me') return <Swords className="h-4 w-4 text-red-300" />;
@@ -906,53 +946,7 @@ export function InventoryShopModal({
 
             return (
               <div className="space-y-3">
-                {/* Árbol de Semillas del Ermitaño (Niveles 1–10) */}
-                <div className="rounded-2xl border border-emerald-400/50 bg-emerald-950/35 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-900/60">
-                        <Heart className="h-5 w-5 text-emerald-300" />
-                      </div>
-                      <div>
-                        <h3 className="font-display text-sm font-bold text-emerald-200">
-                          Semillas del Ermitaño · Nivel {senzuLv} / {SENZU_MAX_LEVEL}
-                        </h3>
-                        <p className="text-[11px] text-emerald-100/80">
-                          Cura actual: <strong className="text-white">{currentSenzu.label}</strong> (Jugador + Discípulo) · Tienes{' '}
-                          <span className="font-mono-num font-bold text-amber-300">{senzuCount}</span> semillas · Planta Aru:{' '}
-                          <span className="font-mono-num font-bold text-emerald-300">{senzuPlant.readyBeans}/{senzuPlant.maxBeans}</span>
-                        </p>
-                      </div>
-                    </div>
-                    {senzuUpgrading ? (
-                      <span className="rounded-lg border border-amber-300/60 bg-amber-900/50 px-3 py-1.5 font-mono-num text-[11px] font-bold text-amber-200">
-                        Mejorando a Nv.{senzuPlant.upgradingToLevel} ({formatSenzuDuration(senzuRemMs)})
-                      </span>
-                    ) : nextSenzu ? (
-                      <button
-                        type="button"
-                        disabled={amuletBusy || player.zeni < currentSenzu.upgradeCostZeni}
-                        onClick={async () => {
-                          setAmuletBusy(true);
-                          try {
-                            await onUpgradeSenzu();
-                          } finally {
-                            setAmuletBusy(false);
-                          }
-                        }}
-                        className="rounded-xl bg-emerald-500 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500"
-                      >
-                        Mejorar a Nv.{senzuLv + 1} ({formatSenzuDuration(currentSenzu.upgradeDurationMs)}) · {currentSenzu.upgradeCostZeni.toLocaleString('es-ES')} Z
-                      </button>
-                    ) : (
-                      <span className="rounded-lg border border-emerald-300/60 bg-emerald-900/60 px-2.5 py-1 text-[11px] font-bold text-emerald-200">
-                        MÁXIMO (100%)
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Tienda de Amuletos (Bùa) - Pago con Cristales Divinos */}
+                {/* Tienda de Amuletos (Bùa) - Exclusiva de Kaiosama */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
@@ -1084,7 +1078,23 @@ export function InventoryShopModal({
               );
             })}
 
-          {tab === 'gems' && (
+          {tab === 'gems' && !allowGemShop && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-cyan-400/35 bg-cyan-950/25 px-6 py-10 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-cyan-400/40 bg-slate-950/80 text-cyan-300">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h3 className="mt-3 font-display text-base font-bold text-white">
+                Tienda de Cristales Exclusiva
+              </h3>
+              <p className="mt-1.5 max-w-md text-xs text-slate-300">
+                Solo puedes acceder a la Tienda de Cristales hablando directamente con{' '}
+                <span className="font-semibold text-cyan-300">Kaiosama del Norte</span> en la{' '}
+                <span className="font-semibold text-amber-300">Torre de Karin (Palacio de Kamisama)</span>.
+              </p>
+            </div>
+          )}
+
+          {tab === 'gems' && allowGemShop && (
             <div className="space-y-2.5">
               <div className="rounded-xl border border-cyan-400/40 bg-cyan-950/30 p-3 text-xs text-cyan-100">
                 {(() => {
@@ -1101,17 +1111,18 @@ export function InventoryShopModal({
                       <span className={claimed ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>
                         {claimed ? 'Reclamado hoy' : 'Disponible hoy'}
                       </span>
-                      ), además de Super Bosses, Jefes de Zona, Excursiones y Misiones de Jefe. Úsalos para <span className="font-semibold">Amuletos (Bùa)</span> y <span className="font-semibold">Pendientes Pothala</span>.
+                      ), además de Super Bosses, Jefes de Zona, Excursiones y Misiones de Jefe. Úsalos aquí con <span className="font-semibold">Kaiosama</span>, en <span className="font-semibold">Amuletos (Bùa)</span> y con <span className="font-semibold">El Gran Patriarca</span>.
                     </>
                   );
                 })()}
               </div>
               {GEM_SHOP_ITEMS.map((offer) => {
                 const owned = player.gems ?? 0;
-                const ownsPotara =
-                  offer.itemId === 'pendientes_pothala' &&
-                  player.inventory.some((i) => i.id === 'pendientes_pothala' && i.count > 0);
-                const canBuy = !gemBusy && !ownsPotara && owned >= offer.priceGems;
+                const ownsUnique =
+                  (offer.itemId === 'pendientes_pothala' || offer.itemId === 'radar_dragon') &&
+                  player.inventory.some((i) => i.id === offer.itemId && i.count > 0);
+                const canBuy = !gemBusy && !ownsUnique && owned >= offer.priceGems;
+                const offerRarity = getDisplayRarityForItem(offer.itemId);
                 return (
                   <div
                     key={offer.id}
@@ -1121,19 +1132,27 @@ export function InventoryShopModal({
                         : 'border-white/10 bg-slate-950/75'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Gem className="h-4 w-4 text-cyan-300" />
-                        <span className="font-display text-sm font-bold text-white">
-                          {offer.name}
-                        </span>
-                        {offer.highlight && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
-                            Sin Cooldown
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ItemIconBadge itemId={offer.itemId} rarity={offerRarity} size="md" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-sm font-bold text-white">
+                            {offer.name}
                           </span>
-                        )}
+                          {offer.badge && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                offer.highlight
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-cyan-500/15 text-cyan-300'
+                              }`}
+                            >
+                              {offer.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-300">{offer.description}</p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-slate-300">{offer.description}</p>
                     </div>
                     <button
                       type="button"
@@ -1147,9 +1166,16 @@ export function InventoryShopModal({
                           setGemBusy(false);
                         }
                       }}
-                      className="shrink-0 rounded-lg bg-cyan-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
+                      className="flex shrink-0 items-center gap-1 rounded-lg bg-cyan-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500"
                     >
-                      {ownsPotara ? 'Adquirido' : `${offer.priceGems} Cristales`}
+                      {ownsUnique ? (
+                        'Adquirido'
+                      ) : (
+                        <>
+                          <Gem className="h-3.5 w-3.5" />
+                          <span>{offer.priceGems.toLocaleString('es-ES')}</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 );

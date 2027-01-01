@@ -18,6 +18,7 @@ import {
   RACE_CONFIGS,
   TRUNKS_FUTURE_POS,
   TRUNKS_PORTAL_POS,
+  UNIQUE_TRANSFORM_CONFIGS,
   URANAI_BABA_POS,
   ZONES,
   getGroundHeight,
@@ -72,6 +73,7 @@ import {
   buildNpcRig,
   buildPortalRig,
   type FighterRig,
+  type FusionVisualState,
   type MobRig,
   type NpcRigResult,
 } from './models.ts';
@@ -282,8 +284,10 @@ export class DragonBallEngine {
   private shakeIntensity = 0;
   private fovKick = 0;
   private attackAnimTimer = 0;
-  private attackAnimMax = 0.28;
+  private attackAnimMax = 0.24;
   private attackComboVis = 0;
+  private meleeComboQueueStep = 0;
+  private meleeComboStepTimer = 0;
   private kiBlastAnimTimer = 0;
   private kiBlastAnimMax = 0.38;
   private kiBlastHand = 0;
@@ -599,6 +603,8 @@ export class DragonBallEngine {
         this.cb.onToggleInventory();
       } else if (code === kb.charge) {
         this.setCharging(true);
+      } else if (code === 'KeyT' && this.playerState?.uniqueTransformUnlocked) {
+        void this.toggleUniqueTransform();
       }
     }
   };
@@ -708,6 +714,26 @@ export class DragonBallEngine {
     }
   }
 
+  private getLocalFusionVisual(player: PlayerState): FusionVisualState | undefined {
+    if (!player.fusion?.active) return undefined;
+    return {
+      active: true,
+      kind: player.fusion.kind,
+      partnerRace: player.fusion.partnerRace ?? player.disciple?.race,
+      partnerEquipped: player.fusion.partnerEquipped ?? player.disciple?.equipped,
+    };
+  }
+
+  private getRemoteFusionVisual(snap: RemotePlayerSnapshot): FusionVisualState | undefined {
+    if (!snap.fusionActive) return undefined;
+    return {
+      active: true,
+      kind: snap.fusionKind ?? 'none',
+      partnerRace: snap.fusionPartnerRace,
+      partnerEquipped: snap.fusionPartnerEquipped,
+    };
+  }
+
   applyPlayerState(player: PlayerState): void {
     this.playerState = player;
     this.savedGiColor = null;
@@ -718,6 +744,7 @@ export class DragonBallEngine {
       player.appearance,
       player.equipped,
       player.equipmentMeta,
+      this.getLocalFusionVisual(player),
     );
     this.persistLocal(player);
     this.syncDiscipleVisual(player);
@@ -729,17 +756,25 @@ export class DragonBallEngine {
     race: RaceId,
     slotId: SaveSlotId = 'Slot1',
     appearance?: AppearanceConfig,
+    options?: {
+      playerId?: string;
+      savedState?: Partial<PlayerState>;
+    },
   ): Promise<boolean> {
     this.activeSlotId = slotId;
     let saved: Partial<PlayerState> | undefined;
-    try {
-      const raw = localStorage.getItem(`dragon_ki_slot_${slotId}`);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PlayerState>;
-        if (parsed.race === race) saved = parsed;
+    if (options?.savedState) {
+      saved = options.savedState;
+    } else {
+      try {
+        const raw = localStorage.getItem(`dragon_ki_slot_${slotId}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<PlayerState>;
+          if (parsed.race === race) saved = parsed;
+        }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
     }
 
     const mergedSaved: Partial<PlayerState> = {
@@ -751,7 +786,12 @@ export class DragonBallEngine {
       const res = await fetch('/api/auth/character', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, race, savedState: mergedSaved }),
+        body: JSON.stringify({
+          playerId: options?.playerId,
+          name,
+          race,
+          savedState: mergedSaved,
+        }),
       });
       const data = (await res.json()) as {
         ok: boolean;
@@ -789,6 +829,7 @@ export class DragonBallEngine {
         data.player.appearance,
         data.player.equipped,
         data.player.equipmentMeta,
+        this.getLocalFusionVisual(data.player),
       );
 
       this.syncDiscipleVisual(data.player);
@@ -893,6 +934,7 @@ export class DragonBallEngine {
         knowsFusionDance: Boolean(p.knowsFusionDance),
         leaderTeleportCooldownUntil: p.leaderTeleportCooldownUntil ?? 0,
         supremeClanTitleUntil: p.supremeClanTitleUntil ?? 0,
+        uniqueTransformUnlocked: Boolean(p.uniqueTransformUnlocked),
         updatedAt: Date.now(),
       });
       localStorage.setItem(`dragon_ki_slot_${this.activeSlotId}`, payload);
@@ -1256,10 +1298,11 @@ export class DragonBallEngine {
         rem.actionColor = msg.color || RACE_CONFIGS[rem.rig.race].auraColor;
         rem.actionMax = durSec;
         rem.actionTimer = durSec;
+        const comboHits = COMBAT_CONSTANTS.MELEE_COMBO_HITS;
         if (typeof msg.comboStep === 'number') {
-          rem.actionComboStep = msg.comboStep % 4;
+          rem.actionComboStep = msg.comboStep % comboHits;
         } else {
-          rem.actionComboStep = (rem.actionComboStep + 1) % 4;
+          rem.actionComboStep = (rem.actionComboStep + 1) % comboHits;
         }
         if (msg.target && rem.rig.group.visible) {
           const dx = msg.target.x - rem.rig.group.position.x;
@@ -1269,15 +1312,16 @@ export class DragonBallEngine {
             rem.rig.group.rotation.y = rem.targetRot;
           }
           if (kind === 'melee') {
-            if (rem.actionComboStep >= 2) {
+            const isRemFinisher = rem.actionComboStep >= comboHits - 1;
+            if (rem.actionComboStep >= 1) {
               this.vfx.spawnAfterimage(rem.rig.group, rem.actionColor, 0.22);
             }
             this.vfx.spawnSlashArc(rem.rig.group.position, rem.rig.group.rotation.y, rem.actionColor, {
-              heightOffset: rem.actionComboStep === 2 ? 1.55 : rem.actionComboStep === 3 ? 1.75 : 1.25,
-              tiltX: rem.actionComboStep === 3 ? -0.9 : 0,
+              heightOffset: isRemFinisher ? 1.65 : rem.actionComboStep === 1 ? 1.4 : 1.25,
+              tiltX: isRemFinisher ? -0.9 : 0,
               tiltZ: rem.actionComboStep === 1 ? 0.55 : rem.actionComboStep === 0 ? -0.45 : 0.2,
               startScale: 0.7,
-              endScale: rem.actionComboStep >= 2 ? 2.2 : 1.8,
+              endScale: isRemFinisher ? 2.5 : 1.9,
               duration: 0.24,
             });
           } else if (kind === 'skill' && (msg.vfx === 'transform' || msg.vfx === 'kaioken' || msg.vfx === 'solar_flare' || msg.vfx === 'genkidama' || msg.vfx === 'self_destruct')) {
@@ -1848,6 +1892,11 @@ export class DragonBallEngine {
       snap.appearance?.outfitIndex ?? 0,
       snap.equipped ?? {},
       snap.equipmentMeta ?? {},
+      Boolean(snap.fusionActive),
+      snap.fusionKind ?? 'none',
+      snap.fusionPartnerRace ?? '',
+      snap.fusionPartnerEquipped ?? {},
+      Boolean(snap.uniqueTransformActive),
     ]);
   }
 
@@ -1910,7 +1959,14 @@ export class DragonBallEngine {
     let entry = this.remotePlayers.get(snap.id);
     if (!entry) {
       const rig = buildFighterRig(snap.race, snap.appearance);
-      applyAppearanceToRig(rig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
+      applyAppearanceToRig(
+        rig,
+        snap.race,
+        snap.appearance,
+        snap.equipped,
+        snap.equipmentMeta,
+        this.getRemoteFusionVisual(snap),
+      );
       rig.group.position.set(snap.position.x, snap.position.y, snap.position.z);
       rig.group.rotation.y = snap.rotationY;
       this.scene.add(rig.group);
@@ -1957,7 +2013,14 @@ export class DragonBallEngine {
       this.scene.remove(entry.rig.group);
 
       const newRig = buildFighterRig(snap.race, snap.appearance);
-      applyAppearanceToRig(newRig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
+      applyAppearanceToRig(
+        newRig,
+        snap.race,
+        snap.appearance,
+        snap.equipped,
+        snap.equipmentMeta,
+        this.getRemoteFusionVisual(snap),
+      );
       newRig.group.position.copy(pos);
       newRig.group.rotation.y = rot;
       this.scene.add(newRig.group);
@@ -1975,7 +2038,14 @@ export class DragonBallEngine {
     } else if (entry.visualKey !== visualKey) {
       entry.savedGiColor = null;
       entry.savedAccentColor = null;
-      applyAppearanceToRig(entry.rig, snap.race, snap.appearance, snap.equipped, snap.equipmentMeta);
+      applyAppearanceToRig(
+        entry.rig,
+        snap.race,
+        snap.appearance,
+        snap.equipped,
+        snap.equipmentMeta,
+        this.getRemoteFusionVisual(snap),
+      );
       entry.visualKey = visualKey;
     }
     this.updateRemoteNameplate(entry);
@@ -2335,24 +2405,40 @@ export class DragonBallEngine {
     }
     const now = Date.now();
     if (now < this.localMeleeReadyAt) return;
+    if (this.meleeComboQueueStep > 0) return;
     this.setCharging(false);
-    this.localMeleeReadyAt = now + COMBAT_CONSTANTS.MELEE_COOLDOWN_MS;
-    this.playerState.actionCooldowns = {
-      ...this.playerState.actionCooldowns,
-      meleeUntil: this.localMeleeReadyAt,
-    };
-    this.cb.onPlayerUpdate({ ...this.playerState });
+    // Execute the full 3-hit M1 combo animation seamlessly (0 -> 1 -> 2),
+    // with NO short cooldown between hits and a 1.0s cooldown after hit 3.
+    this.meleeComboQueueStep = 1;
+    this.meleeComboStepTimer = 0.19;
+    await this.executeMeleeStep(0);
+  }
+
+  private async executeMeleeStep(step: number): Promise<void> {
+    if (!this.playerState || this.playerState.isDead || this.playerState.stats.hp <= 0) return;
+    const now = Date.now();
+    const comboHits = COMBAT_CONSTANTS.MELEE_COMBO_HITS;
+    const isFinisher = step === comboHits - 1;
+    if (isFinisher) {
+      this.localMeleeReadyAt = now + COMBAT_CONSTANTS.MELEE_COMBO_FINISHER_COOLDOWN_MS;
+      this.playerState.actionCooldowns = {
+        ...this.playerState.actionCooldowns,
+        meleeUntil: this.localMeleeReadyAt,
+      };
+      this.cb.onPlayerUpdate({ ...this.playerState });
+    } else if (this.localMeleeReadyAt > 0 && now >= this.localMeleeReadyAt) {
+      this.localMeleeReadyAt = 0;
+    }
     const target = this.getOrAutoTarget(COMBAT_CONSTANTS.MELEE_RANGE + 5);
-    this.attackComboVis = (this.attackComboVis + 1) % 4;
-    const step = this.attackComboVis;
-    this.attackAnimMax = step === 3 ? 0.38 : step === 2 ? 0.32 : 0.26;
+    this.attackComboVis = step;
+    this.attackAnimMax = isFinisher ? 0.34 : step === 1 ? 0.21 : 0.19;
     this.attackAnimTimer = this.attackAnimMax;
     if (target) {
       const dx = target.position.x - this.playerRig.group.position.x;
       const dz = target.position.z - this.playerRig.group.position.z;
       this.playerRig.group.rotation.y = Math.atan2(dx, dz);
     }
-    // High-impact tapered crescent slash arcs, speed lines, dust puffs & combo finisher juice
+    // High-impact 3-hit M1 combo arcs, speed lines, dust puffs & explosive finisher juice
     const pPos = this.playerRig.group.position;
     const yaw = this.playerRig.group.rotation.y;
     const auraCol = this.playerState.transformed
@@ -2360,33 +2446,25 @@ export class DragonBallEngine {
       : RACE_CONFIGS[this.playerState.race].auraColor;
     if (step === 0) {
       // Hit 1: Snappy Left Jab with speed streak & crisp arc
-      this.vfx.spawnSlashArc(pPos, yaw, '#fef08a', { heightOffset: 1.32, tiltZ: -0.45, startScale: 0.7, endScale: 2.0, duration: 0.2, spinSpeed: 11 });
+      this.vfx.spawnSlashArc(pPos, yaw, '#fef08a', { heightOffset: 1.32, tiltZ: -0.45, startScale: 0.7, endScale: 2.0, duration: 0.18, spinSpeed: 12 });
       this.vfx.spawnSpeedLines(pPos, yaw, '#fef08a', 4, 1.3);
-      this.vfx.spawnKiMotes(pPos, '#fef08a', 4, { speed: 4.8, scale: 0.45, heightOffset: 1.25, duration: 0.28 });
+      this.vfx.spawnKiMotes(pPos, '#fef08a', 4, { speed: 4.8, scale: 0.45, heightOffset: 1.25, duration: 0.24 });
     } else if (step === 1) {
       // Hit 2: Deep Twisting Right Cross with opposite arc & afterimage
       this.vfx.spawnAfterimage(this.playerRig.group, auraCol, 0.2);
-      this.vfx.spawnSlashArc(pPos, yaw, auraCol, { heightOffset: 1.4, tiltZ: 0.6, startScale: 0.76, endScale: 2.2, duration: 0.22, spinSpeed: -12 });
-      this.vfx.spawnSpeedLines(pPos, yaw, auraCol, 5, 1.32);
-      this.vfx.spawnDustPuff(pPos, '#e2e8f0', 3, { spread: 0.9, speed: 3.4, scale: 0.95, duration: 0.34 });
-    } else if (step === 2) {
-      // Hit 3: Airborne 360° Hurricane Kick with double ring arc + pose-accurate ghost
-      this.vfx.spawnAfterimage(this.playerRig.group, auraCol, 0.26);
-      this.vfx.spawnSlashArc(pPos, yaw, '#38bdf8', { heightOffset: 1.52, tiltZ: 0.22, startScale: 0.88, endScale: 2.65, duration: 0.28, spinSpeed: 14 });
-      this.vfx.spawnSlashArc(pPos, yaw + Math.PI, '#fef08a', { heightOffset: 1.38, tiltZ: -0.22, startScale: 0.78, endScale: 2.35, duration: 0.25, spinSpeed: 14, forwardOffset: 0.4 });
-      this.vfx.spawnSpeedLines(pPos, yaw, '#38bdf8', 7, 1.45);
-      this.vfx.spawnDustPuff(pPos, '#e2e8f0', 5, { spread: 1.2, speed: 4.5, scale: 1.05, duration: 0.38 });
-      this.vfx.spawnKiMotes(pPos, '#38bdf8', 7, { speed: 6.2, scale: 0.56, heightOffset: 1.4, duration: 0.36 });
+      this.vfx.spawnSlashArc(pPos, yaw, auraCol, { heightOffset: 1.4, tiltZ: 0.6, startScale: 0.76, endScale: 2.25, duration: 0.2, spinSpeed: -13 });
+      this.vfx.spawnSpeedLines(pPos, yaw, auraCol, 5, 1.35);
+      this.vfx.spawnDustPuff(pPos, '#e2e8f0', 3, { spread: 0.9, speed: 3.4, scale: 0.95, duration: 0.3 });
     } else {
-      // Hit 4: Explosive Rising Dragon Uppercut Finisher!
-      this.vfx.spawnAfterimage(this.playerRig.group, '#fbbf24', 0.32);
-      this.vfx.spawnSlashArc(pPos, yaw, '#facc15', { heightOffset: 1.72, tiltX: -1.12, startScale: 0.85, endScale: 2.85, duration: 0.3, spinSpeed: 13 });
-      this.vfx.spawnSlashArc(pPos, yaw, '#ffffff', { heightOffset: 1.5, tiltZ: 1.18, startScale: 0.7, endScale: 2.45, duration: 0.26, spinSpeed: -11 });
-      this.vfx.spawnShockwaveRing(pPos, '#fde047', { startScale: 0.5, endScale: 4.4, duration: 0.34 });
+      // Hit 3 (Finisher): Explosive Hurricane Kick / Dragon Burst -> triggers 1s cooldown!
+      this.vfx.spawnAfterimage(this.playerRig.group, '#fbbf24', 0.3);
+      this.vfx.spawnSlashArc(pPos, yaw, '#facc15', { heightOffset: 1.62, tiltZ: 0.26, startScale: 0.88, endScale: 2.8, duration: 0.3, spinSpeed: 15 });
+      this.vfx.spawnSlashArc(pPos, yaw + Math.PI, '#ffffff', { heightOffset: 1.45, tiltZ: -0.35, startScale: 0.78, endScale: 2.45, duration: 0.26, spinSpeed: -12, forwardOffset: 0.35 });
+      this.vfx.spawnShockwaveRing(pPos, '#fde047', { startScale: 0.5, endScale: 4.2, duration: 0.34 });
       this.vfx.spawnSpeedLines(pPos, yaw, '#facc15', 8, 1.55);
-      this.vfx.spawnDustPuff(pPos, '#f1f5f9', 6, { spread: 1.5, speed: 5.8, scale: 1.35, duration: 0.46 });
-      this.vfx.spawnKiMotes(pPos, '#facc15', 12, { speed: 7.0, rise: 6.5, scale: 0.72, heightOffset: 0.9, duration: 0.48 });
-      this.fovKick = Math.max(this.fovKick, 4.2);
+      this.vfx.spawnDustPuff(pPos, '#f1f5f9', 6, { spread: 1.45, speed: 5.5, scale: 1.25, duration: 0.44 });
+      this.vfx.spawnKiMotes(pPos, '#facc15', 11, { speed: 6.8, rise: 6.0, scale: 0.7, heightOffset: 0.95, duration: 0.46 });
+      this.fovKick = Math.max(this.fovKick, 4.0);
     }
     await this.sendCombatAction({
       action: 'melee',
@@ -2584,6 +2662,45 @@ export class DragonBallEngine {
   async useItem(kind: 'use_senzu' | 'use_capsule'): Promise<void> {
     if (!this.playerState || this.playerState.isDead || this.playerState.stats.hp <= 0) return;
     await this.sendCombatAction({ action: kind });
+  }
+
+  async toggleUniqueTransform(): Promise<void> {
+    if (!this.playerState || this.playerState.isDead) return;
+    try {
+      const res = await fetch('/api/transform/unique-toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId: this.playerState.id }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        reason?: string;
+        message?: string;
+        player?: PlayerState;
+      };
+      if (data.ok && data.player) {
+        this.playerState = data.player;
+        this.persistLocal(data.player);
+        this.cb.onPlayerUpdate(data.player);
+        soundEngine.playTransform(Boolean(data.player.uniqueTransformActive));
+        if (data.player.uniqueTransformActive) {
+          const uCfg = UNIQUE_TRANSFORM_CONFIGS[data.player.race];
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+          this.vfx.spawnImpactSparks(
+            this.playerRig.group.position,
+            uCfg.auraColor,
+            18,
+            12,
+            0.55,
+          );
+        }
+        if (data.message) this.cb.onToast(data.message, 'success');
+      } else if (data.reason) {
+        this.cb.onToast(data.reason, 'warn');
+      }
+    } catch {
+      this.cb.onToast('Error al activar la transformación única.', 'warn');
+    }
   }
 
   async upgradeStat(stat: StatKey): Promise<void> {
@@ -2801,6 +2918,7 @@ export class DragonBallEngine {
           data.player.appearance,
           data.player.equipped,
           data.player.equipmentMeta,
+          this.getLocalFusionVisual(data.player),
         );
         this.persistLocal(data.player);
         this.cb.onPlayerUpdate(data.player);
@@ -2839,6 +2957,7 @@ export class DragonBallEngine {
           data.player.appearance,
           data.player.equipped,
           data.player.equipmentMeta,
+          this.getLocalFusionVisual(data.player),
         );
         this.persistLocal(data.player);
         this.cb.onPlayerUpdate(data.player);
@@ -3770,13 +3889,14 @@ export class DragonBallEngine {
         if (data.damageEvents.length > 0) {
           const anyCrit = data.damageEvents.some((e) => e.isCrit);
           const comboStep = data.comboStep ?? 0;
+          const isFinisherHit = comboStep >= COMBAT_CONSTANTS.MELEE_COMBO_HITS - 1;
           soundEngine.playMeleeHit(comboStep, anyCrit);
           const hitPos = data.damageEvents[0].position;
-          const hitCol = anyCrit ? '#facc15' : comboStep >= 3 ? '#fbbf24' : '#ffffff';
-          this.vfx.spawnHitFlash(hitPos, hitCol, anyCrit ? 4.8 : comboStep >= 3 ? 4.2 : 2.9, anyCrit ? 0.24 : 0.17, 1.05);
+          const hitCol = anyCrit ? '#facc15' : isFinisherHit ? '#fbbf24' : '#ffffff';
+          this.vfx.spawnHitFlash(hitPos, hitCol, anyCrit ? 4.8 : isFinisherHit ? 4.2 : 2.9, anyCrit ? 0.24 : 0.17, 1.05);
           this.vfx.spawnShockwaveRing(hitPos, hitCol, {
             startScale: 0.3,
-            endScale: comboStep >= 3 || anyCrit ? 3.8 : 2.2,
+            endScale: isFinisherHit || anyCrit ? 3.8 : 2.2,
             duration: 0.24,
             vertical: true,
             yaw: this.cameraYaw,
@@ -3784,7 +3904,7 @@ export class DragonBallEngine {
           });
           this.vfx.spawnImpactSparks(hitPos, hitCol, anyCrit ? 18 : 10, anyCrit ? 16 : 12, 1.05);
           this.vfx.spawnKiMotes(hitPos, hitCol, anyCrit ? 10 : 5, { speed: anyCrit ? 7.5 : 5.2, scale: anyCrit ? 0.68 : 0.48, heightOffset: 1.05, duration: 0.36 });
-          if (comboStep >= 3 || anyCrit) {
+          if (isFinisherHit || anyCrit) {
             this.vfx.spawnDustPuff(hitPos, '#e2e8f0', 4, { spread: 1.2, speed: 4.5, scale: 1.15, duration: 0.38 });
           }
         } else {
@@ -4355,6 +4475,32 @@ export class DragonBallEngine {
     const zone = ZONES[this.currentZoneId];
     const pPos = this.playerRig.group.position;
 
+    // Advance the automatic 3-hit M1 combo sequence cleanly in-frame
+    if (this.meleeComboQueueStep > 0) {
+      if (
+        player.isDead ||
+        player.stats.hp <= 0 ||
+        this.skillLockTimer > 0 ||
+        this.currentZoneId === 'habitacion_tiempo'
+      ) {
+        this.meleeComboQueueStep = 0;
+        this.meleeComboStepTimer = 0;
+      } else {
+        this.meleeComboStepTimer -= dt;
+        if (this.meleeComboStepTimer <= 0) {
+          const step = this.meleeComboQueueStep;
+          if (step < COMBAT_CONSTANTS.MELEE_COMBO_HITS - 1) {
+            this.meleeComboQueueStep = step + 1;
+            this.meleeComboStepTimer = 0.21;
+          } else {
+            this.meleeComboQueueStep = 0;
+            this.meleeComboStepTimer = 0;
+          }
+          void this.executeMeleeStep(step);
+        }
+      }
+    }
+
     // Update active skill cast-lock ("stun mode") timer + live charge VFX + delayed release
     if (this.skillLockTimer > 0) {
       this.skillLockTimer = Math.max(0, this.skillLockTimer - dt);
@@ -4428,7 +4574,11 @@ export class DragonBallEngine {
 
     const isMoving = _v1.lengthSq() > 0.01;
     const speedBase = player.isFlying ? 15.5 : 10.2;
-    const speedMult = player.transformed ? player.transformation.speedMultiplier : 1.0;
+    const speedMult = player.uniqueTransformActive && player.uniqueTransformUnlocked
+      ? UNIQUE_TRANSFORM_CONFIGS[player.race].speedMultiplier
+      : player.transformed
+        ? player.transformation.speedMultiplier
+        : 1.0;
 
     if (isMoving) {
       _v1.normalize();
@@ -4526,7 +4676,7 @@ export class DragonBallEngine {
         this.vfx.spawnImpactSparks(pPos, pCol, 5, 7, 0.3);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
       }
-    } else if (!player.isFlying && !player.transformed) {
+    } else if (!player.isFlying && !player.transformed && !player.uniqueTransformActive) {
       player.stats.ki = Math.min(player.stats.maxKi, player.stats.ki + player.stats.maxKi * 0.025 * dt);
     }
 
@@ -4537,6 +4687,17 @@ export class DragonBallEngine {
         player.transformation.active = false;
         soundEngine.playTransform(false);
         this.cb.onToast('Transformación desactivada (Ki agotado).', 'warn');
+      }
+    }
+    if (player.uniqueTransformActive && player.uniqueTransformUnlocked) {
+      player.stats.ki = Math.max(
+        0,
+        player.stats.ki - UNIQUE_TRANSFORM_CONFIGS[player.race].kiDrainPerSec * dt,
+      );
+      if (player.stats.ki <= 0.5) {
+        player.uniqueTransformActive = false;
+        soundEngine.playTransform(false);
+        this.cb.onToast(`${UNIQUE_TRANSFORM_CONFIGS[player.race].name} desactivado (Ki agotado).`, 'warn');
       }
     }
 
@@ -5262,8 +5423,8 @@ export class DragonBallEngine {
           prompt = {
             kind: 'master_override',
             label: this.playerState?.timeChamberUnlocked
-              ? 'Kaiosama · Mr. Popo y Libros (E)'
-              : 'Kaiosama · Prueba Mr. Popo (E)',
+              ? 'Kaiosama · Tienda Cristales, Popo y Libros (E)'
+              : 'Kaiosama · Tienda Cristales y Mr. Popo (E)',
             masterInfo: {
               name: 'Kaiosama del Norte',
               title: 'Maestro Celestial',
@@ -5629,59 +5790,130 @@ export class DragonBallEngine {
       ? Math.max(0, ...Object.values(pState.equipmentMeta).map((m) => m?.enhanceLevel ?? 0))
       : (rSnap?.maxEnhanceLevel ?? 0);
 
-    // Metamoru vest color swap during Dance Fusion (local AND remote)
-    if (isLocal || remoteEntry) {
-      const savedGi = isLocal ? this.savedGiColor : remoteEntry!.savedGiColor;
-      const savedAccent = isLocal ? this.savedAccentColor : remoteEntry!.savedAccentColor;
-      if (isDanceFusion) {
-        if (savedGi === null) {
-          if (isLocal) this.savedGiColor = rig.giMat.color.getHex();
-          else remoteEntry!.savedGiColor = rig.giMat.color.getHex();
-        }
-        if (savedAccent === null) {
-          if (isLocal) this.savedAccentColor = rig.accentMat.color.getHex();
-          else remoteEntry!.savedAccentColor = rig.accentMat.color.getHex();
-        }
-        rig.giMat.color.set('#18181b');
-        rig.accentMat.color.set('#facc15');
-      } else if (savedGi !== null && savedAccent !== null) {
-        rig.giMat.color.setHex(savedGi);
-        rig.accentMat.color.setHex(savedAccent);
-        if (isLocal) {
-          this.savedGiColor = null;
-          this.savedAccentColor = null;
-        } else {
-          remoteEntry!.savedGiColor = null;
-          remoteEntry!.savedAccentColor = null;
-        }
-      }
-    }
+    const hasUniqueForm = isLocal
+      ? Boolean(pState?.uniqueTransformUnlocked && pState?.uniqueTransformActive)
+      : Boolean(rSnap?.uniqueTransformActive);
+    const uniqueCfg = hasUniqueForm ? UNIQUE_TRANSFORM_CONFIGS[rig.race] : null;
+
+    // Fusion blended outfit colors & Potara earrings are handled inside applyAppearanceToRig
 
     const targetAuraColor = isPotaraFusion
       ? '#facc15'
       : isDanceFusion
         ? '#38bdf8'
-        : hasKaioken
-          ? '#ef4444'
-          : transformed
-            ? hasDivine
-              ? '#34d399'
-              : cfg.transformation.auraColor
-            : maxEnhance >= 6
-              ? '#c084fc'
-              : cfg.auraColor;
+        : hasUniqueForm && uniqueCfg
+          ? uniqueCfg.auraColor
+          : hasKaioken
+            ? '#ef4444'
+            : transformed
+              ? hasDivine
+                ? '#34d399'
+                : cfg.transformation.auraColor
+              : maxEnhance >= 6
+                ? '#c084fc'
+                : cfg.auraColor;
 
-    // Hair color shift on transformation or Fusion
-    if (transformed || hasFusion) {
+    // Unique Form Visual Transformations (Musculature, Hair Color/Spikes, Glowing Red Eyes)
+    if (hasUniqueForm && uniqueCfg) {
+      if (uniqueCfg.muscleBodyScale) {
+        rig.body.scale.set(
+          uniqueCfg.muscleBodyScale[0],
+          uniqueCfg.muscleBodyScale[1],
+          uniqueCfg.muscleBodyScale[2],
+        );
+      } else {
+        rig.body.scale.set(1.04, 1.03, 1.04);
+      }
+      if (uniqueCfg.muscleArmScale) {
+        rig.leftArm.scale.set(
+          uniqueCfg.muscleArmScale[0],
+          uniqueCfg.muscleArmScale[1],
+          uniqueCfg.muscleArmScale[2],
+        );
+        rig.rightArm.scale.set(
+          uniqueCfg.muscleArmScale[0],
+          uniqueCfg.muscleArmScale[1],
+          uniqueCfg.muscleArmScale[2],
+        );
+      } else {
+        rig.leftArm.scale.setScalar(1);
+        rig.rightArm.scale.setScalar(1);
+      }
+      if (uniqueCfg.muscleLegScale) {
+        rig.leftLeg.scale.set(
+          uniqueCfg.muscleLegScale[0],
+          uniqueCfg.muscleLegScale[1],
+          uniqueCfg.muscleLegScale[2],
+        );
+        rig.rightLeg.scale.set(
+          uniqueCfg.muscleLegScale[0],
+          uniqueCfg.muscleLegScale[1],
+          uniqueCfg.muscleLegScale[2],
+        );
+      } else {
+        rig.leftLeg.scale.setScalar(1);
+        rig.rightLeg.scale.setScalar(1);
+      }
+      // Subtle beast hue shift for Namekian Modo Bestia
+      if (rig.race === 'namekiano') {
+        rig.skinMat.color.set('#d97706');
+        rig.skinMat.emissive.set('#ea580c');
+        rig.skinMat.emissiveIntensity = 0.22;
+      } else {
+        rig.skinMat.color.set(rig.baseSkinColor);
+        rig.skinMat.emissive.set('#000000');
+        rig.skinMat.emissiveIntensity = 0;
+      }
+      // Gohan Bestia glowing bright red eyes!
+      rig.eyeMat.color.set(uniqueCfg.eyeColor ?? '#0f172a');
+    } else {
+      rig.body.scale.setScalar(1);
+      rig.leftArm.scale.setScalar(1);
+      rig.rightArm.scale.setScalar(1);
+      rig.leftLeg.scale.setScalar(1);
+      rig.rightLeg.scale.setScalar(1);
+      rig.skinMat.color.set(rig.baseSkinColor);
+      rig.skinMat.emissive.set('#000000');
+      rig.skinMat.emissiveIntensity = 0;
+      rig.eyeMat.color.set('#0f172a');
+    }
+
+    // Hair color shift & upward spikes on transformation, Unique Form, or Fusion
+    if (hasUniqueForm && uniqueCfg) {
+      rig.hairMat.color.set(uniqueCfg.hairColor);
+      rig.hairMat.emissive.set(
+        rig.race === 'saiyan'
+          ? '#0ea5e9'
+          : rig.race === 'terricola'
+            ? '#e2e8f0'
+            : uniqueCfg.auraColor,
+      );
+      rig.hairMat.emissiveIntensity = rig.race === 'saiyan' ? 1.15 : rig.race === 'terricola' ? 1.05 : 0.7;
+      if (rig.race === 'saiyan') {
+        // SSJ Dios Blue: blue hair pulled sharply upward
+        rig.hairGroup.scale.set(1.14, 1.42, 1.14);
+        rig.hairGroup.rotation.x = -0.18;
+      } else if (rig.race === 'terricola') {
+        // Gohan Bestia: tall spiky white hair pointing skyward
+        rig.hairGroup.scale.set(1.18, 1.5, 1.18);
+        rig.hairGroup.rotation.x = -0.14;
+      } else {
+        // Namekian Modo Bestia: fierce thick glowing antennae
+        rig.hairGroup.scale.set(1.32, 1.35, 1.32);
+        rig.hairGroup.rotation.x = -0.1;
+      }
+    } else if (transformed || hasFusion) {
       rig.hairMat.color.set(hasFusion ? '#fef08a' : hasDivine ? '#a7f3d0' : cfg.transformation.hairColor);
       rig.hairMat.emissive.set(hasFusion ? '#fbbf24' : targetAuraColor);
       rig.hairMat.emissiveIntensity = hasFusion ? 0.9 : 0.55;
       rig.hairGroup.scale.set(hasFusion ? 1.14 : 1.06, hasFusion ? 1.22 : 1.15, hasFusion ? 1.14 : 1.06);
+      rig.hairGroup.rotation.x = 0;
     } else {
       rig.hairMat.color.set(rig.baseHairColor);
       rig.hairMat.emissive.set('#000000');
       rig.hairMat.emissiveIntensity = 0;
       rig.hairGroup.scale.setScalar(1);
+      rig.hairGroup.rotation.x = 0;
     }
 
     // Aura flare
@@ -5691,6 +5923,7 @@ export class DragonBallEngine {
     const showAura =
       charging ||
       transformed ||
+      hasUniqueForm ||
       showcase ||
       hasFusion ||
       hasKaioken ||
@@ -5707,13 +5940,25 @@ export class DragonBallEngine {
           ? remoteEntry!.actionColor
           : targetAuraColor;
       rig.auraMatInner.color.set(auraCol);
-      rig.auraMatOuter.color.set(isPotaraFusion ? '#fef08a' : isDanceFusion ? '#fbbf24' : auraCol);
+      rig.auraMatOuter.color.set(
+        isPotaraFusion
+          ? '#fef08a'
+          : isDanceFusion
+            ? '#fbbf24'
+            : hasUniqueForm && uniqueCfg
+              ? uniqueCfg.auraOuterColor
+              : auraCol,
+      );
       rig.auraRingMat.color.set(auraCol);
       // Translucent aura tuning so the character inside always stays clearly visible
       if (charging) {
         rig.auraMatInner.opacity = 0.21;
         rig.auraMatOuter.opacity = 0.10;
         rig.auraRingMat.opacity = 0.36;
+      } else if (hasUniqueForm) {
+        rig.auraMatInner.opacity = 0.24;
+        rig.auraMatOuter.opacity = 0.12;
+        rig.auraRingMat.opacity = 0.4;
       } else if (localCasting || remoteCasting) {
         rig.auraMatInner.opacity = 0.19;
         rig.auraMatOuter.opacity = 0.09;
@@ -5726,17 +5971,19 @@ export class DragonBallEngine {
       const pulse = 1 + Math.sin(this.elapsed * 20) * 0.14;
       const powerScale = hasFusion
         ? 1.38
-        : hasKaioken
-          ? 1.28
-          : localCasting || remoteCasting
-            ? 1.32
-            : charging
-              ? 1.24
-              : discipleFlare
-                ? 1.16
-                : transformed
-                  ? 1.1
-                  : 0.88;
+        : hasUniqueForm
+          ? 1.36
+          : hasKaioken
+            ? 1.28
+            : localCasting || remoteCasting
+              ? 1.32
+              : charging
+                ? 1.24
+                : discipleFlare
+                  ? 1.16
+                  : transformed
+                    ? 1.1
+                    : 0.88;
       rig.auraInner.scale.set(pulse * powerScale, pulse * powerScale, pulse * powerScale);
       rig.auraOuter.scale.set(pulse * powerScale * 1.05, pulse * powerScale, pulse * powerScale * 1.05);
       rig.auraInner.rotation.y += dt * 5.2;
@@ -5744,6 +5991,7 @@ export class DragonBallEngine {
       rig.auraRing.rotation.z += dt * 3.0;
       rig.lightningGroup.visible =
         (transformed && cfg.transformation.lightning) ||
+        hasUniqueForm ||
         charging ||
         localCasting ||
         remoteCasting ||
@@ -6176,7 +6424,7 @@ export class DragonBallEngine {
       rig.body.position.set(0, 1.02 + lift * 0.42 + vibe, 0);
       rig.body.scale.setScalar(1.04 + lift * 0.05);
     } else if (cat === 'melee') {
-      this.applyMeleeComboPose(rig, Math.floor(progress * 4) % 4, (progress * 2) % 1);
+      this.applyMeleeComboPose(rig, Math.floor(progress * 3) % 3, (progress * 1.8) % 1);
     } else {
       const burst = Math.sin(progress * Math.PI);
       rig.leftArm.rotation.set(-0.88 - burst * 0.65, 0, -1.08 - burst * 0.28);

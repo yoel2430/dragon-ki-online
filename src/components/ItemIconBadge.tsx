@@ -27,6 +27,9 @@ export function getDisplayRarityForItem(
     case 'pluma_celestial':
     case 'halo_angelical_celestial':
     case 'grebas_angelicales':
+    case 'pergamino_namek_bestia':
+    case 'pergamino_ssj_blue':
+    case 'pergamino_gohan_bestia':
       return 'angel';
     case 'nucleo_supremo':
     case 'armadura_divina_yardrat':
@@ -34,19 +37,31 @@ export function getDisplayRarityForItem(
     case 'esencia_hakai':
     case 'armadura_dios_destruccion':
       return 'god';
+    case 'coraza_cell':
+    case 'armadura_cooler':
+    case 'pantalones_majin_buu':
+    case 'ropa_broly_legendario':
     case 'guantes_espirales':
     case 'botas_teletransporte':
     case 'fragmento_estelar':
       return 'mitico';
+    case 'armadura_freezer':
+    case 'chaqueta_androide':
+    case 'traje_ginyu':
+    case 'pantalones_broly':
     case 'llave_excursion':
     case 'llave_raid_futuro':
     case 'armadura_saiyan':
     case 'aleacion_galactica':
       return 'legendario';
+    case 'corona_control_broly':
+    case 'armadura_raditz':
     case 'piedra_mejora':
     case 'radar_dragon':
     case 'scouter_tactico':
       return 'epico';
+    case 'traje_tao_pai_pai':
+    case 'casco_rey_ox':
     case 'esfera_fragmento':
     case 'esencia_ki':
     case 'botas_gravedad':

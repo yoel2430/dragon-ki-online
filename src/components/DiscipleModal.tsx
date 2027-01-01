@@ -191,19 +191,23 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
           </div>
         </div>
 
-        {/* Pothala Fusion Banner */}
+        {/* Fusión Metamoru / Pothala Banner */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-950/60 to-sky-950/50 p-3.5">
           <div>
             <div className="flex items-center gap-1.5 font-display text-sm font-bold text-amber-300">
               <Sparkles className="h-4 w-4" />
-              <span>Fusión Pothala ({hasPothala ? 'Pendientes listos' : 'Requiere Pendientes Pothala'})</span>
+              <span>Fusión con Discípulo ({hasPothala ? 'Pothala listos' : 'Requiere Pendientes Pothala'})</span>
             </div>
             <p className="mt-0.5 text-xs text-slate-200">
               {fusionActive
-                ? `¡Fusionado como ${player.fusion.fusionName}! Tiempo restante: ${fusionRemSec}s (×${player.fusion.bonusDamageMult.toFixed(2)} daño)`
+                ? `¡Fusionado como ${player.fusion.fusionName}! Tiempo restante: ${fusionRemSec}s (${
+                    player.fusion.kind === 'pothala'
+                      ? 'Potara: +100% stats del Discípulo'
+                      : 'Danza: +50% stats del Discípulo'
+                  } · equipo mezclado)`
                 : cdRemSec > 0
-                  ? `Enfriamiento de fusión: ${cdRemSec}s`
-                  : 'Fusiónate con tu Discípulo durante 3 min (×1.75 daño, aura dorada-celeste). Compra los pendientes en Tienda (900 Zeni).'}
+                  ? `Enfriamiento de Danza: ${cdRemSec}s · Usa Pendientes Pothala para fusionarte sin cooldown.`
+                  : 'Danza transfiere el 50% y Pothala el 100% de todas las stats del Discípulo, mezclando sus equipamientos. Consigue los Pothala con Kaiosama (1.000 Cristales).'}
             </p>
           </div>
           {fusionActive ? (
@@ -223,7 +227,7 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
                 onClick={() => void run('/api/fusion/pothala', { playerId: player.id, kind: 'dance' })}
                 className="rounded-lg border border-sky-400/50 bg-sky-950/70 px-3 py-2 font-display text-xs font-bold text-sky-200 hover:border-sky-300 disabled:opacity-45"
               >
-                {cdRemSec > 0 ? `Danza (${cdRemSec}s)` : 'Danza (×1.55)'}
+                {cdRemSec > 0 ? `Danza (${cdRemSec}s)` : 'Danza (+50%)'}
               </button>
               <button
                 type="button"
@@ -231,7 +235,7 @@ export function DiscipleModal({ player, onAction, onClose }: DiscipleModalProps)
                 onClick={() => void run('/api/fusion/pothala', { playerId: player.id, kind: 'pothala' })}
                 className="rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-45"
               >
-                Pothala (Sin CD)
+                Pothala (+100%)
               </button>
             </div>
           )}

@@ -72,7 +72,7 @@ export function ShenlongWishModal({
                   ? 'El Altar del Dragón solo se encuentra en Aldea Aru.'
                   : ready
                     ? '¡Ya puedes invocar al Dragón Eterno y elegir tu deseo!'
-                    : 'Las esferas 1★–5★ reaparecen cada 30 min en todos los planetas.'}
+                    : '2 esferas (1★–5★) aparecen cada 40 min en los planetas.'}
             </p>
           </div>
           <button
@@ -129,9 +129,9 @@ export function ShenlongWishModal({
             })}
           </div>
           <p className="text-[11px] text-slate-300">
-            <span className="text-amber-300">1★–5★</span>: Planetas ·{' '}
-            <span className="font-semibold text-red-300">6★–7★ (RR)</span>: Exclusivas del{' '}
-            <strong className="text-white">Cuartel Patrulla Roja</strong> (Yajirobe en Torre de Karin)
+            <span className="text-amber-300">1★–5★</span>: 2 por oleada cada 40 min ·{' '}
+            <span className="font-semibold text-red-300">6★–7★ (RR)</span>: 0.90% de drop en el{' '}
+            <strong className="text-white">Cuartel Patrulla Roja</strong>
           </p>
         </div>
 

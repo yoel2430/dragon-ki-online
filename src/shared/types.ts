@@ -46,7 +46,22 @@ export type ItemId =
   | 'pluma_celestial'
   | 'armadura_dios_destruccion'
   | 'halo_angelical_celestial'
-  | 'grebas_angelicales';
+  | 'grebas_angelicales'
+  | 'ropa_broly_legendario'
+  | 'pantalones_broly'
+  | 'corona_control_broly'
+  | 'casco_rey_ox'
+  | 'traje_tao_pai_pai'
+  | 'armadura_raditz'
+  | 'armadura_freezer'
+  | 'traje_ginyu'
+  | 'chaqueta_androide'
+  | 'coraza_cell'
+  | 'armadura_cooler'
+  | 'pantalones_majin_buu'
+  | 'pergamino_namek_bestia'
+  | 'pergamino_ssj_blue'
+  | 'pergamino_gohan_bestia';
 
 export type EquipmentRarity =
   | 'comun'
@@ -214,6 +229,7 @@ export interface FusionState {
   statFormula?: 'disciple_dance' | 'disciple_potara' | 'player_dance' | 'player_potara';
   danceStartedAt?: number;
   partnerStatsBonus?: { maxHp: number; maxKi: number; attack: number; defense: number };
+  partnerEquipped?: DiscipleEquippedState;
 }
 
 export interface FusionRequestState {
@@ -380,7 +396,8 @@ export type WishId =
   | 'exclusive_power'
   | 'skill_book_high'
   | 'mythic_gear'
-  | 'disciple_boost';
+  | 'disciple_boost'
+  | 'unique_transformation';
 
 export interface Vec3 {
   x: number;
@@ -504,6 +521,8 @@ export interface PlayerState {
   isCharging: boolean;
   transformed: boolean;
   transformation: PlayerTransformation;
+  uniqueTransformUnlocked?: boolean;
+  uniqueTransformActive?: boolean;
   inventory: InventoryItem[];
   equipped: EquippedState;
   equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
@@ -834,6 +853,7 @@ export interface RemotePlayerSnapshot {
   isFlying: boolean;
   isCharging: boolean;
   transformed: boolean;
+  uniqueTransformActive?: boolean;
   isDead?: boolean;
   hasShenlongPower?: boolean;
   appearance?: AppearanceConfig;
@@ -851,6 +871,8 @@ export interface RemotePlayerSnapshot {
   furyActive?: boolean;
   regenActive?: boolean;
   fusionKind?: 'none' | 'pothala' | 'dance';
+  fusionPartnerRace?: RaceId;
+  fusionPartnerEquipped?: DiscipleEquippedState;
   clanLevel?: number;
   supremeTitle?: boolean;
   disciple?: {

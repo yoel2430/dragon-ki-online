@@ -61,8 +61,8 @@ export function ZoneMapModal({
   const targetSub = activeQuest ? SUB_ZONE_MAP[activeQuest.subZoneId] : undefined;
   const qInTargetZone = Boolean(
     activeQuest &&
-      (player.currentSubZoneId === activeQuest.subZoneId ||
-        (targetSub && player.zoneId === targetSub.zoneId)),
+      (player.currentSubZoneId ?? 'aldea_aru') === activeQuest.subZoneId &&
+      (!targetSub || player.zoneId === targetSub.zoneId),
   );
   const qCurrentVal = qReq
     ? qReq.kind === 'explore'
@@ -527,7 +527,7 @@ export function ZoneMapModal({
                               )}
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-300">
-                              Objetivo: {b.targetLabel}
+                              Objetivo: {b.targetLabel} · <span className="text-sky-300">{SUB_ZONE_MAP[b.subZoneId]?.name ?? b.subZoneId}</span>
                             </div>
                             {isActive && (
                               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">

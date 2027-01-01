@@ -9,13 +9,19 @@ import type {
   ItemId,
   RaceId,
 } from '../shared/types.ts';
-import { applyAppearanceToRig, buildFighterRig, type FighterRig } from '../game/models.ts';
+import {
+  applyAppearanceToRig,
+  buildFighterRig,
+  type FighterRig,
+  type FusionVisualState,
+} from '../game/models.ts';
 
 interface CharacterPaperdoll3DProps {
   race: RaceId;
   appearance?: AppearanceConfig;
   equipped: EquippedState;
   equipmentMeta?: Partial<Record<ItemId, EquipmentRollData>>;
+  fusionVisual?: FusionVisualState;
   name: string;
 }
 
@@ -37,6 +43,7 @@ export function CharacterPaperdoll3D({
   appearance,
   equipped,
   equipmentMeta,
+  fusionVisual,
   name,
 }: CharacterPaperdoll3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -134,7 +141,7 @@ export function CharacterPaperdoll3D({
     // Live character rig
     const rig = buildFighterRig(race, appearance);
     rigRef.current = rig;
-    applyAppearanceToRig(rig, race, appearance, equipped, equipmentMeta);
+    applyAppearanceToRig(rig, race, appearance, equipped, equipmentMeta, fusionVisual);
     rig.shadow.visible = false;
     rig.auraGroup.visible = highestRarity !== 'comun';
     const rOrder = RARITY_ORDER[highestRarity];
@@ -208,7 +215,7 @@ export function CharacterPaperdoll3D({
   useEffect(() => {
     const rig = rigRef.current;
     if (!rig) return;
-    applyAppearanceToRig(rig, race, appearance, equipped, equipmentMeta);
+    applyAppearanceToRig(rig, race, appearance, equipped, equipmentMeta, fusionVisual);
 
     const hasRarityAura = highestRarity !== 'comun';
     rig.auraGroup.visible = hasRarityAura;

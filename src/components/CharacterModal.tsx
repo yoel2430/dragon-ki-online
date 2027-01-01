@@ -1,10 +1,11 @@
-import { Sparkles, X } from 'lucide-react';
+import { Lock, Sparkles, X } from 'lucide-react';
 import {
   formatPowerLevel,
   getMitigationPercent,
   getStatUpgradeCost,
 } from '../shared/combatMath.ts';
 import {
+  POWER_LIMIT_TIERS,
   RACE_CONFIGS,
   getPowerLimitForTier,
   getSkillsForRace,
@@ -29,6 +30,13 @@ const STAT_META: Array<{ key: StatKey; label: string; desc: string }> = [
 export function CharacterModal({ player, onUpgrade, onClose }: CharacterModalProps) {
   const cfg = RACE_CONFIGS[player.race];
   const mitigationPct = getMitigationPercent(player.stats.defense, player.race);
+  const powerLimitTier = Math.max(
+    0,
+    Math.min(POWER_LIMIT_TIERS.length - 1, Math.round(player.powerLimitTier ?? 0)),
+  );
+  const powerLimit = player.powerLimit ?? getPowerLimitForTier(powerLimitTier);
+  const isAtPowerLimit =
+    powerLimitTier < POWER_LIMIT_TIERS.length - 1 && player.powerLevel >= powerLimit;
 
   const getCurrentValue = (k: StatKey): string => {
     if (k === 'maxHp') return String(player.stats.maxHp);
@@ -82,11 +90,28 @@ export function CharacterModal({ player, onUpgrade, onClose }: CharacterModalPro
           </span>
         </div>
 
+        {isAtPowerLimit && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-400/45 bg-rose-500/15 px-4 py-3 text-xs text-rose-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+            <div>
+              <div className="font-display font-bold text-rose-200">
+                Límite de Poder alcanzado ({formatPowerLevel(powerLimit)} PL)
+              </div>
+              <p className="mt-0.5 text-rose-100/90">
+                No puedes subir más estadísticas hasta que rompas tu límite de poder con{' '}
+                <span className="font-semibold text-amber-300">El Gran Patriarca</span> en el
+                Planeta Namek.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 space-y-2.5">
           {STAT_META.map((s) => {
             const gain = cfg.perPointGain[s.key];
             const cost = getStatUpgradeCost(player.race, s.key, player.upgrades[s.key]);
             const canAfford = player.potentialPoints >= cost;
+            const disabled = isAtPowerLimit || !canAfford;
             return (
               <div
                 key={s.key}
@@ -107,11 +132,11 @@ export function CharacterModal({ player, onUpgrade, onClose }: CharacterModalPro
                   </span>
                   <button
                     type="button"
-                    disabled={!canAfford}
+                    disabled={disabled}
                     onClick={() => onUpgrade(s.key)}
                     className="rounded-lg bg-amber-500 px-3 py-1.5 font-display text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
                   >
-                    Mejorar ({cost})
+                    {isAtPowerLimit ? 'Bloqueado' : `Mejorar (${cost})`}
                   </button>
                 </div>
               </div>

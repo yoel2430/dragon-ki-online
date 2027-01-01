@@ -186,6 +186,20 @@ async function bootstrap() {
     res.status(result.ok ? 200 : 400).json(result);
   });
 
+  app.post('/api/transform/learn-scroll', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.learnUniqueTransformScroll(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/transform/unique-toggle', (req, res) => {
+    const { playerId } = req.body as { playerId?: string };
+    if (!playerId) return void res.status(400).json({ ok: false, reason: 'playerId requerido.' });
+    const result = gameServer.toggleUniqueTransform(playerId);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   // --- Fase 12: Discípulo (Đệ Tử) ---
   app.post('/api/disciple/mode', (req, res) => {
     const { playerId, mode } = req.body as { playerId?: string; mode?: DiscipleMode };

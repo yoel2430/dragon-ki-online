@@ -39,6 +39,7 @@ interface MasterBooksModalProps {
   player: PlayerState;
   overrideMaster?: { name: string; title: string; zoneName: string } | null;
   onChallengePopo?: () => Promise<boolean | void>;
+  onOpenGemShop?: () => void;
   onPlayerSync: (player: PlayerState) => void;
   onToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   onClose: () => void;
@@ -48,6 +49,7 @@ export function MasterBooksModal({
   player,
   overrideMaster,
   onChallengePopo,
+  onOpenGemShop,
   onPlayerSync,
   onToast,
   onClose,
@@ -197,6 +199,35 @@ export function MasterBooksModal({
                 className="shrink-0 rounded-xl bg-gradient-to-r from-red-500 to-amber-400 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:bg-slate-800 disabled:bg-none disabled:text-slate-500"
               >
                 {player.timeChamberUnlocked ? 'Revancha vs Mr. Popo' : 'Pelear con Mr. Popo'}
+              </button>
+            </div>
+          )}
+
+        {/* Tienda de Cristales exclusiva de Kaiosama (Torre de Karin · Palacio de Kamisama) */}
+        {master.name === 'Kaiosama del Norte' &&
+          master.zoneName === 'Palacio de Kamisama' &&
+          onOpenGemShop && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/55 bg-gradient-to-r from-cyan-950/65 via-slate-950/85 to-purple-950/45 p-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Gem className="h-4 w-4 text-cyan-300" />
+                  <span className="font-display text-sm font-bold text-cyan-200">
+                    Tienda de Cristales Divinos
+                  </span>
+                  <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-cyan-300">
+                    {(player.gems ?? 0).toLocaleString('es-ES')} Cristales
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-300">
+                  Exclusivo al hablar con Kaiosama en la Torre de Karin: Amuletos (Bùa), Pendientes Pothala, llaves de Raid/Excursión, Radar del Dragón, piedras ★ y materiales de forja.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenGemShop}
+                className="shrink-0 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-300 px-4 py-2 font-display text-xs font-bold text-slate-950 shadow transition hover:brightness-110"
+              >
+                Abrir Tienda
               </button>
             </div>
           )}

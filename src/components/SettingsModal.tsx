@@ -3,6 +3,7 @@ import {
   Camera,
   Keyboard,
   LayoutTemplate,
+  LogOut,
   RotateCcw,
   Settings,
   Smartphone,
@@ -27,6 +28,8 @@ interface SettingsModalProps {
   onChange: (next: GameSettings) => void;
   onToggleMute: () => void;
   onToggleMobileMode: () => void;
+  accountUsername?: string;
+  onSignOut?: () => void;
   onClose: () => void;
 }
 
@@ -130,6 +133,8 @@ export function SettingsModal({
   onChange,
   onToggleMute,
   onToggleMobileMode,
+  accountUsername,
+  onSignOut,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('controls');
@@ -492,20 +497,33 @@ export function SettingsModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-white/10 bg-slate-950/60 px-5 py-3">
-          <button
-            type="button"
-            onClick={() => {
-              setRebinding(null);
-              onChange({
-                ...DEFAULT_SETTINGS,
-                keybinds: { ...DEFAULT_KEYBINDS },
-              });
-            }}
-            className="flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-rose-400/50 hover:text-rose-200"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Restaurar todo
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRebinding(null);
+                onChange({
+                  ...DEFAULT_SETTINGS,
+                  keybinds: { ...DEFAULT_KEYBINDS },
+                });
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-rose-400/50 hover:text-rose-200"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Restaurar todo
+            </button>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                title={accountUsername ? `Cuenta: @${accountUsername}` : 'Cerrar sesión'}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Cerrar sesión
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
